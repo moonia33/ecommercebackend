@@ -17,6 +17,7 @@ from .features import (
     ProductFeatureValue,
     VariantFeatureValue,
 )
+from .legacy import LegacyRedirect
 from .inventory import InventoryAdjustment, InventoryItem, Warehouse
 from .price_history import VariantPriceHistory
 from .pricing_rules import ShopAssortmentRule, ShopPriceList, ShopPriceRule
@@ -58,6 +59,7 @@ __all__ = [
     "ContentBlockTranslation",
     "ContentRule",
     "EnrichmentMatch",
+    "LegacyRedirect",
     "EnrichmentRule",
     "EnrichmentRun",
     "Feature",
