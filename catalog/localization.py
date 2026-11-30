@@ -71,6 +71,14 @@ def localize_category(category: Category, *, language_code: str | None) -> dict[
     }
 
 
+def localize_product_group(group, *, language_code: str | None) -> dict[str, str]:
+    t = _best_translation(group.translations.all(), language_code=language_code)
+    return {
+        "name": (t.name if t and t.name else group.name),
+        "description": (t.description if t and t.description else group.description or ""),
+    }
+
+
 def localize_brand(brand: Brand, *, language_code: str | None) -> dict[str, str]:
     translation = _best_translation(brand.translations.all(), language_code=language_code)
     if translation is None:

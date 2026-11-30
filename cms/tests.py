@@ -94,6 +94,31 @@ class CmsOpsApiTests(TestCase):
     def _get(self, url, params=None):
         return self.client.get(url, params or {})
 
+    @override_settings(LANGUAGE_CODE="lt", LANGUAGES=[("lt", "Lithuanian"), ("pl", "Polish")], SUPPORTED_LANGUAGE_CODES=["lt", "pl"])
+    def test_product_group_crud_and_translation(self):
+        self.assertEqual(self._get("/api/v1/ops/catalog/product-groups").status_code, 401)
+        ShopLanguage.objects.create(shop=self.shop, language_code="pl", is_active=True)
+        self._login(self.staff)
+        r = self._post("/api/v1/ops/catalog/product-groups", {
+            "code": "ziema", "name": "Žiemos žūklė", "description": "Ledui",
+            "hero_image_url": "javascript:alert(1)",
+        })
+        self.assertEqual(r.status_code, 400)
+        r = self._post("/api/v1/ops/catalog/product-groups", {
+            "code": "ziema", "name": "Žiemos žūklė", "description": "Ledui",
+            "translations": [{"language_code": "pl", "name": "Wędkarstwo zimowe", "description": ""}],
+        })
+        self.assertEqual(r.status_code, 200, r.content)
+        gid = r.json()["id"]
+        self.assertEqual(r.json()["translations"][0]["name"], "Wędkarstwo zimowe")
+        r = self.client.get("/api/v1/catalog/product-groups/ziema?lang=pl", HTTP_ACCEPT_LANGUAGE="pl")
+        self.assertEqual(r.json()["name"], "Wędkarstwo zimowe")
+        self.assertEqual(r.json()["description"], "Ledui")
+        r = self._patch(f"/api/v1/ops/catalog/product-groups/{gid}", {
+            "code": "ziema", "name": "Žiemos žūklė", "translations": [{"language_code": "pl", "name": ""}],
+        })
+        self.assertEqual(r.json()["translations"], [])
+
     def test_requires_staff(self):
         self.assertEqual(self._get("/api/v1/ops/cms/pages").status_code, 401)
         self._login(self.user)

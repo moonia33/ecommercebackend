@@ -298,13 +298,14 @@ def brand_detail(request, slug: str, language_code: str | None = None):
     }
 
 
-def _group_out(g: ProductGroup) -> dict:
+def _group_out(g: ProductGroup, language_code: str | None) -> dict:
+    from catalog.localization import localize_product_group
+
     hero = category_image_out(g, "hero")
     return {
         "id": g.id,
         "code": g.code,
-        "name": g.name,
-        "description": g.description or "",
+        **localize_product_group(g, language_code=language_code),
         "hero_image_url": hero["url"] if hero else None,
         "hero_image_alt": g.hero_image_alt or "",
         "hero_image": hero,
@@ -313,16 +314,17 @@ def _group_out(g: ProductGroup) -> dict:
 
 @router.get("/product-groups", response=list[ProductGroupOut])
 def product_groups(request):
-    qs = ProductGroup.objects.filter(is_active=True).order_by("name")
-    return [_group_out(g) for g in qs]
+    lang = get_request_language_code(request)
+    qs = ProductGroup.objects.filter(is_active=True).prefetch_related("translations").order_by("name")
+    return [_group_out(g, lang) for g in qs]
 
 
 @router.get("/product-groups/{code}", response=ProductGroupOut)
 def product_group_detail(request, code: str):
-    g = ProductGroup.objects.filter(code=code, is_active=True).first()
+    g = ProductGroup.objects.filter(code=code, is_active=True).prefetch_related("translations").first()
     if not g:
         raise HttpError(404, "Product group not found")
-    return _group_out(g)
+    return _group_out(g, get_request_language_code(request))
 
 
 @router.get("/features", response=list[FeatureOut])

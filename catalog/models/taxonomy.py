@@ -379,3 +379,18 @@ class ProductGroup(models.Model):
             except Exception:
                 return ""
         return self.hero_image_url
+
+
+class ProductGroupTranslation(models.Model):
+    group = models.ForeignKey(ProductGroup, on_delete=models.CASCADE, related_name="translations")
+    language_code = models.CharField(max_length=10)
+    name = models.CharField(max_length=255, blank=True, default="")
+    description = models.TextField(blank=True, default="")
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["group", "language_code"], name="uniq_product_group_translation"),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.group_id}:{self.language_code}"

@@ -47,6 +47,7 @@ from .models import (
     ProductBadge,
     ProductFeatureValue,
     ProductGroup,
+    ProductGroupTranslation,
     ProductImage,
     ProductOptionType,
     ProductSlugRedirect,
@@ -1000,8 +1001,14 @@ class InventoryItemAdmin(admin.ModelAdmin):
         return obj.qty_available
 
 
+class ProductGroupTranslationInline(admin.StackedInline):
+    model = ProductGroupTranslation
+    extra = 0
+
+
 @admin.register(ProductGroup)
 class ProductGroupAdmin(admin.ModelAdmin):
+    inlines = [ProductGroupTranslationInline]
     list_display = ("code", "name", "is_active")
     list_filter = ("is_active",)
     search_fields = ("code", "name")

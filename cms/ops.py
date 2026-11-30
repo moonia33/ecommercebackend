@@ -688,3 +688,137 @@ def ops_blog_update_category(request, category_id: int, payload: OpsBlogCategory
     if cat is None:
         raise HttpError(404, "Kategorija nerasta")
     return _category_out(_save_category(cat, payload))
+
+
+# --- kolekcijos (catalog.ProductGroup) -----------------------------------------
+
+class OpsProductGroupTranslation(Schema):
+    language_code: str
+    name: str = ""
+    description: str = ""
+
+
+class OpsProductGroupIn(Schema):
+    code: str
+    name: str
+    description: str = ""
+    is_active: bool = True
+    hero_image_url: str = ""
+    hero_image_alt: str = ""
+    remove_hero_image: bool = False
+    translations: list[OpsProductGroupTranslation] = []
+
+
+class OpsProductGroupOut(Schema):
+    id: int
+    code: str
+    name: str
+    description: str
+    is_active: bool
+    hero_image: str
+    hero_image_url: str
+    hero_image_alt: str
+    product_count: int = 0
+    translations: list[OpsProductGroupTranslation]
+
+
+def _group_ops_out(g) -> dict:
+    return {
+        "id": g.id, "code": g.code, "name": g.name, "description": g.description or "",
+        "is_active": g.is_active,
+        "hero_image": g.hero_image.url if g.hero_image else "",
+        "hero_image_url": g.hero_image_url or "",
+        "hero_image_alt": g.hero_image_alt or "",
+        "product_count": getattr(g, "product_count", 0) or 0,
+        "translations": [
+            {"language_code": t.language_code, "name": t.name, "description": t.description}
+            for t in g.translations.all()
+        ],
+    }
+
+
+def _get_group(group_id: int):
+    from catalog.models import ProductGroup
+
+    g = ProductGroup.objects.prefetch_related("translations").filter(id=group_id).first()
+    if g is None:
+        raise HttpError(404, "Kolekcija nerasta")
+    return g
+
+
+def _save_group(g, payload: OpsProductGroupIn):
+    from catalog.models import ProductGroup, ProductGroupTranslation
+
+    code = _slug(payload.code, payload.name)[:100]
+    if not payload.name.strip():
+        raise HttpError(400, "Pavadinimas privalomas")
+    hero_url = (payload.hero_image_url or "").strip()
+    if hero_url and not hero_url.startswith(("http://", "https://")):
+        raise HttpError(400, "Hero URL turi prasidėti http(s)://")
+    clash = ProductGroup.objects.filter(code=code)
+    if g is not None:
+        clash = clash.exclude(id=g.id)
+    if clash.exists():
+        raise HttpError(400, f"Kolekcija „{code}“ jau yra")
+    with transaction.atomic():
+        g = g or ProductGroup()
+        g.code = code
+        g.name = payload.name.strip()[:255]
+        g.description = payload.description.strip()
+        g.is_active = payload.is_active
+        g.hero_image_url = hero_url
+        g.hero_image_alt = payload.hero_image_alt.strip()[:255]
+        if payload.remove_hero_image:
+            g.hero_image = None
+        g.save()
+        for item in payload.translations:
+            lang = _lang(item.language_code)
+            if lang == get_default_language_code():
+                continue
+            if not item.name.strip() and not item.description.strip():
+                ProductGroupTranslation.objects.filter(group=g, language_code=lang).delete()
+                continue
+            ProductGroupTranslation.objects.update_or_create(
+                group=g, language_code=lang,
+                defaults={"name": item.name.strip()[:255], "description": item.description.strip()},
+            )
+    return _get_group(g.id)
+
+
+@router.get("/catalog/product-groups", response=list[OpsProductGroupOut], auth=_auth)
+def ops_product_groups(request):
+    from django.db.models import Count
+
+    from catalog.models import ProductGroup
+
+    _guard(request)
+    qs = ProductGroup.objects.prefetch_related("translations").annotate(product_count=Count("products")).order_by("name")
+    return [_group_ops_out(g) for g in qs]
+
+
+@router.get("/catalog/product-groups/{group_id}", response=OpsProductGroupOut, auth=_auth)
+def ops_product_group(request, group_id: int):
+    _guard(request)
+    return _group_ops_out(_get_group(group_id))
+
+
+@router.post("/catalog/product-groups", response=OpsProductGroupOut, auth=_auth)
+def ops_create_product_group(request, payload: OpsProductGroupIn):
+    _guard(request)
+    return _group_ops_out(_save_group(None, payload))
+
+
+@router.patch("/catalog/product-groups/{group_id}", response=OpsProductGroupOut, auth=_auth)
+def ops_update_product_group(request, group_id: int, payload: OpsProductGroupIn):
+    _guard(request)
+    return _group_ops_out(_save_group(_get_group(group_id), payload))
+
+
+@router.post("/catalog/product-groups/{group_id}/hero", response=OpsProductGroupOut, auth=_auth)
+def ops_product_group_hero(request, group_id: int, file: UploadedFile):
+    _guard(request)
+    g = _get_group(group_id)
+    _validate_image(file)
+    g.hero_image = file
+    g.save()
+    return _group_ops_out(_get_group(group_id))

@@ -37,6 +37,7 @@ from .taxonomy import (
     CategoryFacet,
     CategoryTranslation,
     ProductGroup,
+    ProductGroupTranslation,
 )
 from .variants import ProductOptionType, Variant, VariantOptionValue
 
@@ -81,6 +82,7 @@ __all__ = [
     "VariantFeatureValue",
     "VariantPriceHistory",
     "ProductGroup",
+    "ProductGroupTranslation",
     "ProductImage",
     "ProductOptionType",
     "ProductTranslation",
