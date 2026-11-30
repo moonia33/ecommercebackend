@@ -61,14 +61,22 @@ def refresh_refund_status(order: Order, *, save: bool = True) -> list[str]:
         Order.PaymentStatus.REFUNDED,
     ):
         return []
+    from checkout.surcharges import paid_amount_gross
+
     refunded = order.surcharges.filter(
         direction=Surcharge.Direction.REFUND,
         status__in=[Surcharge.Status.PAID, Surcharge.Status.RESOLVED],
     ).aggregate(total=Sum("amount_gross"))["total"] or Decimal("0")
-    total = order.total_gross or Decimal("0")
+    # Compare with what the merchant still holds, not the (possibly reduced)
+    # order total: gift-card part of a split payment is held too.
+    held = paid_amount_gross(order=order) + (
+        PaymentIntent.objects.filter(order=order, status=PaymentIntent.Status.SUCCEEDED)
+        .exclude(provider=PaymentIntent.Provider.GIFT_CARD)
+        .aggregate(total=Sum("gift_card_amount"))["total"] or Decimal("0")
+    )
     if refunded <= 0:
         new = Order.PaymentStatus.PAID
-    elif refunded >= total:
+    elif held <= 0:
         new = Order.PaymentStatus.REFUNDED
     else:
         new = Order.PaymentStatus.PARTIALLY_REFUNDED

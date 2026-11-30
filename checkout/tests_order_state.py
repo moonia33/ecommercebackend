@@ -3,7 +3,7 @@ from decimal import Decimal
 from django.contrib.auth import get_user_model
 from django.test import TestCase
 
-from checkout.models import Order, Surcharge
+from checkout.models import Order, PaymentIntent, Surcharge
 from checkout.order_state import (
     mark_order_cancelled,
     mark_order_cod,
@@ -54,9 +54,27 @@ class OrderStateTests(TestCase):
         o.refresh_from_db()
         self.assertEqual((o.status, o.payment_status), ("cancelled", "refunded"))
 
-    def test_refund_surcharges(self):
+    def _paid(self, amount="100.00"):
         o = self._order()
+        PaymentIntent.objects.create(
+            order=o, provider=PaymentIntent.Provider.MONTONIO, status=PaymentIntent.Status.SUCCEEDED,
+            currency="EUR", amount_gross=Decimal(amount))
         mark_order_paid(o)
+        return o
+
+    def test_refund_after_reduction_is_partial(self):
+        o = self._paid()
+        Order.objects.filter(pk=o.pk).update(total_gross=Decimal("30.00"))
+        o.refresh_from_db()
+        Surcharge.objects.create(
+            order=o, direction=Surcharge.Direction.REFUND, amount_gross=Decimal("70.00"),
+            status=Surcharge.Status.RESOLVED)
+        refresh_refund_status(o)
+        o.refresh_from_db()
+        self.assertEqual(o.payment_status, "partially_refunded")
+
+    def test_refund_surcharges(self):
+        o = self._paid()
         Surcharge.objects.create(
             order=o, direction=Surcharge.Direction.REFUND, amount_gross=Decimal("30.00"),
             status=Surcharge.Status.RESOLVED)
