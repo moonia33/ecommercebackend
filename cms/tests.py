@@ -118,6 +118,9 @@ class CmsOpsApiTests(TestCase):
             "code": "ziema", "name": "Žiemos žūklė", "translations": [{"language_code": "pl", "name": ""}],
         })
         self.assertEqual(r.json()["translations"], [])
+        self.assertEqual(r.json()["description"], "Ledui")
+        r = self._post("/api/v1/ops/catalog/product-groups", {"code": "Ruduo-X", "name": "Ruduo"})
+        self.assertEqual(r.json()["code"], "Ruduo-X")
 
     def test_requires_staff(self):
         self.assertEqual(self._get("/api/v1/ops/cms/pages").status_code, 401)

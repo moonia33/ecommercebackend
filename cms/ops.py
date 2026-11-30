@@ -763,17 +763,23 @@ def _save_group(g, payload: OpsProductGroupIn):
     if clash.exists():
         raise HttpError(400, f"Kolekcija „{code}“ jau yra")
     with transaction.atomic():
+        # PATCH: neperduoti laukai nekeičiami.
+        sent = payload.model_fields_set if g is not None else set(OpsProductGroupIn.model_fields)
         g = g or ProductGroup()
         g.code = code
         g.name = payload.name.strip()[:255]
-        g.description = payload.description.strip()
-        g.is_active = payload.is_active
-        g.hero_image_url = hero_url
-        g.hero_image_alt = payload.hero_image_alt.strip()[:255]
+        if "description" in sent:
+            g.description = payload.description.strip()
+        if "is_active" in sent:
+            g.is_active = payload.is_active
+        if "hero_image_url" in sent:
+            g.hero_image_url = hero_url
+        if "hero_image_alt" in sent:
+            g.hero_image_alt = payload.hero_image_alt.strip()[:255]
         if payload.remove_hero_image:
             g.hero_image = None
         g.save()
-        for item in payload.translations:
+        for item in (payload.translations if "translations" in sent else []):
             lang = _lang(item.language_code)
             if lang == get_default_language_code():
                 continue
