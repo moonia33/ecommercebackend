@@ -389,6 +389,7 @@ def send_invoice_email(invoice: Invoice) -> bool:
         template_key="invoice_issued",
         to_email=to_email,
         language_code=invoice.language_code,
+        shop=getattr(getattr(invoice, "order", None), "shop", None),
         context={
             "invoice_number": invoice.number,
             "issue_date": invoice.issue_date.isoformat(),

@@ -180,6 +180,7 @@ def send_return_instructions(ret: ReturnRequest) -> bool:
         template_key="return_instructions",
         to_email=to_email,
         language_code=order.customer_language,
+        shop=getattr(order, "shop", None),
         context={
             "return_number": ret.number,
             "order_id": order.id,

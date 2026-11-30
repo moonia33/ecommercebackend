@@ -379,6 +379,7 @@ def send_surcharge_email(*, surcharge: Surcharge,
         to_email=getattr(order.user, "email", "") or "",
         context=context,
         language_code=language_code or order.customer_language,
+        shop=getattr(order, "shop", None),
     )
     if res.ok:
         surcharge.emailed_at = timezone.now()

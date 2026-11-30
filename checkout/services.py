@@ -490,6 +490,7 @@ def _send_paid_confirmation(*, order, is_digital: bool) -> None:
             template_key="order_paid",
             to_email=to_email,
             language_code=order.customer_language,
+            shop=getattr(order, "shop", None),
             context={
                 "order_id": order.id,
                 "total_gross": order.total_gross,
