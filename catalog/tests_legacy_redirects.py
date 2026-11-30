@@ -116,10 +116,12 @@ class LegacyRedirectTests(TestCase):
             w.writerow(["/en/winter-reels", "en", "category", "12", "category", "import:12"])
             w.writerow(["/en/brand/shimano", "en", "brand", "", "brand", "shimano"])
             w.writerow(["/en/1/missing", "en", "product", "1", "product", "NERA"])
+            w.writerow(["/index.php?id_product=7&controller=product", "", "product", "7", "product", "LR-1"])
             path = fh.name
         call_command("import_legacy_redirects", path, "--shop", "lr")
         rows = LegacyRedirect.objects.filter(shop=self.shop)
         self.assertEqual(rows.count(), 3)
+        self.assertFalse(rows.filter(old_path="/index.php").exists())
         self.assertEqual(rows.get(old_path="/en/winter-reels").category_id, self.cat.id)
         # pakartotinis importas idempotentiškas
         call_command("import_legacy_redirects", path, "--shop", "lr")

@@ -57,7 +57,12 @@ class Command(BaseCommand):
         unresolved: list[dict] = []
         with open(opts["csv_path"], newline="", encoding="utf-8") as fh:
             for row in csv.DictReader(fh):
-                old_path = normalize_path(row.get("old_path", ""))
+                raw_path = row.get("old_path", "") or ""
+                if "?" in raw_path:
+                    # Query (index.php?id_product=…) resolved via legacy_kind/legacy_id, not by path.
+                    unresolved.append({**row, "reason": "query_path"})
+                    continue
+                old_path = normalize_path(raw_path)
                 target_type = (row.get("target_type") or "").strip()
                 ref = (row.get("target") or "").strip()
                 if old_path == "/" or target_type not in T.values or not ref:
