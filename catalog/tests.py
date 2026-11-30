@@ -141,6 +141,17 @@ class CatalogLocalizationTests(TestCase):
             [{"language_code": "lt", "slug": "kompiuteriai"}],
         )
 
+    @override_settings(LANGUAGE_CODE="lt", LANGUAGES=[("lt", "Lithuanian"), ("pl", "Polish")], SUPPORTED_LANGUAGE_CODES=["lt", "pl"])
+    def test_product_alternates_skip_shop_without_product(self):
+        from api.models import Shop
+        from catalog.models import ShopAssortmentRule
+        from catalog.services.product_detail import _product_alternates
+
+        pl = Shop.objects.create(code="pl-alt", name="PL", primary_domain="pl-alt.local", default_language_code="pl")
+        self.assertIn("pl", [a["language_code"] for a in _product_alternates(self.product)])
+        ShopAssortmentRule.objects.create(shop=pl, scope=ShopAssortmentRule.Scope.EXCLUDE, product=self.product)
+        self.assertNotIn("pl", [a["language_code"] for a in _product_alternates(self.product)])
+
     def test_resolve_by_translated_slug(self):
         self.assertEqual(resolve_category_by_slug(slug="datori", language_code="pl", is_active=True).id, self.category.id)
         self.assertEqual(resolve_brand_by_slug(slug="razotajs", language_code="pl", is_active=True).id, self.brand.id)
