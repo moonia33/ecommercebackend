@@ -318,7 +318,7 @@ _DEFAULT_LANGUAGE_NAMES = {
 }
 _configured_supported_languages = [
     (c or "").split("-")[0].strip().lower()
-    for c in env.list("SUPPORTED_LANGUAGE_CODES", default=["lt", "pl", "en"])
+    for c in env.list("SUPPORTED_LANGUAGE_CODES", default=["lt", "pl", "en", "lv"])
     if (c or "").strip()
 ]
 _normalized_supported_languages: list[str] = []
