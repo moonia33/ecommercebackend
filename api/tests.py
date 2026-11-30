@@ -3817,6 +3817,29 @@ class ShopConfigEndpointTests(TestCase):
         self.assertEqual(body["site_name"], "Site A")
         self.assertEqual(body["default_title"], "Title A")
 
+    def test_clean_strips_scheme_and_path_from_domain(self):
+        s = Shop(code="u", name="U", primary_domain=" HTTPS://Pl.Example.com/foo ", default_language_code="pl", default_country_code="PL", currency="PLN")
+        s.clean()
+        self.assertEqual(s.primary_domain, "pl.example.com")
+
+    def test_locales_single_shop_empty(self):
+        body = self.client.get("/api/v1/shop/config", HTTP_HOST="a.local").json()
+        self.assertEqual(body["locales"], [])
+
+    def test_locales_lists_language_domains(self):
+        self.client.get("/api/v1/shop/config", HTTP_HOST="a.local")
+        Shop.objects.create(code="pl", name="PL", primary_domain="pl.local", default_language_code="pl", is_active=True)
+        Shop.objects.create(code="pl2", name="PL2", primary_domain="pl2.local", default_language_code="pl", is_active=True)
+        Shop.objects.create(code="en", name="EN", primary_domain="en.local", default_language_code="en", is_active=False)
+        body = self.client.get("/api/v1/shop/config", HTTP_HOST="a.local").json()
+        self.assertEqual(
+            body["locales"],
+            [
+                {"language_code": "lt", "url": "https://a.local/", "current": True},
+                {"language_code": "pl", "url": "https://pl.local/", "current": False},
+            ],
+        )
+
 
 class RequestLanguageShopDefaultTests(TestCase):
     def test_no_accept_language_uses_shop_default(self):

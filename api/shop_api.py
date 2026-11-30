@@ -3,12 +3,18 @@ from __future__ import annotations
 from django.core.cache import cache
 from ninja import Router, Schema
 
-from .models import ShopConfig
+from .models import Shop, ShopConfig
 from .shop_context import get_request_shop
 
 router = Router(tags=["shop"])
 
 CACHE_TTL = 300
+
+
+class ShopLocaleOut(Schema):
+    language_code: str
+    url: str
+    current: bool = False
 
 
 class ShopConfigOut(Schema):
@@ -26,6 +32,26 @@ class ShopConfigOut(Schema):
     ga4_measurement_id: str = ""
     meta_pixel_id: str = ""
     cookie_consent_version: int = 1
+    # Kalbų perjungiklis: viena kalba = vienas aktyvus shop su savo domenu.
+    locales: list[ShopLocaleOut] = []
+
+
+def shop_locales(current: Shop | None) -> list[dict]:
+    out: list[dict] = []
+    seen: set[str] = set()
+    for shop in Shop.objects.filter(is_active=True).only("id", "primary_domain", "default_language_code").order_by("id"):
+        lang = (shop.default_language_code or "").lower()
+        if not lang or lang in seen:
+            continue
+        if current is not None and lang == (current.default_language_code or "").lower() and shop.id != current.id:
+            continue
+        seen.add(lang)
+        out.append({
+            "language_code": lang,
+            "url": f"https://{shop.primary_domain}/",
+            "current": current is not None and shop.id == current.id,
+        })
+    return out if len(out) > 1 else []
 
 
 def shop_config_cache_key(shop_id: int | None) -> str:
@@ -42,7 +68,7 @@ def shop_config(request):
 
     out: dict = {}
     if shop is not None:
-        out = {"code": shop.code, "name": shop.name}
+        out = {"code": shop.code, "name": shop.name, "locales": shop_locales(shop)}
         cfg = ShopConfig.objects.filter(shop=shop).first()
         if cfg is not None:
             out.update(
