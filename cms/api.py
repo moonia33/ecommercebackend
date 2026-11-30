@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+from datetime import datetime
+
 from django.db.models import F, Q
 from django.utils import timezone
-from ninja import Router
+from ninja import Router, Schema
 from ninja.errors import HttpError
 
 from api.i18n import get_request_language_code
@@ -45,6 +47,24 @@ def _pick_best_translation(
             best = t
             best_idx = idx
     return best
+
+
+class CmsSitemapEntryOut(Schema):
+    slug: str
+    updated_at: datetime
+
+
+@router.get("/sitemap/pages", response=list[CmsSitemapEntryOut])
+def cms_pages_sitemap(request):
+    shop = get_request_shop(request)
+    if shop_context_enabled() and shop_context_strict() and shop is None:
+        raise HttpError(404, "Shop not resolved for host")
+    scope = Q(shop__isnull=True) | Q(shop_id=shop.id) if shop is not None else Q(shop__isnull=True)
+    latest: dict[str, datetime] = {}
+    for slug, updated_at in CmsPage.objects.filter(scope, is_active=True).values_list("slug", "updated_at"):
+        if slug not in latest or updated_at > latest[slug]:
+            latest[slug] = updated_at
+    return [{"slug": s, "updated_at": u} for s, u in sorted(latest.items())]
 
 
 @router.get("/pages/{slug}", response=CmsPageOut)
