@@ -155,3 +155,12 @@ class OpsTaxonomyApiTests(TestCase):
         _save_activity(stale, OpsActivityIn(name="X2"))
         act.refresh_from_db()
         self.assertEqual((act.name, act.image.name), ("X2", "activities/new.jpg"))
+
+    def test_repeated_language_entries_apply_in_order(self):
+        url = "/api/v1/ops/catalog/categories"
+        c = self._send("post", url, {"name": "A", "translations": [
+            {"language_code": "pl", "name": "A-pl", "seo_title": "T"}]}).json()
+        self._send("patch", f"{url}/{c['id']}", {"name": "A", "translations": [
+            {"language_code": "pl", "seo_title": ""}, {"language_code": "PL", "seo_description": "D"}]})
+        tr = CategoryTranslation.objects.get(category_id=c["id"])
+        self.assertEqual((tr.seo_title, tr.seo_description), ("", "D"))

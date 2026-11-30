@@ -213,6 +213,7 @@ def _save_category(c, payload: OpsCategoryIn):
                      ("name", "description", "seo_title", "seo_description", "seo_keywords")}
             if not any(texts.values()):
                 CategoryTranslation.objects.filter(category=c, language_code=lang).delete()
+                existing.pop(lang, None)
                 continue
             if "slug" in given or cur is None or not cur.slug:
                 t_slug = _slug(item.slug if "slug" in given else "", texts["name"] or name)
@@ -222,7 +223,7 @@ def _save_category(c, payload: OpsCategoryIn):
                 if (CategoryTranslation.objects.filter(language_code=lang, slug=t_slug).exclude(category=c).exists()
                         or Category.objects.filter(slug=t_slug).exclude(id=c.id).exists()):
                     raise HttpError(400, f"{lang.upper()} adresas „{t_slug}“ jau naudojamas")
-            CategoryTranslation.objects.update_or_create(
+            existing[lang], _ = CategoryTranslation.objects.update_or_create(
                 category=c, language_code=lang,
                 defaults={**{f: v[:CategoryTranslation._meta.get_field(f).max_length or None]
                              for f, v in texts.items()}, "slug": t_slug},
@@ -418,8 +419,9 @@ def _save_activity(a, payload: OpsActivityIn):
                 doc = cur.content_json if cur is not None else None
             if not any(texts.values()) and not doc:
                 ActivityTranslation.objects.filter(activity=a, language_code=lang).delete()
+                existing.pop(lang, None)
                 continue
-            ActivityTranslation.objects.update_or_create(
+            existing[lang], _ = ActivityTranslation.objects.update_or_create(
                 activity=a, language_code=lang,
                 defaults={**{f: v[:ActivityTranslation._meta.get_field(f).max_length]
                              for f, v in texts.items()}, "content_json": doc},
