@@ -3816,6 +3816,11 @@ class ShopConfigEndpointTests(TestCase):
         self.assertEqual(body["site_name"], "Site A")
         self.assertEqual(body["default_title"], "Title A")
 
+    def test_clean_strips_scheme_and_path_from_domain(self):
+        s = Shop(code="u", name="U", primary_domain=" HTTPS://Pl.Example.com/foo ", default_language_code="pl", default_country_code="PL", currency="PLN")
+        s.clean()
+        self.assertEqual(s.primary_domain, "pl.example.com")
+
     def test_locales_single_shop_empty(self):
         body = self.client.get("/api/v1/shop/config", HTTP_HOST="a.local").json()
         self.assertEqual(body["locales"], [])

@@ -20,7 +20,9 @@ def _normalized_language_codes() -> set[str]:
 
 
 def _normalize_domain(v: str) -> str:
-    return (v or "").strip().lower()
+    d = (v or "").strip().lower()
+    d = d.split("://", 1)[-1]
+    return d.split("/", 1)[0]
 
 
 def _normalized_domain_list(csv_value: str) -> list[str]:
