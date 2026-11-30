@@ -1126,6 +1126,23 @@ class CategoryImageRenditionTests(TestCase):
         self.assertIsNone(out["card_image"])
         self.assertEqual(process_category(c), [])
 
+    def test_product_group_hero_renditions(self):
+        from django.core.files.base import ContentFile
+
+        from catalog.models import ProductGroup
+        from catalog.services.category_images import process_category
+
+        g = ProductGroup.objects.create(code="ziema", name="Žiemos žūklė", hero_image_alt="Ledas")
+        g.hero_image.save("hero.png", ContentFile(self._png()), save=True)
+        self.assertEqual(process_category(g), ["hero"])
+        r = self.client.get("/api/v1/catalog/product-groups/ziema")
+        self.assertEqual(r.status_code, 200)
+        body = r.json()
+        self.assertTrue(body["hero_image_url"].endswith("_1600.webp"))
+        self.assertIn("productgroup-renditions/", body["hero_image_url"])
+        self.assertEqual(body["hero_image_alt"], "Ledas")
+        self.assertEqual(len(body["hero_image"]["webp_srcset"]), 4)
+
     def test_stale_task_does_not_overwrite_newer_source(self):
         from unittest import mock
 

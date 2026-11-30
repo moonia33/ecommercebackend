@@ -10,7 +10,7 @@ from checkout.services import expire_pending_payment_reservations
 
 
 class Command(BaseCommand):
-    help = "Expire inventory reservations for pending_payment orders (release reserved qty and cancel orders)."
+    help = "Expire inventory reservations for pending (unpaid) orders (release reserved qty and cancel orders)."
 
     def add_arguments(self, parser):
         parser.add_argument(
@@ -31,7 +31,7 @@ class Command(BaseCommand):
             cutoff_bank = now - timedelta(hours=ttl_bank_hours)
 
             qs = (
-                Order.objects.filter(status=Order.Status.PENDING_PAYMENT)
+                Order.objects.filter(status=Order.Status.PENDING)
                 .select_related("payment_intent")
                 .order_by("id")
             )

@@ -12,6 +12,7 @@ from catalog.localization import (
     localize_feature_value,
     localize_option_type,
     localize_option_value,
+    localize_product_group,
 )
 from catalog.models import (
     Brand,
@@ -411,7 +412,10 @@ def build_facets_payload(
     return {
         "categories": categories_out,
         "brands": brands_out,
-        "product_groups": [{"id": g.id, "code": g.code, "name": g.name, "description": g.description or ""} for g in groups_qs],
+        "product_groups": [
+            {"id": g.id, "code": g.code, **localize_product_group(g, language_code=language_code)}
+            for g in groups_qs.prefetch_related("translations")
+        ],
         "features": features_out,
         "option_types": option_types_out,
     }

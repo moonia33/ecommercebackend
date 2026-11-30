@@ -44,6 +44,7 @@ def send_templated_email(
     context: dict[str, Any] | None = None,
     from_email: str | None = None,
     language_code: str | None = None,
+    shop=None,
     attachments: list[str] | None = None,
 ) -> SendEmailResult:
     """Send an email based on a DB-stored template.
@@ -64,7 +65,7 @@ def send_templated_email(
         return SendEmailResult(ok=False, outbound_id=outbound.id, error=outbound.error_message)
 
     resolved_language_code = normalize_language_code(language_code) or get_default_language_code()
-    langs = translation_fallback_chain(resolved_language_code)
+    langs = translation_fallback_chain(resolved_language_code, shop=shop)
     templates = list(
         EmailTemplate.objects.filter(
             key=template_key,

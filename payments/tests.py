@@ -32,7 +32,7 @@ class MontonioOrderPayloadTests(TestCase):
         self.user = User.objects.create_user(email="p@example.com", password="x")
         self.order = Order.objects.create(
             user=self.user,
-            status=Order.Status.PENDING_PAYMENT,
+            status=Order.Status.PENDING,
             total_gross="24.20",
             currency="EUR",
             country_code="LT",
@@ -69,7 +69,7 @@ class MontonioWebhookTests(TestCase):
         self.user = User.objects.create_user(email="m@example.com", password="x")
         self.order = Order.objects.create(
             user=self.user,
-            status=Order.Status.PENDING_PAYMENT,
+            status=Order.Status.PENDING,
             total_gross="24.20",
             currency="EUR",
             country_code="LT",
@@ -96,7 +96,7 @@ class MontonioWebhookTests(TestCase):
         self.order.refresh_from_db()
         self.assertEqual(self.pi.status, PaymentIntent.Status.SUCCEEDED)
         self.assertEqual(self.pi.external_id, "m-uuid-123")
-        self.assertEqual(self.order.status, Order.Status.PAID)
+        self.assertEqual(self.order.payment_status, Order.PaymentStatus.PAID)
 
     def test_webhook_is_idempotent(self):
         token = _order_token(merchantReference=str(self.order.id))
@@ -130,7 +130,7 @@ class MontonioWebhookTests(TestCase):
         self.pi.refresh_from_db()
         self.assertEqual(self.pi.status, PaymentIntent.Status.FAILED)
         self.order.refresh_from_db()
-        self.assertEqual(self.order.status, Order.Status.PENDING_PAYMENT)
+        self.assertEqual(self.order.status, Order.Status.PENDING)
 
 
 def _refund_token(**overrides) -> str:
@@ -153,7 +153,7 @@ class MontonioRefundWebhookTests(TestCase):
         self.user = User.objects.create_user(email="m@example.com", password="x")
         self.order = Order.objects.create(
             user=self.user,
-            status=Order.Status.PAID,
+            status=Order.Status.PROCESSING, payment_status=Order.PaymentStatus.PAID,
             total_gross="24.20",
             currency="EUR",
             country_code="LT",
@@ -264,7 +264,7 @@ class InbankCallbackTests(TestCase):
         self.user = User.objects.create_user(email="m@example.com", password="x")
         self.order = Order.objects.create(
             user=self.user,
-            status=Order.Status.PENDING_PAYMENT,
+            status=Order.Status.PENDING,
             total_gross="300.00",
             currency="EUR",
             country_code="LT",
@@ -291,7 +291,7 @@ class InbankCallbackTests(TestCase):
         self.pi.refresh_from_db()
         self.order.refresh_from_db()
         self.assertEqual(self.pi.status, PaymentIntent.Status.SUCCEEDED)
-        self.assertEqual(self.order.status, Order.Status.PAID)
+        self.assertEqual(self.order.payment_status, Order.PaymentStatus.PAID)
         self.assertIn("last_callback", self.pi.raw_response)
 
     def test_cancelled_and_declined(self):

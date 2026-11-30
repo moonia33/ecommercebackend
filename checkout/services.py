@@ -486,11 +486,11 @@ def _send_paid_confirmation(*, order, is_digital: bool) -> None:
         from notifications.services import send_templated_email
 
         shop_url = (getattr(_settings, "STOREFRONT_URL", "") or "").rstrip("/")
-        shop = getattr(order, "shop", None)
         send_templated_email(
             template_key="order_paid",
             to_email=to_email,
-            language_code=getattr(shop, "default_language_code", "") or "lt",
+            language_code=order.customer_language,
+            shop=getattr(order, "shop", None),
             context={
                 "order_id": order.id,
                 "total_gross": order.total_gross,
@@ -645,7 +645,7 @@ def expire_pending_payment_reservations(*, now=None) -> int:
     cutoff_inbank = now - timedelta(hours=ttl_inbank_hours)
 
     qs = (
-        Order.objects.filter(status=Order.Status.PENDING_PAYMENT)
+        Order.objects.filter(status=Order.Status.PENDING)
         .select_related("payment_intent")
         .order_by("id")
     )
@@ -675,7 +675,7 @@ def expire_pending_payment_reservations(*, now=None) -> int:
             o = Order.objects.select_for_update(of=("self",)).select_related("payment_intent").filter(id=oid).first()
             if not o:
                 continue
-            if o.status != Order.Status.PENDING_PAYMENT:
+            if o.status != Order.Status.PENDING:
                 continue
 
             release_inventory_for_order(order_id=o.id)
@@ -684,8 +684,8 @@ def expire_pending_payment_reservations(*, now=None) -> int:
                 restore_card_debits_for_order(order=o)
             except Exception:
                 pass
-            o.status = Order.Status.CANCELLED
-            o.save(update_fields=["status", "updated_at"])
+            from checkout.order_state import mark_order_cancelled
+            mark_order_cancelled(o)
 
             pi = getattr(o, "payment_intent", None)
             if pi and pi.status not in {PaymentIntent.Status.SUCCEEDED, PaymentIntent.Status.CANCELLED}:

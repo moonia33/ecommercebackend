@@ -201,7 +201,7 @@ def for_you_recommendations(
         purchased_ids = set(
             OrderLine.objects.filter(
                 order__user=user,
-                order__status=Order.Status.PAID,
+                order__payment_status__in=Order.PAID_PAYMENT_STATUSES,
                 variant__isnull=False,
             ).values_list("variant__product_id", flat=True)
         )

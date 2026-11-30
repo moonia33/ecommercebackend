@@ -3,7 +3,7 @@ from __future__ import annotations
 from decimal import Decimal
 from unittest.mock import patch
 
-from django.test import TestCase
+from django.test import SimpleTestCase, TestCase
 from django.utils import timezone
 
 from accounts.models import User
@@ -33,7 +33,7 @@ class InvoiceBase(TestCase):
             email="buyer@example.com", password="x")
         self.order = Order.objects.create(
             user=self.user, shop=self.shop,
-            status=Order.Status.PAID,
+            status=Order.Status.PROCESSING, payment_status=Order.PaymentStatus.PAID,
             currency="EUR", country_code="LT",
             shipping_full_name="Test Buyer",
             shipping_line1="Gatve 1", shipping_city="Kaunas",
@@ -59,7 +59,7 @@ class InvoiceNumberingTests(InvoiceBase):
     def test_sequential_numbers_per_shop_year(self):
         inv1 = issue_invoice_for_order(self.order)
         o2 = Order.objects.create(
-            user=self.user, shop=self.shop, status=Order.Status.PAID,
+            user=self.user, shop=self.shop, status=Order.Status.PROCESSING, payment_status=Order.PaymentStatus.PAID,
             currency="EUR", country_code="LT")
         inv2 = issue_invoice_for_order(o2)
         year = timezone.localdate().year
@@ -304,3 +304,18 @@ class CreditDiscountClawbackTests(InvoiceBase):
         self.assertEqual(credit.totals["gross"], "0.50")
         self.assertEqual(list(credit.lines.values_list(
             "line_type", flat=True)), ["discount"])
+
+
+class InvoiceLabelsTests(SimpleTestCase):
+    def test_lt_only_lithuanian(self):
+        from billing.invoice_i18n import invoice_labels
+
+        self.assertEqual(invoice_labels("lt")["buyer"], "Pirkėjas")
+        self.assertEqual(invoice_labels("")["buyer"], "Pirkėjas")
+
+    def test_other_language_is_bilingual(self):
+        from billing.invoice_i18n import invoice_labels
+
+        self.assertEqual(invoice_labels("pl")["buyer"], "Pirkėjas / Nabywca")
+        self.assertEqual(invoice_labels("en-GB")["invoice"], "SĄSKAITA FAKTŪRA / INVOICE")
+        self.assertEqual(invoice_labels("en")["phone"], "Tel.")

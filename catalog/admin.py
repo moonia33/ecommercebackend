@@ -11,18 +11,14 @@ from mptt.admin import DraggableMPTTAdmin
 
 from api.admin_i18n import apply_language_code_choices
 
-from .widgets import TableEditorWidget, ToastUIMarkdownWidget
-
 from .models import (
-    VariantPriceHistory,
     Activity,
     ActivityRule,
     ActivityTranslation,
-    ProductActivity,
+    BackInStockSubscription,
     Badge,
     BadgeRule,
     BadgeTranslation,
-    ProductBadge,
     Brand,
     BrandTranslation,
     Category,
@@ -31,38 +27,43 @@ from .models import (
     ContentBlock,
     ContentBlockTranslation,
     ContentRule,
+    EnrichmentMatch,
+    EnrichmentRule,
+    EnrichmentRun,
     Feature,
     FeatureTranslation,
     FeatureValue,
     FeatureValueGroup,
     FeatureValueTranslation,
+    InventoryItem,
+    LegacyRedirect,
     OptionType,
     OptionTypeTranslation,
     OptionValue,
     OptionValueGroup,
     OptionValueTranslation,
     Product,
-    ProductSlugRedirect,
-    ProductTranslation,
+    ProductActivity,
+    ProductBadge,
     ProductFeatureValue,
     ProductGroup,
+    ProductGroupTranslation,
     ProductImage,
     ProductOptionType,
+    ProductSlugRedirect,
+    ProductTranslation,
+    ShopAssortmentRule,
+    ShopPriceList,
+    ShopPriceRule,
     TaxClass,
     TaxRate,
     Variant,
     VariantFeatureValue,
     VariantOptionValue,
+    VariantPriceHistory,
     Warehouse,
-    InventoryItem,
-    BackInStockSubscription,
-    EnrichmentRule,
-    EnrichmentRun,
-    EnrichmentMatch,
-    ShopAssortmentRule,
-    ShopPriceList,
-    ShopPriceRule,
 )
+from .widgets import TableEditorWidget, ToastUIMarkdownWidget
 
 
 class CategoryTranslationInline(admin.StackedInline):
@@ -1000,8 +1001,14 @@ class InventoryItemAdmin(admin.ModelAdmin):
         return obj.qty_available
 
 
+class ProductGroupTranslationInline(admin.StackedInline):
+    model = ProductGroupTranslation
+    extra = 0
+
+
 @admin.register(ProductGroup)
 class ProductGroupAdmin(admin.ModelAdmin):
+    inlines = [ProductGroupTranslationInline]
     list_display = ("code", "name", "is_active")
     list_filter = ("is_active",)
     search_fields = ("code", "name")
@@ -1265,6 +1272,15 @@ class ShopPriceRuleAdmin(admin.ModelAdmin):
     list_filter = ("price_list__shop", "price_list", "rule_type", "is_active")
     search_fields = ("price_list__code", "variant__sku", "product__sku", "product__name")
     autocomplete_fields = ("price_list", "product", "variant", "category", "brand", "product_group")
+
+
+@admin.register(LegacyRedirect)
+class LegacyRedirectAdmin(admin.ModelAdmin):
+    list_display = ("old_path", "language_code", "target_type", "product", "category", "brand", "hits", "last_hit_at")
+    list_filter = ("source", "target_type", "language_code", "shop")
+    search_fields = ("old_path", "legacy_id", "product__sku", "target_slug", "target_path")
+    raw_id_fields = ("product", "category", "brand")
+    readonly_fields = ("hits", "last_hit_at", "created_at", "updated_at")
 
 
 @admin.register(ProductSlugRedirect)

@@ -320,7 +320,7 @@ def get_products_for_grid(
             _sold_qty=Coalesce(
                 Sum(
                     "variants__order_lines__qty",
-                    filter=Q(variants__order_lines__order__status=Order.Status.PAID),
+                    filter=Q(variants__order_lines__order__payment_status__in=Order.PAID_PAYMENT_STATUSES),
                     output_field=IntegerField(),
                 ),
                 Value(0),

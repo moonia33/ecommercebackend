@@ -270,6 +270,9 @@ class ProductGroupOut(Schema):
     code: str
     name: str
     description: str = ""
+    hero_image_url: str | None = None
+    hero_image_alt: str = ""
+    hero_image: CategoryImageOut | None = None
 
 
 class FeatureValueOut(Schema):

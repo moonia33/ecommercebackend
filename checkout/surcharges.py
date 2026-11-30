@@ -6,6 +6,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from checkout.models import Order, OrderEvent, PaymentIntent, Surcharge
+from checkout.order_state import refresh_refund_status
 from payments import montonio
 
 
@@ -249,7 +250,7 @@ def create_surcharge(
 def _create_montonio_link(s: Surcharge, *, language_code: str | None = None) -> None:
     result = montonio.create_order_payment(
         order=s.order,
-        language_code=language_code,
+        language_code=language_code or s.order.language_code or None,
         amount_override=s.amount_gross,
         merchant_reference=s.reference,
         description=s.reason or f"Order {s.order_id} surcharge",
@@ -308,6 +309,8 @@ def mark_surcharge_paid(*, surcharge: Surcharge, user=None) -> Surcharge:
     surcharge.status = Surcharge.Status.PAID
     surcharge.paid_at = timezone.now()
     surcharge.save(update_fields=["status", "paid_at", "updated_at"])
+    if surcharge.direction == Surcharge.Direction.REFUND:
+        refresh_refund_status(surcharge.order)
     OrderEvent.objects.create(
         order=surcharge.order,
         kind=OrderEvent.Kind.PAYMENT,
@@ -343,6 +346,7 @@ def resolve_refund(*, surcharge: Surcharge, user=None) -> Surcharge:
         raise ValueError("Only refund surcharges can be resolved")
     surcharge.status = Surcharge.Status.RESOLVED
     surcharge.save(update_fields=["status", "updated_at"])
+    refresh_refund_status(surcharge.order)
     OrderEvent.objects.create(
         order=surcharge.order,
         kind=OrderEvent.Kind.PAYMENT,
@@ -374,9 +378,8 @@ def send_surcharge_email(*, surcharge: Surcharge,
         template_key="order_surcharge",
         to_email=getattr(order.user, "email", "") or "",
         context=context,
-        language_code=language_code
-        or getattr(order.shop, "default_language_code", "")
-        or "lt",
+        language_code=language_code or order.customer_language,
+        shop=getattr(order, "shop", None),
     )
     if res.ok:
         surcharge.emailed_at = timezone.now()

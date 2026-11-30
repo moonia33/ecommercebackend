@@ -20,32 +20,32 @@
 </head>
 <body>
   {% if invoice.kind == 'credit' %}
-  <h1>KREDITO SĄSKAITA FAKTŪRA {{ invoice.number }}</h1>
+  <h1>{{ t.credit }} {{ invoice.number }}</h1>
   {% else %}
-  <h1>SĄSKAITA FAKTŪRA {{ invoice.number }}</h1>
+  <h1>{{ t.invoice }} {{ invoice.number }}</h1>
   {% endif %}
   <div class="muted">
-    Išrašyta: {{ invoice.issue_date }}{% if invoice.credit_of %} · Susijusi sąskaita: {{ invoice.credit_of.number }}{% endif %}
-    · Užsakymas #{{ order.id }}
+    {{ t.issued }}: {{ invoice.issue_date }}{% if invoice.credit_of %} · {{ t.related }}: {{ invoice.credit_of.number }}{% endif %}
+    · {{ t.order }} #{{ order.id }}
   </div>
 
   <table class="parties">
     <tr>
       <td>
         <strong>{{ seller.legal_name }}</strong><br>
-        {% if seller.company_code %}Įmonės kodas: {{ seller.company_code }}<br>{% endif %}
-        {% if seller.vat_code %}PVM kodas: {{ seller.vat_code }}<br>{% endif %}
+        {% if seller.company_code %}{{ t.company_code }}: {{ seller.company_code }}<br>{% endif %}
+        {% if seller.vat_code %}{{ t.vat_code }}: {{ seller.vat_code }}<br>{% endif %}
         {% if seller.address_line1 %}{{ seller.address_line1 }}, {% endif %}
         {{ seller.postal_code }} {{ seller.city }}{% if seller.country_code %}, {{ seller.country_code }}{% endif %}<br>
-        {% if seller.phone %}Tel. {{ seller.phone }}<br>{% endif %}
+        {% if seller.phone %}{{ t.phone }} {{ seller.phone }}<br>{% endif %}
         {% if seller.email %}{{ seller.email }}{% endif %}
       </td>
       <td>
-        <strong>Pirkėjas</strong><br>
+        <strong>{{ t.buyer }}</strong><br>
         {{ buyer.full_name }}{% if buyer.company %}<br>{{ buyer.company }}{% endif %}<br>
         {% if buyer.address_line1 %}{{ buyer.address_line1 }}, {% endif %}
         {{ buyer.postal_code }} {{ buyer.city }}{% if buyer.country_code %}, {{ buyer.country_code }}{% endif %}<br>
-        {% if buyer.phone %}Tel. {{ buyer.phone }}<br>{% endif %}
+        {% if buyer.phone %}{{ t.phone }} {{ buyer.phone }}<br>{% endif %}
         {% if buyer.email %}{{ buyer.email }}{% endif %}
       </td>
     </tr>
@@ -54,9 +54,9 @@
   <table class="lines">
     <thead>
       <tr>
-        <th>Pavadinimas</th><th>Kodas</th>
-        <th class="num">Kiekis</th><th class="num">Kaina</th>
-        <th class="num">PVM %</th><th class="num">Suma</th>
+        <th>{{ t.name }}</th><th>{{ t.sku }}</th>
+        <th class="num">{{ t.qty }}</th><th class="num">{{ t.price }}</th>
+        <th class="num">{{ t.vat_rate }}</th><th class="num">{{ t.amount }}</th>
       </tr>
     </thead>
     <tbody>
@@ -74,14 +74,14 @@
   </table>
 
   <table class="totals">
-    <tr><td>Suma be PVM</td><td class="num">{{ totals.net }} {{ invoice.currency }}</td></tr>
-    <tr><td>PVM</td><td class="num">{{ totals.vat }} {{ invoice.currency }}</td></tr>
-    <tr class="grand"><td>Iš viso</td><td class="num">{{ totals.gross }} {{ invoice.currency }}</td></tr>
+    <tr><td>{{ t.net }}</td><td class="num">{{ totals.net }} {{ invoice.currency }}</td></tr>
+    <tr><td>{{ t.vat }}</td><td class="num">{{ totals.vat }} {{ invoice.currency }}</td></tr>
+    <tr class="grand"><td>{{ t.total }}</td><td class="num">{{ totals.gross }} {{ invoice.currency }}</td></tr>
   </table>
 
   {% if seller.iban %}
   <div class="footer">
-    Mokėjimas: {{ seller.bank_name }} · {{ seller.iban }}{% if seller.swift %} · {{ seller.swift }}{% endif %}
+    {{ t.payment }}: {{ seller.bank_name }} · {{ seller.iban }}{% if seller.swift %} · {{ seller.swift }}{% endif %}
   </div>
   {% endif %}
   {% if seller.footer %}<div class="footer">{{ seller.footer|linebreaksbr }}</div>{% endif %}
