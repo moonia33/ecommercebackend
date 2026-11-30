@@ -227,9 +227,9 @@ def slug_alternates(obj, localize) -> list[dict[str, str]]:
         for lang in sorted(x for x in langs if x)
     ]
     # resolve_*_by_slug pirma ieško bazinio slug'o: vertimo slug'as, sutampantis su kito
-    # objekto baziniu, atidarytų kitą puslapį – tokios alternatyvos nerodome.
+    # aktyvaus objekto baziniu, atidarytų kitą puslapį – tokios alternatyvos nerodome.
     taken = set(
-        type(obj).objects.filter(slug__in=[a["slug"] for a in out])
+        type(obj).objects.filter(slug__in=[a["slug"] for a in out], is_active=True)
         .exclude(pk=obj.pk).values_list("slug", flat=True)
     )
     return [a for a in out if a["slug"] not in taken]

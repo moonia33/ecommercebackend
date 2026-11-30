@@ -142,6 +142,16 @@ class CatalogLocalizationTests(TestCase):
         )
 
     @override_settings(LANGUAGE_CODE="lt", LANGUAGES=[("lt", "Lithuanian"), ("pl", "Polish")], SUPPORTED_LANGUAGE_CODES=["lt", "pl"])
+    def test_slug_alternates_ignore_inactive_slug_owner(self):
+        from catalog.localization import slug_alternates
+
+        Category.objects.create(name="Datori", slug="datori", is_active=False)
+        self.assertIn(
+            {"language_code": "pl", "slug": "datori"},
+            slug_alternates(self.category, localize_category),
+        )
+
+    @override_settings(LANGUAGE_CODE="lt", LANGUAGES=[("lt", "Lithuanian"), ("pl", "Polish")], SUPPORTED_LANGUAGE_CODES=["lt", "pl"])
     def test_product_alternates_skip_shop_without_product(self):
         from api.models import Shop
         from catalog.models import ShopAssortmentRule
