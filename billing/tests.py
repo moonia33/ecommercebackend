@@ -3,7 +3,7 @@ from __future__ import annotations
 from decimal import Decimal
 from unittest.mock import patch
 
-from django.test import TestCase
+from django.test import SimpleTestCase, TestCase
 from django.utils import timezone
 
 from accounts.models import User
@@ -304,3 +304,18 @@ class CreditDiscountClawbackTests(InvoiceBase):
         self.assertEqual(credit.totals["gross"], "0.50")
         self.assertEqual(list(credit.lines.values_list(
             "line_type", flat=True)), ["discount"])
+
+
+class InvoiceLabelsTests(SimpleTestCase):
+    def test_lt_only_lithuanian(self):
+        from billing.invoice_i18n import invoice_labels
+
+        self.assertEqual(invoice_labels("lt")["buyer"], "Pirkėjas")
+        self.assertEqual(invoice_labels("")["buyer"], "Pirkėjas")
+
+    def test_other_language_is_bilingual(self):
+        from billing.invoice_i18n import invoice_labels
+
+        self.assertEqual(invoice_labels("pl")["buyer"], "Pirkėjas / Nabywca")
+        self.assertEqual(invoice_labels("en-GB")["invoice"], "SĄSKAITA FAKTŪRA / INVOICE")
+        self.assertEqual(invoice_labels("en")["phone"], "Tel.")

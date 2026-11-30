@@ -645,6 +645,7 @@ def checkout_confirm(request, payload: CheckoutConfirmIn):
             idempotency_key=idem_key or "",
             currency="EUR",
             country_code=country_code,
+            language_code=get_request_language_code(request),
             reverse_charge=reverse_charge,
             customer_vat_no=((addr.company_vat_no or "").strip() if addr else ""),
             shipping_method=shipping_method,

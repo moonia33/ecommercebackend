@@ -147,7 +147,9 @@ def get_request_language_code(
         if qp and qp in allowed:
             return qp
 
-    if not single_language_mode():
+    # Be Accept-Language Django grąžintų globalų LANGUAGE_CODE ir užgožtų shop'o kalbą.
+    has_hdr = bool(getattr(request, "META", {}).get("HTTP_ACCEPT_LANGUAGE"))
+    if has_hdr and not single_language_mode():
         try:
             hdr = normalize_language_code(translation.get_language_from_request(request, check_path=False))
         except Exception:

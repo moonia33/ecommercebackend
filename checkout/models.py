@@ -234,6 +234,8 @@ class Order(models.Model):
 
     currency = models.CharField(max_length=3, default="EUR")
     country_code = models.CharField(max_length=2, default="LT")
+    # Pirkėjo kalba užsakymo metu: laiškai, sąskaitos PDF, Montonio locale.
+    language_code = models.CharField(max_length=8, blank=True, default="")
 
     # VAT snapshot (auditability — sprendimas fiksuojamas order'yje,
     # kad recalculate_totals() ir sąskaitos liktų deterministinės).
@@ -352,6 +354,10 @@ class Order(models.Model):
             )
         ]
         ordering = ["-created_at", "-id"]
+
+    @property
+    def customer_language(self) -> str:
+        return (self.language_code or getattr(self.shop, "default_language_code", "") or "lt").lower()
 
     def __str__(self) -> str:
         return f"order:{self.id} user:{self.user_id} {self.status}"

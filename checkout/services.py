@@ -486,11 +486,11 @@ def _send_paid_confirmation(*, order, is_digital: bool) -> None:
         from notifications.services import send_templated_email
 
         shop_url = (getattr(_settings, "STOREFRONT_URL", "") or "").rstrip("/")
-        shop = getattr(order, "shop", None)
         send_templated_email(
             template_key="order_paid",
             to_email=to_email,
-            language_code=getattr(shop, "default_language_code", "") or "lt",
+            language_code=order.customer_language,
+            shop=getattr(order, "shop", None),
             context={
                 "order_id": order.id,
                 "total_gross": order.total_gross,
