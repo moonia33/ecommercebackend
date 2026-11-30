@@ -250,7 +250,7 @@ def create_surcharge(
 def _create_montonio_link(s: Surcharge, *, language_code: str | None = None) -> None:
     result = montonio.create_order_payment(
         order=s.order,
-        language_code=language_code,
+        language_code=language_code or s.order.customer_language,
         amount_override=s.amount_gross,
         merchant_reference=s.reference,
         description=s.reason or f"Order {s.order_id} surcharge",
@@ -378,9 +378,7 @@ def send_surcharge_email(*, surcharge: Surcharge,
         template_key="order_surcharge",
         to_email=getattr(order.user, "email", "") or "",
         context=context,
-        language_code=language_code
-        or getattr(order.shop, "default_language_code", "")
-        or "lt",
+        language_code=language_code or order.customer_language,
     )
     if res.ok:
         surcharge.emailed_at = timezone.now()

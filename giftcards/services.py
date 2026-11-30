@@ -209,6 +209,7 @@ def _email_issued_cards(*, order, cards: list[GiftCard]) -> None:
             send_templated_email(
                 template_key="gift_card_issued",
                 to_email=to_email,
+                language_code=order.customer_language,
                 context={
                     "card_code": card.code,
                     "amount": f"{card.initial_amount} {card.currency}",

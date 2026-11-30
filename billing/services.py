@@ -4,7 +4,6 @@ import logging
 from decimal import Decimal
 from typing import Any
 
-from django.conf import settings
 from django.core.files.base import ContentFile
 from django.db import transaction
 from django.template.loader import render_to_string
@@ -12,6 +11,7 @@ from django.utils import timezone
 
 from checkout.models import Order
 
+from .invoice_i18n import invoice_labels
 from .models import Invoice, InvoiceLine, InvoiceSeries, ShopBillingProfile
 
 logger = logging.getLogger(__name__)
@@ -79,12 +79,7 @@ def _next_invoice_number(shop, kind: str, year: int) -> str:
 
 
 def _order_language(order: Order) -> str:
-    shop = order.shop
-    return (
-        getattr(shop, "default_language_code", "")
-        or getattr(settings, "LANGUAGE_CODE", "lt")
-        or "lt"
-    )
+    return order.customer_language
 
 
 def _invoice_totals(lines: list[InvoiceLine]) -> dict[str, str]:
@@ -188,6 +183,7 @@ def render_invoice_pdf(invoice: Invoice) -> bytes:
         "seller": invoice.seller or {},
         "buyer": invoice.buyer or {},
         "totals": invoice.totals or {},
+        "t": invoice_labels(invoice.language_code),
     })
     return HTML(string=html).write_pdf()
 

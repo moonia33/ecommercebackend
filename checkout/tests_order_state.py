@@ -94,3 +94,32 @@ class OrderStateTests(TestCase):
         o.refresh_from_db()
         self.assertEqual((o.status, o.payment_status), (Order.Status.PROCESSING, Order.PaymentStatus.PAID))
 
+
+
+class OrderLanguageTests(TestCase):
+    def setUp(self):
+        from api.models import Shop
+
+        self.user = get_user_model().objects.create_user(email="ol@example.com", password="x")
+        self.shop = Shop.objects.create(code="pl", name="PL", primary_domain="pl.local",
+                                        default_language_code="lt")
+
+    def test_customer_language_prefers_order(self):
+        o = Order.objects.create(user=self.user, shop=self.shop, language_code="pl")
+        self.assertEqual(o.customer_language, "pl")
+
+    def test_customer_language_falls_back_to_shop_then_lt(self):
+        self.assertEqual(Order.objects.create(user=self.user, shop=self.shop).customer_language, "lt")
+        self.assertEqual(Order.objects.create(user=self.user).customer_language, "lt")
+
+    def test_surcharge_email_uses_order_language(self):
+        from unittest import mock
+
+        from checkout.surcharges import send_surcharge_email
+
+        o = Order.objects.create(user=self.user, shop=self.shop, language_code="en")
+        s = Surcharge.objects.create(order=o, amount_gross=Decimal("5.00"))
+        with mock.patch("notifications.services.send_templated_email") as send:
+            send.return_value = mock.Mock(ok=True)
+            send_surcharge_email(surcharge=s)
+        self.assertEqual(send.call_args.kwargs["language_code"], "en")

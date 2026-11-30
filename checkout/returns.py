@@ -173,14 +173,13 @@ def send_return_instructions(ret: ReturnRequest) -> bool:
     to_email = getattr(getattr(order, "user", None), "email", "") or ""
     if not to_email:
         return False
-    shop = getattr(order, "shop", None)
     lines_text = "\n".join(
         f"- {rl.order_line.name or rl.order_line.sku} x{rl.qty}"
         for rl in ret.lines.select_related("order_line").all())
     res = send_templated_email(
         template_key="return_instructions",
         to_email=to_email,
-        language_code=getattr(shop, "default_language_code", "") or "lt",
+        language_code=order.customer_language,
         context={
             "return_number": ret.number,
             "order_id": order.id,
