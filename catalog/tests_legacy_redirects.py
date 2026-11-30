@@ -70,6 +70,13 @@ class LegacyRedirectTests(TestCase):
 
     def test_exact_paths_case_and_trailing_slash(self):
         self.assertEqual(self._loc("/1605615/rite-sena"), "/p/rite-nauja")
+        from cms.models import CmsPage
+
+        CmsPage.objects.create(shop=self.shop, slug="grazinimas", is_active=True)
+        LegacyRedirect.objects.create(
+            old_path="/de/content/ruckgabe", legacy_kind="cms", language_code="de",
+            target_type=LegacyRedirect.TargetType.CMS, target_slug="grazinimas")
+        self.assertEqual(self._loc("/de/content/ruckgabe"), "/info/grazinimas")
         self.assertEqual(self._loc("/1605615/Rite-Sena/"), "/p/rite-nauja")
         self.assertEqual(self._loc("/ziemines-rites"), "/k/rites")
         self.assertEqual(self._loc("/brand/shimano"), "/g/shimano")

@@ -159,6 +159,15 @@ def _product_path(product: Product | None, shop: Shop | None, language: str) -> 
     return _category_path(product.category, language)
 
 
+def _cms_page_exists(shop: Shop, slug: str) -> bool:
+    """CMS puslapis gali būti tik vieno shop'o – kitame domene jis būtų 404."""
+    from cms.models import CmsPage
+
+    return CmsPage.objects.filter(
+        Q(shop_id=shop.id) | Q(shop__isnull=True), slug=slug, is_active=True
+    ).exists()
+
+
 def build_target(obj, language: str, current: Shop | None) -> RedirectTarget | None:
     shop, lang = _target_shop(language, current)
     if isinstance(obj, Category):
@@ -175,6 +184,9 @@ def build_target(obj, language: str, current: Shop | None) -> RedirectTarget | N
             path = f"/g/{localize_brand(brand, language_code=lang)['slug']}" if brand and brand.is_active else None
         elif target_type == T.CMS:
             path = f"/info/{obj.target_slug}" if obj.target_slug else None
+            if path and shop is not None and current is not None and shop.id != current.id:
+                if not _cms_page_exists(shop, obj.target_slug):
+                    shop = current
         else:
             # Laisvas kelias lieka dabartiniame domene (FE lokalizuoja maršrutą).
             shop = current
