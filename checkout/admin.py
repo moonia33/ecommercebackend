@@ -174,6 +174,7 @@ class OrderAdmin(admin.ModelAdmin):
         "shop",
         "user",
         "status",
+        "payment_status",
         "delivery_status",
         "delivery_eta",
         "fulfillment_badge",
@@ -187,6 +188,7 @@ class OrderAdmin(admin.ModelAdmin):
     list_filter = (
         "shop",
         "status",
+        "payment_status",
         "delivery_status",
         "carrier_code",
         "fulfillment_mode",
@@ -545,7 +547,7 @@ class OrderAdmin(admin.ModelAdmin):
             pi = getattr(o, "payment_intent", None)
             if not pi or pi.provider != PaymentIntent.Provider.BANK_TRANSFER:
                 continue
-            if o.status == Order.Status.PAID and pi.status == PaymentIntent.Status.SUCCEEDED:
+            if o.payment_status in Order.PAID_PAYMENT_STATUSES and pi.status == PaymentIntent.Status.SUCCEEDED:
                 continue
 
             with transaction.atomic():
@@ -556,8 +558,8 @@ class OrderAdmin(admin.ModelAdmin):
                 if not pi or pi.provider != PaymentIntent.Provider.BANK_TRANSFER:
                     continue
 
-                o.status = Order.Status.PAID
-                o.save(update_fields=["status", "updated_at"])
+                from checkout.order_state import mark_order_paid
+                mark_order_paid(o)
                 pi.status = PaymentIntent.Status.SUCCEEDED
                 pi.save(update_fields=["status", "updated_at"])
                 finalize_paid_order(order_id=o.id)
@@ -600,8 +602,8 @@ class OrderAdmin(admin.ModelAdmin):
                 except Exception:
                     pass
 
-                o.status = Order.Status.CANCELLED
-                o.save(update_fields=["status", "updated_at"])
+                from checkout.order_state import mark_order_cancelled
+                mark_order_cancelled(o)
 
                 pi = getattr(o, "payment_intent", None)
                 if pi and pi.status not in {PaymentIntent.Status.SUCCEEDED, PaymentIntent.Status.CANCELLED}:
@@ -857,13 +859,16 @@ class OrderAdmin(admin.ModelAdmin):
             # but never keep a DPD locker FK.
             obj.pickup_locker = None
 
-        prev_status = None
+        prev_status = prev_payment = None
         if change and obj.pk:
-            prev_status = (
+            prev_status, prev_payment = (
                 Order.objects.filter(pk=obj.pk)
-                .values_list("status", flat=True)
+                .values_list("status", "payment_status")
                 .first()
-            )
+            ) or (None, None)
+        if prev_payment != obj.payment_status and obj.payment_status == Order.PaymentStatus.PAID:
+            from checkout.order_state import mark_order_paid
+            mark_order_paid(obj, save=False)
 
         super().save_model(request, obj, form, change)
 
@@ -871,7 +876,7 @@ class OrderAdmin(admin.ModelAdmin):
         # finalize: capture inventory + coupon + dovanų kortelių išleidimas
         # + digital order'iams delivered. Be to kortelės niekada
         # neišleistos.
-        if prev_status != Order.Status.PAID and obj.status == Order.Status.PAID:
+        if prev_payment != Order.PaymentStatus.PAID and obj.payment_status == Order.PaymentStatus.PAID:
             try:
                 pi = getattr(obj, "payment_intent", None)
                 if (

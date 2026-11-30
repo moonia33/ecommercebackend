@@ -126,8 +126,7 @@ def ops_payment_mark_paid(request, payment_id: int, payload: OpsPaymentActionIn)
     with transaction.atomic():
         pi.status = PaymentIntent.Status.SUCCEEDED
         pi.save(update_fields=["status", "updated_at"])
-        pi.order.status = Order.Status.PAID
-        pi.order.save(update_fields=["status", "updated_at"])
+        mark_order_paid(pi.order)
         finalize_paid_order(order_id=pi.order_id)
 
     _track_order_event(
@@ -155,10 +154,10 @@ def ops_payment_refund(request, payment_id: int, payload: OpsPaymentActionIn):
         raise HttpError(404, "Payment not found")
 
     with transaction.atomic():
+        was_paid = pi.status == PaymentIntent.Status.SUCCEEDED
         pi.status = PaymentIntent.Status.CANCELLED
         pi.save(update_fields=["status", "updated_at"])
-        pi.order.status = Order.Status.CANCELLED
-        pi.order.save(update_fields=["status", "updated_at"])
+        mark_order_cancelled(pi.order, refunded=was_paid)
         release_coupon_for_order(order_id=pi.order_id)
         release_inventory_for_order(order_id=pi.order_id)
         try:

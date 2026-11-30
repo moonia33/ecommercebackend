@@ -92,7 +92,7 @@ def ops_orders_pick_list(request, warehouse_code: str):
     }
     qs = (
         OrderLine.objects
-        .filter(order__status=Order.Status.PAID)
+        .filter(order__payment_status__in=Order.PAID_PAYMENT_STATUSES)
         .exclude(order__delivery_status__in=final_states)
         .filter(
             Q(offer__warehouse__code__iexact=wc)
@@ -1085,7 +1085,7 @@ def ops_create_order(request, payload: OpsOrderCreateIn):
         order = Order.objects.create(
             user=order_user,
             shop=shop,
-            status=payload.status or Order.Status.PENDING_PAYMENT,
+            status=Order.Status.PENDING,
             shipping_method=payload.shipping_method or "dpd_locker",
             shipping_full_name=payload.shipping_full_name,
             shipping_phone=payload.shipping_phone,
@@ -1156,6 +1156,9 @@ def ops_create_order(request, payload: OpsOrderCreateIn):
                     "missing": int(line.qty) - int(got),
                 })
 
+        if (payload.status or "") in {"paid", "processing", "completed"}:
+            mark_order_paid(order)
+
         if payload.note:
             OrderEvent.objects.create(
                 order=order,
@@ -1217,8 +1220,7 @@ def ops_merge_orders(request, payload: OpsOrderMergeIn):
                 pass
             src.events.update(order=primary)
 
-            src.status = Order.Status.CANCELLED
-            src.save(update_fields=["status", "updated_at"])
+            mark_order_cancelled(src)
             OrderEvent.objects.create(
                 order=src,
                 kind=OrderEvent.Kind.NOTE,

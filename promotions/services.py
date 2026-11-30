@@ -91,7 +91,7 @@ def redeem_coupon_for_paid_order(*, order_id: int) -> bool:
 
     with transaction.atomic():
         order = Order.objects.select_for_update().filter(id=int(order_id)).first()
-        if not order or order.status != Order.Status.PAID:
+        if not order or order.payment_status not in Order.PAID_PAYMENT_STATUSES:
             return False
 
         discount = order.discounts.filter(kind="coupon").order_by("id").first()

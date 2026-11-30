@@ -45,6 +45,7 @@ from checkout.models import (
     Shipment,
     Surcharge,
 )
+from checkout.order_state import mark_order_cancelled, mark_order_paid, refresh_refund_status
 from checkout.services import (
     capture_inventory_for_order, finalize_paid_order, release_inventory_for_order)
 from promotions.services import (
@@ -409,7 +410,7 @@ class OpsOrderCreateIn(Schema):
     shipping_country_code: str = "LT"
     country_code: str = "LT"
     shipping_net_manual: str | None = None
-    status: str = "pending_payment"
+    status: str = "pending"  # "paid" (or legacy) → mark_order_paid after create
     note: str = ""
     lines: list[OpsOrderCreateLineIn] = []
 
@@ -1064,7 +1065,7 @@ def _build_order_filter(filters: OpsOrderSearchIn, *, shop_id: int | None) -> tu
 
     payment_status = (filters.payment_status or "").strip()
     if payment_status:
-        order_q &= Q(payment_intent__status=payment_status)
+        order_q &= Q(payment_status=payment_status)
 
     shipping_type = (filters.shipping_type or "").strip().lower()
     if shipping_type == "pickup":
@@ -1217,7 +1218,7 @@ def _serialize_ops_order(order: Order) -> OpsOrderListItemOut:
             is_guest=(user is None),
         ),
         status=(order.status or ""),
-        payment_status=((getattr(pi, "status", "") or "") if pi is not None else ""),
+        payment_status=(order.payment_status or ""),
         delivery_status=(order.delivery_status or ""),
         fulfillment_mode=(order.fulfillment_mode or ""),
         supplier_reservation_status=(order.supplier_reservation_status or ""),
@@ -1244,8 +1245,8 @@ def _customer_order_stats(user_id: int | None, *, shop_id: int | None) -> OpsCus
         qs = qs.filter(shop_id=shop_id)
     agg = qs.aggregate(
         orders_count=Count("id"),
-        paid_orders_count=Count("id", filter=Q(status=Order.Status.PAID)),
-        total_spent=Sum("total_gross", filter=Q(status=Order.Status.PAID)),
+        paid_orders_count=Count("id", filter=Q(payment_status__in=Order.PAID_PAYMENT_STATUSES)),
+        total_spent=Sum("total_gross", filter=Q(payment_status__in=Order.PAID_PAYMENT_STATUSES)),
         last_order_at=Max("created_at"),
     )
     return OpsCustomerStatsOut(

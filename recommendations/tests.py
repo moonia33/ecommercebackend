@@ -100,7 +100,7 @@ class RecommendationBase(TestCase):
 
     def _paid_order(self, user, *products):
         order = Order.objects.create(
-            user=user, status=Order.Status.PAID,
+            user=user, status=Order.Status.PROCESSING, payment_status=Order.PaymentStatus.PAID,
             country_code="LT", currency="EUR")
         for i, p in enumerate(products):
             OrderLine.objects.create(
@@ -320,7 +320,7 @@ class CooccurrenceRebuildTests(RecommendationBase):
         b = self._product("B", category=self.cat_carp)
 
         order = Order.objects.create(
-            user=user, status=Order.Status.PENDING_PAYMENT,
+            user=user, status=Order.Status.PENDING,
             country_code="LT", currency="EUR")
         for p in (a, b):
             OrderLine.objects.create(

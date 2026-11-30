@@ -443,7 +443,7 @@ def _recent_sales_map(*, days: int) -> dict[int, int]:
     rows = (
         OrderLine.objects
         .filter(
-            order__status=Order.Status.PAID,
+            order__payment_status__in=Order.PAID_PAYMENT_STATUSES,
             order__created_at__gte=since,
             variant__isnull=False,
         )
@@ -525,7 +525,7 @@ def rebuild_cooccurrence(*, lookback_days: int | None = None) -> dict:
     rows = (
         OrderLine.objects
         .filter(
-            order__status=Order.Status.PAID,
+            order__payment_status__in=Order.PAID_PAYMENT_STATUSES,
             order__created_at__gte=since,
             variant__isnull=False,
         )
@@ -648,7 +648,7 @@ def rebuild_momentum(*, recent_days: int | None = None,
     rows = (
         OrderLine.objects
         .filter(
-            order__status=Order.Status.PAID,
+            order__payment_status__in=Order.PAID_PAYMENT_STATUSES,
             order__created_at__gte=window_since,
             variant__isnull=False,
         )
