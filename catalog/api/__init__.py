@@ -5,6 +5,7 @@ from . import (
     legacy,  # noqa: F401
     products,  # noqa: F401
     recently_viewed,  # noqa: F401
+    sitemap,  # noqa: F401
     taxonomy,  # noqa: F401
 )
 from .shared import *
