@@ -20,8 +20,12 @@ def _normalized_language_codes() -> set[str]:
 
 
 def _normalize_domain(v: str) -> str:
-    d = (v or "").strip().lower()
-    d = d.split("://", 1)[-1]
+    return (v or "").strip().lower()
+
+
+def _clean_domain(v: str) -> str:
+    """Admin input: `https://Example.com/` → `example.com`."""
+    d = _normalize_domain(v).split("://", 1)[-1]
     return d.split("/", 1)[0]
 
 
@@ -78,7 +82,7 @@ class Shop(models.Model):
         supported = _normalized_language_codes()
         self.default_language_code = (self.default_language_code or "").split("-")[0].strip().lower()
         self.default_country_code = (self.default_country_code or "").strip().upper()
-        self.primary_domain = _normalize_domain(self.primary_domain)
+        self.primary_domain = _clean_domain(self.primary_domain)
 
         if not self.primary_domain:
             raise ValidationError({"primary_domain": "Primary domain is required."})
