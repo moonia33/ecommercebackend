@@ -115,8 +115,20 @@ def find_redirect(path: str, query: str, shop: Shop | None) -> tuple[LegacyRedir
     return None, language
 
 
+# PS kalba → nauja kalba: lt/pl/lv lieka savo domene, visos kitos (de, ru, et...) → en.
+OWN_DOMAIN_LANGS = frozenset({"lt", "pl", "lv"})
+FALLBACK_LANG = "en"
+
+
+def target_language(language: str) -> str:
+    if not language or language in OWN_DOMAIN_LANGS:
+        return language
+    return FALLBACK_LANG
+
+
 def _target_shop(language: str, current: Shop | None) -> tuple[Shop | None, str]:
     """Shop, kurio domene rodoma ta kalba; jei tokio nėra – dabartinis shop ir jo kalba."""
+    language = target_language(language)
     if language and current is not None and current.default_language_code == language:
         return current, language
     if language:

@@ -101,6 +101,20 @@ class LegacyRedirectTests(TestCase):
         self.assertEqual(r, {"location": "https://pl.lr.local/p/kolowrotek", "external": True,
                              "target_type": "product"})
 
+    @override_settings(LANGUAGES=[("lt", "Lithuanian"), ("pl", "Polish"), ("en", "English"), ("lv", "Latvian")])
+    def test_other_languages_go_to_en_domain(self):
+        for code, lang, domain in (("lren", "en", "en.lr.local"), ("lrlv", "lv", "lv.lr.local")):
+            Shop.objects.create(
+                code=code, name=code, primary_domain=domain, default_language_code=lang,
+                default_country_code="LT", currency="EUR", is_active=True)
+        LegacyRedirect.objects.create(
+            old_path="/lv/1605615/spole", legacy_kind="product", legacy_id="1605615",
+            language_code="lv", target_type=LegacyRedirect.TargetType.PRODUCT, product=self.product)
+        self.assertEqual(self._loc("/de/1605615/rolle"), "https://en.lr.local/p/rite-nauja")
+        self.assertEqual(self._loc("/ru/1605615/kitas"), "https://en.lr.local/p/rite-nauja")
+        self.assertEqual(self._loc("/lv/1605615/spole"), "https://lv.lr.local/p/rite-nauja")
+        self.assertEqual(self._loc("/1605615/rite-sena"), "/p/rite-nauja")
+
     def test_unknown_and_hits(self):
         self.assertEqual(self._get("/nera-tokio").status_code, 404)
         self.assertEqual(self._get("/999999/nera").status_code, 404)
