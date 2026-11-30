@@ -160,9 +160,14 @@ def _product_path(product: Product | None, shop: Shop | None, language: str) -> 
 
 
 def _cms_page_exists(shop: Shop, slug: str) -> bool:
-    """CMS puslapis gali būti tik vieno shop'o – kitame domene jis būtų 404."""
+    """CMS puslapis gali būti tik vieno shop'o – kitame domene jis būtų 404.
+    `/info/{slug}` rodo ir teisinius dokumentus (cms.api.cms_page_detail)."""
     from cms.models import CmsPage
+    from legal.services import document_by_slug, history
 
+    doc = document_by_slug(shop, slug)
+    if doc is not None and history(doc):
+        return True
     return CmsPage.objects.filter(
         Q(shop_id=shop.id) | Q(shop__isnull=True), slug=slug, is_active=True
     ).exists()

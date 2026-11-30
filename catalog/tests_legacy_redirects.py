@@ -122,6 +122,19 @@ class LegacyRedirectTests(TestCase):
         self.assertEqual(self._loc("/lv/1605615/spole"), "https://lv.lr.local/p/rite-nauja")
         self.assertEqual(self._loc("/1605615/rite-sena"), "/p/rite-nauja")
 
+    def test_legal_document_on_en_shop_is_cms_target(self):
+        from legal.models import LegalDocument
+        from legal.tests import make_version
+
+        en = Shop.objects.create(
+            code="lren", name="en", primary_domain="en.lr.local", default_language_code="en",
+            default_country_code="LT", currency="EUR", is_active=True)
+        make_version(LegalDocument.objects.create(shop=en, kind="terms", slug="terms-en"), "1")
+        LegacyRedirect.objects.create(
+            old_path="/de/content/agb", legacy_kind="cms", language_code="de",
+            target_type=LegacyRedirect.TargetType.CMS, target_slug="terms-en")
+        self.assertEqual(self._loc("/de/content/agb"), "https://en.lr.local/info/terms-en")
+
     def test_unknown_and_hits(self):
         self.assertEqual(self._get("/nera-tokio").status_code, 404)
         self.assertEqual(self._get("/999999/nera").status_code, 404)
