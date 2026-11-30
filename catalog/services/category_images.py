@@ -97,7 +97,7 @@ def _read_source(category, kind: str) -> bytes:
 
 def build_renditions(category, kind: str) -> dict:
     """Sugeneruoja ir įrašo į storage `kind` rendition'as; grąžina JSON įrašą."""
-    from PIL import Image
+    from PIL import Image, ImageOps
     import pillow_avif  # noqa: F401
 
     src = rendition_source(category, kind)
@@ -107,6 +107,8 @@ def build_renditions(category, kind: str) -> dict:
     digest = hashlib.sha1(data).hexdigest()[:10]
     img = Image.open(BytesIO(data))
     img.load()
+    # Telefonų JPEG: pikseliai nepasukti, kryptis – EXIF žymoje (rendition'ose ji dingsta).
+    img = ImageOps.exif_transpose(img)
     if img.mode != "RGB":
         img = img.convert("RGB")
     width, height = img.size
