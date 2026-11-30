@@ -9,6 +9,8 @@ from ninja.errors import HttpError
 from api.i18n import (
     get_default_language_code,
     get_request_language_code,
+    get_supported_language_codes,
+    normalize_language_code,
     translation_fallback_chain,
 )
 
@@ -100,7 +102,9 @@ def catalog_sitemap(request, kind: str, page: int = 1, language_code: str | None
     if kind not in SITEMAP_KINDS:
         raise HttpError(404, "Unknown sitemap kind")
     page = max(1, int(page or 1))
-    language_code = language_code or get_request_language_code(request)
+    language_code = normalize_language_code(language_code) or get_request_language_code(request)
+    if language_code not in get_supported_language_codes():
+        raise HttpError(404, "Unsupported language")
     shop = _shop_or_404_when_strict(request)
     shop_id = int(shop.id) if shop else None
 
