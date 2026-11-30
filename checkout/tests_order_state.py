@@ -69,3 +69,10 @@ class OrderStateTests(TestCase):
         refresh_refund_status(o)
         o.refresh_from_db()
         self.assertEqual(o.payment_status, "refunded")
+
+    def test_late_payment_revives_cancelled_order(self):
+        o = self._order(status=Order.Status.CANCELLED)
+        mark_order_paid(o)
+        o.refresh_from_db()
+        self.assertEqual((o.status, o.payment_status), (Order.Status.PROCESSING, Order.PaymentStatus.PAID))
+

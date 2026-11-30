@@ -19,7 +19,8 @@ def mark_order_paid(order: Order, *, save: bool = True) -> list[str]:
     order.payment_status = Order.PaymentStatus.PAID
     if order.paid_at is None:
         order.paid_at = timezone.now()
-    if order.status == Order.Status.PENDING:
+    # Late payment after reservation expiry revives the cancelled order.
+    if order.status in (Order.Status.PENDING, Order.Status.CANCELLED):
         order.status = Order.Status.PROCESSING
         fields.append("status")
     if save:
