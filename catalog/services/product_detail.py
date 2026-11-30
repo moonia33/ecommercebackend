@@ -8,6 +8,7 @@ from ninja.errors import HttpError
 
 from catalog.content_blocks import get_content_blocks_for_product
 from catalog.localization import (
+    slug_alternates,
     localize_brand,
     localize_category,
     localize_feature,
@@ -30,6 +31,24 @@ def _badges(product_id: int, language_code: str | None) -> list[dict]:
     from catalog.badges import badges_for_products
 
     return badges_for_products([product_id], language_code=language_code).get(product_id, [])
+
+
+def _product_alternates(product) -> list[dict]:
+    """hreflang tik į tų kalbų shop'us, kurių asortimente prekė yra (kitaip 404)."""
+    from api.models import Shop
+    from catalog.models import Product
+    from catalog.shop_scope import apply_shop_product_scope
+
+    shop_by_lang: dict[str, int] = {}
+    for s in Shop.objects.filter(is_active=True).only("id", "default_language_code").order_by("id"):
+        shop_by_lang.setdefault((s.default_language_code or "").lower(), s.id)
+    out = []
+    for a in slug_alternates(product, localize_product):
+        sid = shop_by_lang.get(a["language_code"])
+        if sid and not apply_shop_product_scope(qs=Product.objects.filter(pk=product.pk), shop_id=sid).exists():
+            continue
+        out.append(a)
+    return out
 
 
 def build_product_detail_payload(
@@ -384,5 +403,6 @@ def build_product_detail_payload(
             }
             for b in content_blocks
         ],
+        "alternates": _product_alternates(product),
         "variants": variants,
     }

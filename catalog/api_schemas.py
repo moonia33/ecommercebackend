@@ -19,6 +19,11 @@ class BrandCategoryOut(Schema):
     product_count: int
 
 
+class AlternateOut(Schema):
+    language_code: str
+    slug: str
+
+
 class BrandOut(Schema):
     id: int
     slug: str
@@ -33,6 +38,7 @@ class BrandOut(Schema):
     seo_keywords: str = ""
     # Brand „shelf": kategorijos, kuriose brand'as turi prekių (detail endpoint).
     categories: list[BrandCategoryOut] = []
+    alternates: list[AlternateOut] = []
 
 
 class BrandRefOut(Schema):
@@ -258,11 +264,13 @@ class ProductDetailOut(Schema):
     delivery_window: DeliveryWindowOut | None = None
     content_blocks: list[ContentBlockOut] = []
     badges: list[BadgeOut] = []
+    # hreflang: kalbos, kuriomis prekė turi savo slug'ą.
+    alternates: list[AlternateOut] = []
     variants: list[VariantOut]
 
 
 class CategoryDetailOut(CategoryOut):
-    pass
+    alternates: list[AlternateOut] = []
 
 
 class ProductGroupOut(Schema):

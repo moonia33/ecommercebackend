@@ -119,6 +119,49 @@ class CatalogLocalizationTests(TestCase):
         self.assertEqual(product_loc["name"], "Portativais dators")
         self.assertEqual(product_loc["slug"], "portativais-dators")
 
+    @override_settings(LANGUAGE_CODE="lt", LANGUAGES=[("lt", "Lithuanian"), ("pl", "Polish"), ("en", "English")], SUPPORTED_LANGUAGE_CODES=["lt", "pl", "en"])
+    def test_slug_alternates_only_translated_languages(self):
+        from catalog.localization import slug_alternates
+
+        self.assertEqual(
+            slug_alternates(self.category, localize_category),
+            [{"language_code": "lt", "slug": "kompiuteriai"}, {"language_code": "pl", "slug": "datori"}],
+        )
+        r = self.client.get("/api/v1/catalog/categories/datori?language_code=pl")
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual([a["slug"] for a in r.json()["alternates"]], ["kompiuteriai", "datori"])
+
+    @override_settings(LANGUAGE_CODE="lt", LANGUAGES=[("lt", "Lithuanian"), ("pl", "Polish")], SUPPORTED_LANGUAGE_CODES=["lt", "pl"])
+    def test_slug_alternates_skip_slug_taken_by_other_object(self):
+        from catalog.localization import slug_alternates
+
+        Category.objects.create(name="Datori", slug="datori", is_active=True)
+        self.assertEqual(
+            slug_alternates(self.category, localize_category),
+            [{"language_code": "lt", "slug": "kompiuteriai"}],
+        )
+
+    @override_settings(LANGUAGE_CODE="lt", LANGUAGES=[("lt", "Lithuanian"), ("pl", "Polish")], SUPPORTED_LANGUAGE_CODES=["lt", "pl"])
+    def test_slug_alternates_ignore_inactive_slug_owner(self):
+        from catalog.localization import slug_alternates
+
+        Category.objects.create(name="Datori", slug="datori", is_active=False)
+        self.assertIn(
+            {"language_code": "pl", "slug": "datori"},
+            slug_alternates(self.category, localize_category),
+        )
+
+    @override_settings(LANGUAGE_CODE="lt", LANGUAGES=[("lt", "Lithuanian"), ("pl", "Polish")], SUPPORTED_LANGUAGE_CODES=["lt", "pl"])
+    def test_product_alternates_skip_shop_without_product(self):
+        from api.models import Shop
+        from catalog.models import ShopAssortmentRule
+        from catalog.services.product_detail import _product_alternates
+
+        pl = Shop.objects.create(code="pl-alt", name="PL", primary_domain="pl-alt.local", default_language_code="pl")
+        self.assertIn("pl", [a["language_code"] for a in _product_alternates(self.product)])
+        ShopAssortmentRule.objects.create(shop=pl, scope=ShopAssortmentRule.Scope.EXCLUDE, product=self.product)
+        self.assertNotIn("pl", [a["language_code"] for a in _product_alternates(self.product)])
+
     def test_resolve_by_translated_slug(self):
         self.assertEqual(resolve_category_by_slug(slug="datori", language_code="pl", is_active=True).id, self.category.id)
         self.assertEqual(resolve_brand_by_slug(slug="razotajs", language_code="pl", is_active=True).id, self.brand.id)

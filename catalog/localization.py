@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from django.db.models import Case, IntegerField, Value, When
 
-from api.i18n import get_default_language_code, translation_fallback_chain
+from api.i18n import get_default_language_code, normalize_language_code, translation_fallback_chain
 
 from .models import (
     Brand,
@@ -224,3 +224,20 @@ def resolve_product_by_slug(*, slug: str, language_code: str | None, is_active: 
             return None
         return target
     return product
+
+
+def slug_alternates(obj, localize) -> list[dict[str, str]]:
+    """Kalbos, kuriomis objektas turi savo slug'ą (hreflang): numatytoji + vertimai su slug."""
+    langs = {get_default_language_code()}
+    langs |= {normalize_language_code(t.language_code) for t in obj.translations.all() if t.slug}
+    out = [
+        {"language_code": lang, "slug": localize(obj, language_code=lang)["slug"]}
+        for lang in sorted(x for x in langs if x)
+    ]
+    # resolve_*_by_slug pirma ieško bazinio slug'o: vertimo slug'as, sutampantis su kito
+    # aktyvaus objekto baziniu, atidarytų kitą puslapį – tokios alternatyvos nerodome.
+    taken = set(
+        type(obj).objects.filter(slug__in=[a["slug"] for a in out], is_active=True)
+        .exclude(pk=obj.pk).values_list("slug", flat=True)
+    )
+    return [a for a in out if a["slug"] not in taken]
