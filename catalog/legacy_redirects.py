@@ -107,7 +107,8 @@ def find_redirect(path: str, query: str, shop: Shop | None) -> tuple[LegacyRedir
             LegacyRedirect.objects.filter(scope, legacy_kind=kind, legacy_id=legacy_id), shop, language
         )
         if row is not None:
-            return row, language or row.language_code
+            # Pagal ID rasta eilutė gali būti kitos kalbos; be prefikso – numatytoji kalba.
+            return row, language
         if kind == "category":
             cat = Category.objects.filter(import_code=legacy_id, is_active=True).first()
             if cat is not None:

@@ -135,6 +135,16 @@ class LegacyRedirectTests(TestCase):
             target_type=LegacyRedirect.TargetType.CMS, target_slug="terms-en")
         self.assertEqual(self._loc("/de/content/agb"), "https://en.lr.local/info/terms-en")
 
+    def test_id_match_keeps_requested_language(self):
+        Shop.objects.create(
+            code="lrpl", name="PL", primary_domain="pl.lr.local", default_language_code="pl",
+            default_country_code="LT", currency="EUR", is_active=True)
+        LegacyRedirect.objects.create(
+            old_path="?product=9&lang=pl", legacy_kind="product", legacy_id="9",
+            language_code="pl", target_type=LegacyRedirect.TargetType.PRODUCT, product=self.product)
+        self.assertEqual(self._loc("/index.php", "id_product=9"), "/p/rite-nauja")
+        self.assertEqual(self._loc("/pl/index.php", "id_product=9"), "https://pl.lr.local/p/kolowrotek")
+
     def test_unknown_and_hits(self):
         self.assertEqual(self._get("/nera-tokio").status_code, 404)
         self.assertEqual(self._get("/999999/nera").status_code, 404)
