@@ -860,11 +860,11 @@ def checkout_confirm(request, payload: CheckoutConfirmIn):
         if provider == PaymentIntent.Provider.GIFT_CARD:
             from checkout.order_state import mark_order_paid
             mark_order_paid(order)
+            from checkout.services import finalize_paid_order
+            finalize_paid_order(order_id=order.id)
         elif provider == PaymentIntent.Provider.COD:
             from checkout.order_state import mark_order_cod
             mark_order_cod(order)
-            from checkout.services import finalize_paid_order
-            finalize_paid_order(order_id=order.id)
 
         # Clear cart after creating the order.
         CartItem.objects.filter(cart=cart).delete()
