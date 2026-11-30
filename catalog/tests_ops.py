@@ -57,7 +57,11 @@ class OpsTaxonomyApiTests(TestCase):
         self.assertEqual(out["slug"], "rites")
         self.assertEqual(CategoryTranslation.objects.get(category_id=root["id"]).slug, "kolowrotki")
         self._send("patch", f"{url}/{root['id']}", {"name": "Ritės", "translations": [
-            {"language_code": "pl", "name": ""}]})
+            {"language_code": "pl", "seo_description": "Opis"}]})
+        tr = CategoryTranslation.objects.get(category_id=root["id"])
+        self.assertEqual((tr.name, tr.slug, tr.seo_description), ("Kołowrotki", "kolowrotki", "Opis"))
+        self._send("patch", f"{url}/{root['id']}", {"name": "Ritės", "translations": [
+            {"language_code": "pl", "name": "", "seo_title": "", "seo_description": ""}]})
         self.assertFalse(CategoryTranslation.objects.filter(category_id=root["id"]).exists())
 
         self.assertEqual(self._send("patch", f"{url}/{root['id']}", {
@@ -93,7 +97,11 @@ class OpsTaxonomyApiTests(TestCase):
         self.assertEqual(r.json()["min_products"], 5)
         self.assertEqual(ActivityTranslation.objects.get(activity_id=act["id"]).content_json, doc)
         self._send("patch", f"{url}/{act['id']}", {"name": "Karpinė", "translations": [
-            {"language_code": "pl"}]})
+            {"language_code": "pl", "seo_title": "T"}]})
+        tr = ActivityTranslation.objects.get(activity_id=act["id"])
+        self.assertEqual((tr.name, tr.content_json, tr.seo_title), ("Karpiowanie", doc, "T"))
+        self._send("patch", f"{url}/{act['id']}", {"name": "Karpinė", "translations": [
+            {"language_code": "pl", "name": "", "seo_title": "", "content_json": None}]})
         self.assertFalse(ActivityTranslation.objects.filter(activity_id=act["id"]).exists())
 
         r = self.client.post(f"{url}/{act['id']}/image", {"file": _jpeg()})
@@ -102,3 +110,48 @@ class OpsTaxonomyApiTests(TestCase):
         self.assertEqual(r.json()["image"], "")
         self.assertEqual(Activity.objects.get(id=act["id"]).code, "karpine")
         self.assertEqual(len(self.client.get(url).json()), 3)
+
+    def test_category_slug_clash_across_translations(self):
+        url = "/api/v1/ops/catalog/categories"
+        a = self._send("post", url, {"name": "Ritės"}).json()
+        b = self._send("post", url, {"name": "Meškerės"}).json()
+        r = self._send("patch", f"{url}/{b['id']}", {"name": "Meškerės", "translations": [
+            {"language_code": "pl", "name": "Ritės", "slug": "rites"}]})
+        self.assertEqual(r.status_code, 400)
+        self._send("patch", f"{url}/{b['id']}", {"name": "Meškerės", "translations": [
+            {"language_code": "pl", "name": "Wędki", "slug": "wedki"}]})
+        r = self._send("patch", f"{url}/{a['id']}", {"name": "Ritės", "slug": "wedki"})
+        self.assertEqual(r.status_code, 400)
+
+    def test_category_move_reindexes_subtree_products(self):
+        from unittest import mock
+
+        from catalog.models import Product
+
+        url = "/api/v1/ops/catalog/categories"
+        a = self._send("post", url, {"name": "A"}).json()
+        b = self._send("post", url, {"name": "B"}).json()
+        child = self._send("post", url, {"name": "C", "parent_id": a["id"]}).json()
+        p = Product.objects.create(sku="TX-1", name="P", slug="tx-p", category_id=child["id"])
+        with mock.patch("catalog.badges.reindex_products") as reindex:
+            self._send("patch", f"{url}/{child['id']}", {"name": "C", "is_active": True})
+            reindex.assert_not_called()
+            self._send("patch", f"{url}/{child['id']}", {"name": "C", "parent_id": b["id"]})
+        self.assertEqual(list(reindex.call_args.args[0]), [p.id])
+
+    def test_save_keeps_concurrently_uploaded_images(self):
+        from catalog.ops import OpsActivityIn, OpsCategoryIn, _get_activity, _get_category, _save_activity, _save_category
+
+        c = Category.objects.create(name="A", slug="a")
+        stale = _get_category(c.id)
+        Category.objects.filter(id=c.id).update(hero_image="categories/new.jpg", image_renditions={"hero": {"src": "x"}})
+        _save_category(stale, OpsCategoryIn(name="A2"))
+        c.refresh_from_db()
+        self.assertEqual((c.name, c.hero_image.name, c.image_renditions), ("A2", "categories/new.jpg", {"hero": {"src": "x"}}))
+
+        act = Activity.objects.create(code="x", name="X")
+        stale = _get_activity(act.id)
+        Activity.objects.filter(id=act.id).update(image="activities/new.jpg")
+        _save_activity(stale, OpsActivityIn(name="X2"))
+        act.refresh_from_db()
+        self.assertEqual((act.name, act.image.name), ("X2", "activities/new.jpg"))

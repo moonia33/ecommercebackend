@@ -30,6 +30,13 @@ def _set_text(obj, payload, sent: set[str], fields: tuple[str, ...]) -> None:
             setattr(obj, name, value[:limit] if limit else value)
 
 
+def _tr_text(item, cur, field: str) -> str:
+    """Neperduotas vertimo laukas paliekamas toks, koks išsaugotas."""
+    if field in item.model_fields_set:
+        return (getattr(item, field) or "").strip()
+    return (getattr(cur, field, "") or "") if cur is not None else ""
+
+
 def _file(f) -> str:
     return f.url if f else ""
 
@@ -147,6 +154,12 @@ def _save_category(c, payload: OpsCategoryIn):
         clash = clash.exclude(id=c.id)
     if clash.exists():
         raise HttpError(400, f"Kategorija su adresu „{slug}“ jau yra")
+    if c is None or slug != c.slug:
+        taken = CategoryTranslation.objects.filter(slug=slug)
+        if c is not None:
+            taken = taken.exclude(category_id=c.id)
+        if taken.exists():
+            raise HttpError(400, f"Adresas „{slug}“ jau naudojamas kitos kategorijos vertime")
     if "list_template" in sent and payload.list_template not in Category.ListTemplate.values:
         raise HttpError(400, "Netinkamas sąrašo šablonas")
     parent = None
@@ -160,6 +173,13 @@ def _save_category(c, payload: OpsCategoryIn):
     lang_default = get_default_language_code()
 
     with transaction.atomic():
+        old_parent_id = c.parent_id if c is not None else None
+        if c is not None:
+            # Lygiagretus paveikslo įkėlimas ar rendition'ų generavimas neturi būti perrašytas.
+            keep = [*CATEGORY_IMAGES.values(), "image_renditions"]
+            fresh = Category.objects.select_for_update().filter(id=c.id).values(*keep).first() or {}
+            for f, v in fresh.items():
+                setattr(c, f, v)
         c = c or Category()
         c.name = name[:200]
         c.slug = slug
@@ -176,18 +196,32 @@ def _save_category(c, payload: OpsCategoryIn):
             if kind in CATEGORY_IMAGES:
                 setattr(c, CATEGORY_IMAGES[kind], None)
         c.save()
+        if old_parent_id != c.parent_id and c.pk:
+            # Paieškos dokumentai turi kategorijos protėvių ID.
+            from catalog.badges import reindex_products
+            from catalog.models import Product
+
+            subtree = c.get_descendants(include_self=True)
+            reindex_products(Product.objects.filter(category__in=subtree).values_list("id", flat=True))
+        existing = {t.language_code: t for t in CategoryTranslation.objects.filter(category=c)}
         for item in (payload.translations if "translations" in sent else []):
             lang = _lang(item.language_code)
             if lang == lang_default:
                 continue
-            texts = {f: (getattr(item, f) or "").strip() for f in
+            cur, given = existing.get(lang), item.model_fields_set
+            texts = {f: _tr_text(item, cur, f) for f in
                      ("name", "description", "seo_title", "seo_description", "seo_keywords")}
             if not any(texts.values()):
                 CategoryTranslation.objects.filter(category=c, language_code=lang).delete()
                 continue
-            t_slug = _slug(item.slug, texts["name"] or name)
-            if CategoryTranslation.objects.filter(language_code=lang, slug=t_slug).exclude(category=c).exists():
-                raise HttpError(400, f"{lang.upper()} adresas „{t_slug}“ jau naudojamas")
+            if "slug" in given or cur is None or not cur.slug:
+                t_slug = _slug(item.slug if "slug" in given else "", texts["name"] or name)
+            else:
+                t_slug = cur.slug
+            if cur is None or t_slug != cur.slug:
+                if (CategoryTranslation.objects.filter(language_code=lang, slug=t_slug).exclude(category=c).exists()
+                        or Category.objects.filter(slug=t_slug).exclude(id=c.id).exists()):
+                    raise HttpError(400, f"{lang.upper()} adresas „{t_slug}“ jau naudojamas")
             CategoryTranslation.objects.update_or_create(
                 category=c, language_code=lang,
                 defaults={**{f: v[:CategoryTranslation._meta.get_field(f).max_length or None]
@@ -352,6 +386,10 @@ def _save_activity(a, payload: OpsActivityIn):
     lang_default = get_default_language_code()
 
     with transaction.atomic():
+        if a is not None:
+            fresh = Activity.objects.select_for_update().filter(id=a.id).values("image").first() or {}
+            for f, v in fresh.items():
+                setattr(a, f, v)
         a = a or Activity()
         a.code = code
         a.name = name[:128]
@@ -366,13 +404,18 @@ def _save_activity(a, payload: OpsActivityIn):
         if payload.remove_image:
             a.image = ""
         a.save()
+        existing = {t.language_code: t for t in ActivityTranslation.objects.filter(activity=a)}
         for item in (payload.translations if "translations" in sent else []):
             lang = _lang(item.language_code)
             if lang == lang_default:
                 continue
-            texts = {f: (getattr(item, f) or "").strip() for f in
+            cur = existing.get(lang)
+            texts = {f: _tr_text(item, cur, f) for f in
                      ("name", "short_description", "seo_title", "seo_description")}
-            doc = _doc(item.content_json)
+            if "content_json" in item.model_fields_set:
+                doc = _doc(item.content_json)
+            else:
+                doc = cur.content_json if cur is not None else None
             if not any(texts.values()) and not doc:
                 ActivityTranslation.objects.filter(activity=a, language_code=lang).delete()
                 continue
