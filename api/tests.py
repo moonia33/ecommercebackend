@@ -3816,3 +3816,17 @@ class ShopConfigEndpointTests(TestCase):
         body = self.client.get("/api/v1/shop/config", HTTP_HOST="a.local").json()
         self.assertEqual(body["site_name"], "Site A")
         self.assertEqual(body["default_title"], "Title A")
+
+
+class RequestLanguageShopDefaultTests(TestCase):
+    def test_no_accept_language_uses_shop_default(self):
+        from types import SimpleNamespace
+
+        from django.test import RequestFactory, override_settings
+
+        shop = SimpleNamespace(default_language_code="pl", languages=None)
+        req = RequestFactory().get("/x")
+        req.META.pop("HTTP_ACCEPT_LANGUAGE", None)
+        req.shop = shop
+        with override_settings(LANGUAGE_CODE="lt", LANGUAGES=[("lt", "LT"), ("pl", "PL")], SUPPORTED_LANGUAGE_CODES=["lt", "pl"]):
+            self.assertEqual(get_request_language_code(req), "pl")
