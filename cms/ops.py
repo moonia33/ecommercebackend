@@ -754,6 +754,8 @@ def _save_group(g, payload: OpsProductGroupIn):
     code = raw_code if re.fullmatch(r"[-a-zA-Z0-9_]{1,100}", raw_code) else _slug(raw_code, payload.name)[:100]
     if not payload.name.strip():
         raise HttpError(400, "Pavadinimas privalomas")
+    if code.lower() == "none":
+        raise HttpError(400, "Kodas „none“ rezervuotas")
     hero_url = (payload.hero_image_url or "").strip()
     if hero_url and not hero_url.startswith(("http://", "https://")):
         raise HttpError(400, "Hero URL turi prasidėti http(s)://")
