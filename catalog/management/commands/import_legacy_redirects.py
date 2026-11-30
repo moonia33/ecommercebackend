@@ -19,7 +19,7 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 
 from api.models import Shop
-from catalog.legacy_redirects import normalize_path
+from catalog.legacy_redirects import normalize_path, split_language
 from catalog.models import Brand, Category, LegacyRedirect, Product
 
 T = LegacyRedirect.TargetType
@@ -61,6 +61,8 @@ class Command(BaseCommand):
                 kind = (row.get("legacy_kind") or "").strip()
                 legacy_id = (row.get("legacy_id") or "").strip()
                 lang = (row.get("language_code") or "").strip().lower()
+                if not lang:
+                    lang = split_language(normalize_path(raw_path.split("?", 1)[0]))[0]
                 if "?" in raw_path:
                     # Query URL (index.php?id_product=…) randamas pagal legacy_kind/legacy_id;
                     # kelias – tik sintetinis unikalus raktas (tikras kelias niekada neturi „?“).
