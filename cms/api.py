@@ -60,11 +60,12 @@ def cms_pages_sitemap(request):
     if shop_context_enabled() and shop_context_strict() and shop is None:
         raise HttpError(404, "Shop not resolved for host")
     scope = Q(shop__isnull=True) | Q(shop_id=shop.id) if shop is not None else Q(shop__isnull=True)
-    latest: dict[str, datetime] = {}
-    for slug, updated_at in CmsPage.objects.filter(scope, is_active=True).values_list("slug", "updated_at"):
-        if slug not in latest or updated_at > latest[slug]:
-            latest[slug] = updated_at
-    return [{"slug": s, "updated_at": u} for s, u in sorted(latest.items())]
+    # Shop puslapis nustelbia globalų (kaip cms_page_detail) – imamas jo laikas.
+    served: dict[str, datetime] = {}
+    rows = CmsPage.objects.filter(scope, is_active=True).order_by(F("shop_id").asc(nulls_first=True))
+    for slug, updated_at in rows.values_list("slug", "updated_at"):
+        served[slug] = updated_at
+    return [{"slug": s, "updated_at": u} for s, u in sorted(served.items())]
 
 
 @router.get("/pages/{slug}", response=CmsPageOut)
