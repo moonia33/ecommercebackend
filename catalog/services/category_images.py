@@ -165,6 +165,9 @@ def process_category(category, *, force: bool = False) -> list[str]:
             built[kind] = build_renditions(category, kind)
         except Exception as exc:
             logger.warning("category %s %s renditions failed: %s", category.pk, kind, exc)
+            existing = (category.image_renditions or {}).get(kind) or {}
+            if existing.get("src") == rendition_source(category, kind) and not existing.get("error"):
+                continue  # force: tas pats šaltinis jau turi veikiančias rendition'as
             # Šaltinis pažymimas, kad nebandytume kas kartą; API grąžins originalą.
             built[kind] = {"src": rendition_source(category, kind), "error": str(exc)[:200]}
     if not built:

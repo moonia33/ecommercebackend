@@ -1156,6 +1156,18 @@ class CategoryImageRenditionTests(TestCase):
                 _check_public_url(url)
         _check_public_url("http://93.184.215.14/x.png")
 
+    def test_forced_rebuild_failure_keeps_working_renditions(self):
+        from catalog.services import category_images as ci
+
+        c = Category.objects.create(name="F", slug="f-force", hero_image_url="https://cdn.example.com/h.jpg")
+        good = {"src": "url:https://cdn.example.com/h.jpg", "webp": [["x_640.webp", 640]]}
+        Category.objects.filter(pk=c.pk).update(image_renditions={"hero": good})
+        c.refresh_from_db()
+        with override_settings(IMAGE_URL_ALLOWED_HOSTS=[]):
+            ci.process_category(c, force=True)
+        c.refresh_from_db()
+        self.assertEqual(c.image_renditions["hero"], good)
+
     def test_external_url_host_allowlist(self):
         from catalog.services.category_images import _check_public_url, is_allowed_image_host
 
