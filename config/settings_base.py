@@ -195,6 +195,10 @@ OPENAI_IMAGE_SIZE = env("OPENAI_IMAGE_SIZE", default="1024x1024")
 
 ALLOWED_HOSTS = env.list("ALLOWED_HOSTS", default=["localhost", "127.0.0.1"])
 
+# Kategorijų/kolekcijų hero_image_url / card_image_url: leidžiami tiekėjų/CDN domenai
+# (su subdomenais). Tuščia = išoriniai URL neatsisiunčiami (tik įkelti failai).
+IMAGE_URL_ALLOWED_HOSTS = env.list("IMAGE_URL_ALLOWED_HOSTS", default=[])
+
 INSTALLED_APPS = [
     "django.contrib.admin",
     "django.contrib.auth",

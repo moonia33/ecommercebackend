@@ -1147,6 +1147,7 @@ class CategoryImageRenditionTests(TestCase):
         c.refresh_from_db()
         self.assertNotIn("hero", c.image_renditions)
 
+    @override_settings(IMAGE_URL_ALLOWED_HOSTS=["127.0.0.1", "10.0.0.5", "::1", "93.184.215.14"])
     def test_external_url_must_be_public(self):
         from catalog.services.category_images import _check_public_url
 
@@ -1154,6 +1155,21 @@ class CategoryImageRenditionTests(TestCase):
             with self.assertRaises(ValueError):
                 _check_public_url(url)
         _check_public_url("http://93.184.215.14/x.png")
+
+    def test_external_url_host_allowlist(self):
+        from catalog.services.category_images import _check_public_url, is_allowed_image_host
+
+        with override_settings(IMAGE_URL_ALLOWED_HOSTS=[]):
+            with self.assertRaises(ValueError):
+                _check_public_url("http://93.184.215.14/x.png")
+        with override_settings(IMAGE_URL_ALLOWED_HOSTS=["foxint.com", ".korda.co.uk"]):
+            self.assertTrue(is_allowed_image_host("foxint.com"))
+            self.assertTrue(is_allowed_image_host("CDN.Foxint.com."))
+            self.assertTrue(is_allowed_image_host("img.korda.co.uk"))
+            self.assertFalse(is_allowed_image_host("evilfoxint.com"))
+            self.assertFalse(is_allowed_image_host("foxint.com.evil.io"))
+            with self.assertRaises(ValueError):
+                _check_public_url("https://evil.io/x.png")
 
     def test_small_source_not_upscaled_and_source_change_rebuilds(self):
         from django.core.files.base import ContentFile

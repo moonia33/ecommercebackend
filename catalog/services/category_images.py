@@ -40,8 +40,22 @@ def needs_renditions(category, kind: str) -> bool:
     return (current.get("src") or "") != src
 
 
+def is_allowed_image_host(hostname: str) -> bool:
+    """IMAGE_URL_ALLOWED_HOSTS: domenas arba jo subdomenai (foxint.com → cdn.foxint.com)."""
+    host = (hostname or "").lower().rstrip(".")
+    for entry in getattr(settings, "IMAGE_URL_ALLOWED_HOSTS", []) or []:
+        entry = entry.strip().lower().lstrip(".").rstrip(".")
+        if entry and (host == entry or host.endswith("." + entry)):
+            return True
+    return False
+
+
 def _check_public_url(url: str) -> None:
-    """SSRF apsauga: tik http(s) į viešus adresus."""
+    """SSRF apsauga: tik http(s), tik leidžiami domenai, tik vieši adresai.
+
+    Domenų sąrašas uždaro ir DNS rebinding: patikrintas IP ir jungties IP gali
+    skirtis tik tada, kai DNS valdo pats (patikimas) domeno savininkas.
+    """
     import ipaddress
     import socket
     from urllib.parse import urlsplit
@@ -49,6 +63,8 @@ def _check_public_url(url: str) -> None:
     parts = urlsplit(url)
     if parts.scheme not in ("http", "https") or not parts.hostname:
         raise ValueError("unsupported url")
+    if not is_allowed_image_host(parts.hostname):
+        raise ValueError(f"host {parts.hostname} not in IMAGE_URL_ALLOWED_HOSTS")
     for info in socket.getaddrinfo(parts.hostname, parts.port or None, proto=socket.IPPROTO_TCP):
         ip = ipaddress.ip_address(info[4][0])
         if not ip.is_global:
