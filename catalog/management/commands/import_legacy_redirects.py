@@ -58,11 +58,18 @@ class Command(BaseCommand):
         with open(opts["csv_path"], newline="", encoding="utf-8") as fh:
             for row in csv.DictReader(fh):
                 raw_path = row.get("old_path", "") or ""
+                kind = (row.get("legacy_kind") or "").strip()
+                legacy_id = (row.get("legacy_id") or "").strip()
+                lang = (row.get("language_code") or "").strip().lower()
                 if "?" in raw_path:
-                    # Query (index.php?id_product=…) resolved via legacy_kind/legacy_id, not by path.
-                    unresolved.append({**row, "reason": "query_path"})
-                    continue
-                old_path = normalize_path(raw_path)
+                    # Query URL (index.php?id_product=…) randamas pagal legacy_kind/legacy_id;
+                    # kelias – tik sintetinis unikalus raktas (tikras kelias niekada neturi „?“).
+                    if not (kind and legacy_id):
+                        unresolved.append({**row, "reason": "query_path"})
+                        continue
+                    old_path = f"?{kind}={legacy_id}" + (f"&lang={lang}" if lang else "")
+                else:
+                    old_path = normalize_path(raw_path)
                 target_type = (row.get("target_type") or "").strip()
                 ref = (row.get("target") or "").strip()
                 if old_path == "/" or target_type not in T.values or not ref:
@@ -72,9 +79,9 @@ class Command(BaseCommand):
                     shop=shop,
                     source=opts["source"],
                     old_path=old_path,
-                    language_code=(row.get("language_code") or "").strip().lower(),
-                    legacy_kind=(row.get("legacy_kind") or "").strip(),
-                    legacy_id=(row.get("legacy_id") or "").strip(),
+                    language_code=lang,
+                    legacy_kind=kind,
+                    legacy_id=legacy_id,
                     target_type=target_type,
                 )
                 if target_type == T.PRODUCT:
