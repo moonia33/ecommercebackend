@@ -25,6 +25,11 @@ KINDS = {
 }
 
 
+def kinds_for(obj) -> dict:
+    """Kategorija turi hero+card, kolekcija (ProductGroup) – tik hero."""
+    return {k: v for k, v in KINDS.items() if hasattr(obj, v[0])}
+
+
 def rendition_source(category, kind: str) -> str:
     file_field, url_field, _ = KINDS[kind]
     f = getattr(category, file_field)
@@ -119,7 +124,7 @@ def build_renditions(category, kind: str) -> dict:
             buf = BytesIO()
             r.save(buf, format=fmt, **kw)
             name = default_storage.save(
-                f"category-renditions/{category.pk}/{kind}_{digest}_{w}.{ext}",
+                f"{type(category)._meta.model_name}-renditions/{category.pk}/{kind}_{digest}_{w}.{ext}",
                 ContentFile(buf.getvalue()),
             )
             out[ext].append([name, w])
@@ -142,7 +147,7 @@ def process_category(category, *, force: bool = False) -> list[str]:
     from django.db import transaction
 
     built: dict[str, dict] = {}
-    for kind in KINDS:
+    for kind in kinds_for(category):
         if not force and not needs_renditions(category, kind):
             continue
         try:
@@ -187,7 +192,7 @@ def category_image_out(category, kind: str) -> dict | None:
     """API: {url, width, height, avif_srcset, webp_srcset} arba None.
 
     `url` – didžiausia WebP rendition'a (originalas, kol jų dar nėra)."""
-    fallback_url = category.hero_url if kind == "hero" else category.card_url
+    fallback_url = category.hero_url if kind == "hero" else getattr(category, "card_url", "")
     if not fallback_url:
         return None
     entry = (category.image_renditions or {}).get(kind) or {}

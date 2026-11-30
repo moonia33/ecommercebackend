@@ -275,6 +275,16 @@ def process_category_images_task(category_id: int):
 
 
 @shared_task
+def process_product_group_images_task(group_id: int):
+    from .models import ProductGroup
+    from .services.category_images import process_category
+
+    group = ProductGroup.objects.filter(pk=group_id).first()
+    if group is not None:
+        process_category(group)
+
+
+@shared_task
 def warm_catalog_facets_task():
     """Kategorijų facets cache užpildymas (cron + po katalogo pakeitimų)."""
     from .services.facets_warm import warm_catalog_facets

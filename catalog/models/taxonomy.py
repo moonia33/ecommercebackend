@@ -341,8 +341,41 @@ class ProductGroup(models.Model):
     description = models.TextField(blank=True)
     is_active = models.BooleanField(default=True)
 
+    # Kolekcijos landing hero: įkeltas failas arba išorinis URL (kaip Category).
+    hero_image = models.ImageField(upload_to="group-hero/%Y/%m/", null=True, blank=True)
+    hero_image_url = models.URLField(blank=True, default="")
+    hero_image_alt = models.CharField(max_length=255, blank=True)
+    image_renditions = models.JSONField(default=dict, blank=True, editable=False)
+
     class Meta:
         ordering = ["name"]
 
     def __str__(self) -> str:
         return self.name
+
+    def save(self, *args, **kwargs):
+        super().save(*args, **kwargs)
+        update_fields = kwargs.get("update_fields")
+        if update_fields is not None and "image_renditions" in update_fields:
+            return
+        from catalog.services.category_images import needs_renditions
+
+        if needs_renditions(self, "hero"):
+            from django.db import transaction
+
+            def _dispatch(pk=self.pk):
+                from catalog.tasks import process_product_group_images_task
+                from config.celery import safe_delay
+
+                safe_delay(process_product_group_images_task, pk)
+
+            transaction.on_commit(_dispatch)
+
+    @property
+    def hero_url(self) -> str:
+        if self.hero_image:
+            try:
+                return self.hero_image.url
+            except Exception:
+                return ""
+        return self.hero_image_url
