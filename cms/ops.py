@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 from datetime import datetime
 
 from django.db import transaction
@@ -749,7 +750,8 @@ def _get_group(group_id: int):
 def _save_group(g, payload: OpsProductGroupIn):
     from catalog.models import ProductGroup, ProductGroupTranslation
 
-    code = _slug(payload.code, payload.name)[:100]
+    raw_code = (payload.code or "").strip()
+    code = raw_code if re.fullmatch(r"[-a-zA-Z0-9_]{1,100}", raw_code) else _slug(raw_code, payload.name)[:100]
     if not payload.name.strip():
         raise HttpError(400, "Pavadinimas privalomas")
     hero_url = (payload.hero_image_url or "").strip()
@@ -820,5 +822,5 @@ def ops_product_group_hero(request, group_id: int, file: UploadedFile):
     g = _get_group(group_id)
     _validate_image(file)
     g.hero_image = file
-    g.save()
+    g.save(update_fields=["hero_image"])
     return _group_ops_out(_get_group(group_id))
