@@ -19,6 +19,7 @@ from .shared import (
     resolve_category_by_slug,
     router,
 )
+from ..localization import slug_alternates
 from ..models import Brand, Category, Feature, OptionType, Product, ProductGroup
 from ..api_schemas import (
     BrandOut,
@@ -212,6 +213,7 @@ def category_detail(request, slug: str, language_code: str | None = None):
         "seo_title": loc["seo_title"],
         "seo_description": loc["seo_description"],
         "seo_keywords": loc["seo_keywords"],
+        "alternates": slug_alternates(c, localize_category),
     }
 
 
@@ -294,6 +296,7 @@ def brand_detail(request, slug: str, language_code: str | None = None):
         "seo_title": loc["seo_title"],
         "seo_description": loc["seo_description"],
         "seo_keywords": loc["seo_keywords"],
+        "alternates": slug_alternates(b, localize_brand),
         "categories": categories_out,
     }
 

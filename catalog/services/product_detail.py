@@ -8,6 +8,7 @@ from ninja.errors import HttpError
 
 from catalog.content_blocks import get_content_blocks_for_product
 from catalog.localization import (
+    slug_alternates,
     localize_brand,
     localize_category,
     localize_feature,
@@ -384,5 +385,6 @@ def build_product_detail_payload(
             }
             for b in content_blocks
         ],
+        "alternates": slug_alternates(product, localize_product),
         "variants": variants,
     }

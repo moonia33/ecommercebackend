@@ -119,6 +119,18 @@ class CatalogLocalizationTests(TestCase):
         self.assertEqual(product_loc["name"], "Portativais dators")
         self.assertEqual(product_loc["slug"], "portativais-dators")
 
+    @override_settings(LANGUAGE_CODE="lt", LANGUAGES=[("lt", "Lithuanian"), ("pl", "Polish"), ("en", "English")], SUPPORTED_LANGUAGE_CODES=["lt", "pl", "en"])
+    def test_slug_alternates_only_translated_languages(self):
+        from catalog.localization import slug_alternates
+
+        self.assertEqual(
+            slug_alternates(self.category, localize_category),
+            [{"language_code": "lt", "slug": "kompiuteriai"}, {"language_code": "pl", "slug": "datori"}],
+        )
+        r = self.client.get("/api/v1/catalog/categories/datori?language_code=pl")
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual([a["slug"] for a in r.json()["alternates"]], ["kompiuteriai", "datori"])
+
     def test_resolve_by_translated_slug(self):
         self.assertEqual(resolve_category_by_slug(slug="datori", language_code="pl", is_active=True).id, self.category.id)
         self.assertEqual(resolve_brand_by_slug(slug="razotajs", language_code="pl", is_active=True).id, self.brand.id)
