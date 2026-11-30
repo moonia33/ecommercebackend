@@ -5,15 +5,20 @@ from __future__ import annotations
 
 STATUS_LABELS: dict[str, dict[str, dict[str, str]]] = {
     "order_status": {
-        "pending_payment": {
+        "pending": {
             "lt": "Laukiama apmokėjimo",
-            "en": "Pending payment",
+            "en": "Awaiting payment",
             "pl": "Oczekuje na płatność",
         },
-        "paid": {
-            "lt": "Apmokėta",
-            "en": "Paid",
-            "pl": "Opłacone",
+        "processing": {
+            "lt": "Vykdomas",
+            "en": "Processing",
+            "pl": "W realizacji",
+        },
+        "completed": {
+            "lt": "Įvykdytas",
+            "en": "Completed",
+            "pl": "Zrealizowane",
         },
         "cancelled": {
             "lt": "Atšaukta",
@@ -138,6 +143,33 @@ STATUS_LABELS: dict[str, dict[str, dict[str, str]]] = {
         },
     },
     "payment_status": {
+        "unpaid": {
+            "lt": "Neapmokėta",
+            "en": "Unpaid",
+            "pl": "Nieopłacone",
+        },
+        "cod": {
+            "lt": "Mokės atsiimdamas",
+            "en": "Pay on delivery",
+            "pl": "Płatność przy odbiorze",
+        },
+        "paid": {
+            "lt": "Apmokėta",
+            "en": "Paid",
+            "pl": "Opłacone",
+        },
+        "partially_refunded": {
+            "lt": "Dalinai grąžinta",
+            "en": "Partially refunded",
+            "pl": "Częściowo zwrócone",
+        },
+        "refunded": {
+            "lt": "Grąžinta",
+            "en": "Refunded",
+            "pl": "Zwrócone",
+        },
+    },
+    "payment_intent_status": {
         "pending": {
             "lt": "Laukiama",
             "en": "Pending",

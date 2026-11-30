@@ -9,6 +9,7 @@ from ninja import Router
 from ninja.errors import HttpError
 
 from checkout.models import Order, OrderEvent, PaymentIntent
+from checkout.order_state import mark_order_paid, refresh_refund_status
 from checkout.services import finalize_paid_order
 
 from accounts.auth import JWTAuth
@@ -105,9 +106,8 @@ def montonio_webhook(request):
         if payment_status == "PAID":
             pi.status = PaymentIntent.Status.SUCCEEDED
             pi.save(update_fields=["status", "raw_response", "external_id", "updated_at"])
-            if pi.order.status != Order.Status.PAID:
-                pi.order.status = Order.Status.PAID
-                pi.order.save(update_fields=["status", "updated_at"])
+            if pi.order.payment_status not in Order.PAID_PAYMENT_STATUSES:
+                mark_order_paid(pi.order)
             finalize_paid_order(order_id=pi.order_id)
             result = {"status": "ok", "order_id": order_id, "marked": "paid"}
         elif payment_status in {"VOIDED", "ABANDONED", "FAILED"}:
@@ -192,6 +192,7 @@ def _handle_refund_webhook(decoded: dict) -> None:
             raw_response={"refund_webhook": decoded},
             paid_at=timezone.now() if status == Surcharge.Status.RESOLVED else None,
         )
+        refresh_refund_status(s.order)
         return
 
     with transaction.atomic():
@@ -212,6 +213,7 @@ def _handle_refund_webhook(decoded: dict) -> None:
             s.external_id = ""
             update += ["status", "external_id"]
         s.save(update_fields=update)
+        refresh_refund_status(s.order)
 
     try:
         OrderEvent.objects.create(
@@ -328,9 +330,8 @@ def inbank_callback(request):
             # Contract activated — merchant is paid; fulfil the order.
             pi.status = PaymentIntent.Status.SUCCEEDED
             pi.save(update_fields=["status"] + update)
-            if pi.order.status != Order.Status.PAID:
-                pi.order.status = Order.Status.PAID
-                pi.order.save(update_fields=["status", "updated_at"])
+            if pi.order.payment_status not in Order.PAID_PAYMENT_STATUSES:
+                mark_order_paid(pi.order)
             finalize_paid_order(order_id=pi.order_id)
             result = {"status": "ok", "order_id": pi.order_id,
                       "marked": "paid"}

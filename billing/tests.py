@@ -33,7 +33,7 @@ class InvoiceBase(TestCase):
             email="buyer@example.com", password="x")
         self.order = Order.objects.create(
             user=self.user, shop=self.shop,
-            status=Order.Status.PAID,
+            status=Order.Status.PROCESSING, payment_status=Order.PaymentStatus.PAID,
             currency="EUR", country_code="LT",
             shipping_full_name="Test Buyer",
             shipping_line1="Gatve 1", shipping_city="Kaunas",
@@ -59,7 +59,7 @@ class InvoiceNumberingTests(InvoiceBase):
     def test_sequential_numbers_per_shop_year(self):
         inv1 = issue_invoice_for_order(self.order)
         o2 = Order.objects.create(
-            user=self.user, shop=self.shop, status=Order.Status.PAID,
+            user=self.user, shop=self.shop, status=Order.Status.PROCESSING, payment_status=Order.PaymentStatus.PAID,
             currency="EUR", country_code="LT")
         inv2 = issue_invoice_for_order(o2)
         year = timezone.localdate().year

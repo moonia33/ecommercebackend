@@ -151,10 +151,23 @@ class Favorite(models.Model):
 
 
 class Order(models.Model):
+    # Three independent axes: lifecycle (status), money (payment_status),
+    # parcel (delivery_status).
     class Status(models.TextChoices):
-        PENDING_PAYMENT = "pending_payment", "Pending payment"
-        PAID = "paid", "Paid"
+        PENDING = "pending", "New, awaiting payment"
+        PROCESSING = "processing", "Processing"
+        COMPLETED = "completed", "Completed"
         CANCELLED = "cancelled", "Cancelled"
+
+    class PaymentStatus(models.TextChoices):
+        UNPAID = "unpaid", "Unpaid"
+        COD = "cod", "Pay on delivery"
+        PAID = "paid", "Paid"
+        PARTIALLY_REFUNDED = "partially_refunded", "Partially refunded"
+        REFUNDED = "refunded", "Refunded"
+
+    # Money received (sales stats, bestsellers, coupon redemption).
+    PAID_PAYMENT_STATUSES = (PaymentStatus.PAID, PaymentStatus.PARTIALLY_REFUNDED)
 
     class FulfillmentMode(models.TextChoices):
         STOCK = "stock", "Stock"
@@ -197,7 +210,10 @@ class Order(models.Model):
     )
 
     status = models.CharField(
-        max_length=32, choices=Status.choices, default=Status.PENDING_PAYMENT)
+        max_length=32, choices=Status.choices, default=Status.PENDING, db_index=True)
+    payment_status = models.CharField(
+        max_length=24, choices=PaymentStatus.choices, default=PaymentStatus.UNPAID, db_index=True)
+    paid_at = models.DateTimeField(null=True, blank=True)
 
     fulfillment_mode = models.CharField(
         max_length=20,
@@ -339,6 +355,17 @@ class Order(models.Model):
 
     def __str__(self) -> str:
         return f"order:{self.id} user:{self.user_id} {self.status}"
+
+    def save(self, *args, **kwargs):
+        if (
+            self.delivery_status == self.DeliveryStatus.DELIVERED
+            and self.status == self.Status.PROCESSING
+        ):
+            self.status = self.Status.COMPLETED
+            update_fields = kwargs.get("update_fields")
+            if update_fields is not None and "status" not in update_fields:
+                kwargs["update_fields"] = [*update_fields, "status"]
+        super().save(*args, **kwargs)
 
     def recalculate_totals(self) -> None:
         from checkout.services import get_shipping_net, get_shipping_tax_class, get_vat_rate_for, money_from_net

@@ -607,7 +607,7 @@ def index_products(product_ids: Iterable[int]) -> int:
 
         for row in (
             OrderLine.objects.filter(
-                order__status=Order.Status.PAID,
+                order__payment_status__in=Order.PAID_PAYMENT_STATUSES,
                 variant__product_id__in=ids,
             )
             .values("variant__product_id")

@@ -25,7 +25,7 @@ def _localized_status_labels(o, pi, language_code: str) -> dict[str, str]:
         "supplier_reservation_status_label": get_status_label(
             "supplier_reservation_status", o.supplier_reservation_status, language_code),
         "payment_provider_label": get_status_label("payment_provider", pi.provider, language_code) if pi else "",
-        "payment_status_label": get_status_label("payment_status", pi.status, language_code) if pi else "",
+        "payment_status_label": get_status_label("payment_status", o.payment_status, language_code),
     }
 
 
@@ -252,7 +252,7 @@ def list_orders(request, limit: int = 20):
                 tracking_number=o.tracking_number,
                 payment_provider=(pi.provider if pi else ""),
                 payment_provider_label=labels["payment_provider_label"],
-                payment_status=(pi.status if pi else ""),
+                payment_status=o.payment_status,
                 payment_status_label=labels["payment_status_label"],
                 payment_redirect_url=(pi.redirect_url if pi else ""),
                 payment_instructions=payment_instructions,
@@ -585,7 +585,7 @@ def _build_order_detail(o, language_code: str):
         invoice_number=invoice_number,
         payment_provider=(pi.provider if pi else ""),
         payment_provider_label=labels["payment_provider_label"],
-        payment_status=(pi.status if pi else ""),
+        payment_status=o.payment_status,
         payment_status_label=labels["payment_status_label"],
         payment_redirect_url=(pi.redirect_url if pi else ""),
         payment_instructions=payment_instructions,

@@ -213,7 +213,7 @@ class OpsOrderSearchTests(TestCase):
         self.order = Order.objects.create(
             user=self.staff_user,
             shop=self.shop,
-            status=Order.Status.PAID,
+            status=Order.Status.PROCESSING, payment_status=Order.PaymentStatus.PAID,
             fulfillment_mode=Order.FulfillmentMode.DROPSHIP,
             supplier_reservation_status=Order.SupplierReservationStatus.PENDING,
             supplier_reference="SUP-7782",
@@ -332,7 +332,7 @@ class OpsOrderSearchTests(TestCase):
         self.payment.refresh_from_db()
         self.order.refresh_from_db()
         self.assertEqual(self.payment.status, PaymentIntent.Status.SUCCEEDED)
-        self.assertEqual(self.order.status, Order.Status.PAID)
+        self.assertEqual(self.order.payment_status, Order.PaymentStatus.PAID)
 
         adjust = self.client.post(
             f"/api/v1/ops/inventory/items/{self.inventory_item.id}/adjust",
@@ -426,7 +426,7 @@ class OrderStatusLabelsTests(TestCase):
         self.order = Order.objects.create(
             user=self.user,
             shop=self.shop,
-            status=Order.Status.PAID,
+            status=Order.Status.PROCESSING, payment_status=Order.PaymentStatus.PAID,
             delivery_status=Order.DeliveryStatus.IN_TRANSIT,
             fulfillment_mode=Order.FulfillmentMode.STOCK,
             shipping_method="dpd_pickup",
@@ -454,8 +454,8 @@ class OrderStatusLabelsTests(TestCase):
         self.assertIn("payment_status", data)
 
         order_statuses = {o["code"]: o["label"] for o in data["order_status"]}
-        self.assertEqual(order_statuses["paid"], "Apmokėta")
-        self.assertEqual(order_statuses["pending_payment"], "Laukiama apmokėjimo")
+        self.assertEqual(order_statuses["processing"], "Vykdomas")
+        self.assertEqual(order_statuses["pending"], "Laukiama apmokėjimo")
 
         delivery_statuses = {o["code"]: o["label"] for o in data["delivery_status"]}
         self.assertEqual(delivery_statuses["in_transit"], "Siunta kelyje")
@@ -465,7 +465,7 @@ class OrderStatusLabelsTests(TestCase):
         res = self.client.get("/api/v1/checkout/statuses?lang=en", HTTP_HOST="sl.local")
         self.assertEqual(res.status_code, 200)
         order_statuses = {o["code"]: o["label"] for o in res.json()["order_status"]}
-        self.assertEqual(order_statuses["paid"], "Paid")
+        self.assertEqual(order_statuses["processing"], "Processing")
 
     def test_orders_endpoint_returns_localized_labels(self):
         res = self.client.get("/api/v1/checkout/orders", HTTP_HOST="sl.local")
@@ -474,20 +474,20 @@ class OrderStatusLabelsTests(TestCase):
         self.assertEqual(len(orders), 1)
 
         o = orders[0]
-        self.assertEqual(o["status"], "paid")
-        self.assertEqual(o["status_label"], "Apmokėta")
+        self.assertEqual(o["status"], "processing")
+        self.assertEqual(o["status_label"], "Vykdomas")
         self.assertEqual(o["delivery_status"], "in_transit")
         self.assertEqual(o["delivery_status_label"], "Siunta kelyje")
         self.assertEqual(o["payment_provider_label"], "Bankinis pavedimas")
-        self.assertEqual(o["payment_status_label"], "Laukiama")
+        self.assertEqual(o["payment_status_label"], "Apmokėta")
 
     def test_orders_endpoint_localizes_to_en(self):
         res = self.client.get("/api/v1/checkout/orders?lang=en", HTTP_HOST="sl.local")
         self.assertEqual(res.status_code, 200)
         o = res.json()[0]
-        self.assertEqual(o["status_label"], "Paid")
+        self.assertEqual(o["status_label"], "Processing")
         self.assertEqual(o["delivery_status_label"], "Parcel in transit")
-        self.assertEqual(o["payment_status_label"], "Pending")
+        self.assertEqual(o["payment_status_label"], "Paid")
 
     def test_order_lookup_by_id_requires_auth_and_ownership(self):
         # Unauthed → rejected.
@@ -668,7 +668,7 @@ class OpsShipmentsAndOrderManagementTests(TestCase):
 
         self.order = Order.objects.create(
             user=self.customer, shop=self.shop,
-            status=Order.Status.PAID,
+            status=Order.Status.PROCESSING, payment_status=Order.PaymentStatus.PAID,
             shipping_method="dpd_locker", country_code="LT",
         )
         OrderLine.objects.create(
@@ -696,7 +696,7 @@ class OpsShipmentsAndOrderManagementTests(TestCase):
         self.assertEqual(self.order.fulfillment_mode, "mixed")
 
         o2 = Order.objects.create(user=self.customer, shop=self.shop,
-                                  status=Order.Status.PAID)
+                                  status=Order.Status.PROCESSING, payment_status=Order.PaymentStatus.PAID)
         OrderLine.objects.create(
             order=o2, variant=self.variant2, offer=self.remote_offer,
             sku="V-2", name="x", unit_net="20.00", vat_rate="0.21",
@@ -836,7 +836,7 @@ class OpsShipmentsAndOrderManagementTests(TestCase):
         self._auth()
         o2 = Order.objects.create(
             user=self.customer, shop=self.shop,
-            status=Order.Status.PENDING_PAYMENT,
+            status=Order.Status.PENDING,
             shipping_method="dpd_locker", country_code="LT")
         OrderLine.objects.create(
             order=o2, variant=self.variant2, offer=self.remote_offer,
@@ -868,7 +868,7 @@ class OpsOrderEditingBalanceTests(TestCase):
         from checkout.models import PaymentIntent
         order = Order.objects.create(
             user=self.customer, shop=self.shop,
-            status=Order.Status.PAID,
+            status=Order.Status.PROCESSING, payment_status=Order.PaymentStatus.PAID,
             shipping_method="dpd_locker", country_code="LT")
         OrderLine.objects.create(
             order=order, variant=self.variant, offer=self.local_offer,
@@ -1012,7 +1012,7 @@ class OpsOrderEditingBalanceTests(TestCase):
     def test_line_add_unpaid_order_no_surcharge(self):
         order = Order.objects.create(
             user=self.customer, shop=self.shop,
-            status=Order.Status.PENDING_PAYMENT,
+            status=Order.Status.PENDING,
             shipping_method="dpd_locker", country_code="LT")
         OrderLine.objects.create(
             order=order, variant=self.variant, offer=self.local_offer,
@@ -1088,7 +1088,7 @@ class OpsOrderEditingBalanceTests(TestCase):
 
         order = Order.objects.create(
             user=self.customer, shop=self.shop,
-            status=Order.Status.PAID,
+            status=Order.Status.PROCESSING, payment_status=Order.PaymentStatus.PAID,
             shipping_method="dpd_courier", country_code="LT")
         addr = UserAddress.objects.create(
             user=self.customer, full_name="Jonas Jonaitis",
@@ -1142,7 +1142,7 @@ class OpsOrderEditingBalanceTests(TestCase):
 
         order = Order.objects.create(
             user=self.customer, shop=self.shop,
-            status=Order.Status.PAID,
+            status=Order.Status.PROCESSING, payment_status=Order.PaymentStatus.PAID,
             shipping_method="dpd_courier", country_code="LT")
         shipment = Shipment.objects.create(
             order=order, kind="outbound", status="pending",
@@ -1171,7 +1171,7 @@ class OpsOrderEditingBalanceTests(TestCase):
 
         order = Order.objects.create(
             user=self.customer, shop=self.shop,
-            status=Order.Status.PAID,
+            status=Order.Status.PROCESSING, payment_status=Order.PaymentStatus.PAID,
             shipping_method="dpd_locker", country_code="LT")
         self.assertIsNone(preferred_pickup_point(order))
 
@@ -2092,8 +2092,8 @@ class OpsRefundFlowTests(OpsLineEditDiscountTests):
     def _paid_order(self):
         oid = self._create_order(qty=2)
         order = Order.objects.get(id=oid)
-        order.status = Order.Status.PAID
-        order.save(update_fields=["status"])
+        order.payment_status = Order.PaymentStatus.PAID
+        order.save(update_fields=["payment_status"])
         PaymentIntent.objects.create(
             order=order,
             provider=PaymentIntent.Provider.MONTONIO,
@@ -2286,7 +2286,7 @@ class PaymentMethodsEligibilityTests(OpsLineEditDiscountTests):
             email="cod-test@example.com", password="x")
         order = Order.objects.create(
             user=u,
-            status=Order.Status.PENDING_PAYMENT,
+            status=Order.Status.PENDING,
             total_gross="10.00", currency="EUR", country_code="LT",
         )
         PaymentIntent.objects.create(
@@ -2297,7 +2297,7 @@ class PaymentMethodsEligibilityTests(OpsLineEditDiscountTests):
         order.save(update_fields=["created_at"])
         expired = expire_pending_payment_reservations()
         order.refresh_from_db()
-        self.assertEqual(order.status, Order.Status.PENDING_PAYMENT)
+        self.assertEqual(order.status, Order.Status.PENDING)
 
 
 @override_settings(
@@ -2385,7 +2385,8 @@ class CheckoutProviderConfirmTests(TestCase):
 
         from checkout.models import Order
         order = Order.objects.get(id=out["order_id"])
-        self.assertEqual(order.status, Order.Status.PENDING_PAYMENT)
+        self.assertEqual(order.status, Order.Status.PROCESSING)
+        self.assertEqual(order.payment_status, Order.PaymentStatus.COD)
 
     def test_cod_rejected_for_locker_shipping(self):
         res = self._confirm("cod", shipping_method="dpd_locker")
@@ -2693,7 +2694,7 @@ class GiftCardCheckoutTests(CheckoutProviderConfirmTests):
         self.assertEqual(out["payment_status"], "succeeded")
 
         order = Order.objects.get(id=out["order_id"])
-        self.assertEqual(order.status, Order.Status.PAID)
+        self.assertEqual(order.payment_status, Order.PaymentStatus.PAID)
 
         self.card.refresh_from_db()
         self.assertEqual(
@@ -2797,7 +2798,7 @@ class GiftCardCheckoutTests(CheckoutProviderConfirmTests):
         self.assertEqual(out["payment_status"], "succeeded")
 
         order = Order.objects.get(id=out["order_id"])
-        self.assertEqual(order.status, Order.Status.PAID)
+        self.assertEqual(order.payment_status, Order.PaymentStatus.PAID)
         pi = order.payment_intent
         self.assertEqual(pi.gift_card_amount, order.total_gross)
         self.assertEqual(pi.amount_gross, order.total_gross)
@@ -2916,12 +2917,12 @@ class GiftCardPurchaseTests(CheckoutProviderConfirmTests):
         order = Order.objects.get(id=res.json()["order_id"])
         self.assertEqual(order.shipping_method, "digital")
         self.assertEqual(order.shipping_gross, Decimal("0.00"))
-        self.assertEqual(order.status, Order.Status.PENDING_PAYMENT)
+        self.assertEqual(order.status, Order.Status.PENDING)
 
         # Payment completes (ops mark-paid path side-effects).
         from checkout.services import finalize_paid_order
-        order.status = Order.Status.PAID
-        order.save(update_fields=["status"])
+        order.payment_status = Order.PaymentStatus.PAID
+        order.save(update_fields=["payment_status"])
         finalize_paid_order(order_id=order.id)
 
         order.refresh_from_db()
@@ -2989,8 +2990,8 @@ class GiftCardPurchaseTests(CheckoutProviderConfirmTests):
         self.assertEqual(order.gift_recipient_email, "dovana@example.com")
 
         from checkout.services import finalize_paid_order
-        order.status = Order.Status.PAID
-        order.save(update_fields=["status"])
+        order.payment_status = Order.PaymentStatus.PAID
+        order.save(update_fields=["payment_status"])
         finalize_paid_order(order_id=order.id)
 
         for c in order.issued_gift_cards.all():
@@ -3090,7 +3091,7 @@ class GiftCardPurchaseTests(CheckoutProviderConfirmTests):
         res = self._confirm_digital("bank_transfer")
         self.assertEqual(res.status_code, 200, res.content[:400])
         order = Order.objects.get(id=res.json()["order_id"])
-        self.assertEqual(order.status, Order.Status.PENDING_PAYMENT)
+        self.assertEqual(order.status, Order.Status.PENDING)
 
         from django.contrib import admin as dj_admin
         from django.test import RequestFactory
@@ -3102,7 +3103,7 @@ class GiftCardPurchaseTests(CheckoutProviderConfirmTests):
         req = RequestFactory().post("/admin/")
         req.user = staff
 
-        order.status = Order.Status.PAID
+        order.payment_status = Order.PaymentStatus.PAID
         OrderAdmin(Order, dj_admin.site).save_model(
             req, order, form=None, change=True)
 
@@ -3118,8 +3119,8 @@ class GiftCardPurchaseTests(CheckoutProviderConfirmTests):
         self._digital_cart()
         res = self._confirm_digital("bank_transfer")
         order = Order.objects.get(id=res.json()["order_id"])
-        order.status = Order.Status.PAID
-        order.save(update_fields=["status"])
+        order.payment_status = Order.PaymentStatus.PAID
+        order.save(update_fields=["payment_status"])
 
         from checkout.services import finalize_paid_order
         finalize_paid_order(order_id=order.id)
@@ -3139,8 +3140,8 @@ class GiftCardPurchaseTests(CheckoutProviderConfirmTests):
         self._digital_cart()
         res = self._confirm_digital("bank_transfer")
         order = Order.objects.get(id=res.json()["order_id"])
-        order.status = Order.Status.PAID
-        order.save(update_fields=["status"])
+        order.payment_status = Order.PaymentStatus.PAID
+        order.save(update_fields=["payment_status"])
         from checkout.services import finalize_paid_order
         finalize_paid_order(order_id=order.id)
 

@@ -6,6 +6,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from checkout.models import Order, OrderEvent, PaymentIntent, Surcharge
+from checkout.order_state import refresh_refund_status
 from payments import montonio
 
 
@@ -308,6 +309,8 @@ def mark_surcharge_paid(*, surcharge: Surcharge, user=None) -> Surcharge:
     surcharge.status = Surcharge.Status.PAID
     surcharge.paid_at = timezone.now()
     surcharge.save(update_fields=["status", "paid_at", "updated_at"])
+    if surcharge.direction == Surcharge.Direction.REFUND:
+        refresh_refund_status(surcharge.order)
     OrderEvent.objects.create(
         order=surcharge.order,
         kind=OrderEvent.Kind.PAYMENT,
@@ -343,6 +346,7 @@ def resolve_refund(*, surcharge: Surcharge, user=None) -> Surcharge:
         raise ValueError("Only refund surcharges can be resolved")
     surcharge.status = Surcharge.Status.RESOLVED
     surcharge.save(update_fields=["status", "updated_at"])
+    refresh_refund_status(surcharge.order)
     OrderEvent.objects.create(
         order=surcharge.order,
         kind=OrderEvent.Kind.PAYMENT,

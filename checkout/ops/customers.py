@@ -60,9 +60,9 @@ def ops_list_customers(
     qs = User.objects.prefetch_related("phones", "customer_groups").annotate(
         orders_count=Count("orders", filter=shop_filter, distinct=True),
         paid_orders_count=Count(
-            "orders", filter=shop_filter & Q(orders__status=Order.Status.PAID), distinct=True
+            "orders", filter=shop_filter & Q(orders__payment_status__in=Order.PAID_PAYMENT_STATUSES), distinct=True
         ),
-        total_spent=Sum("orders__total_gross", filter=shop_filter & Q(orders__status=Order.Status.PAID)),
+        total_spent=Sum("orders__total_gross", filter=shop_filter & Q(orders__payment_status__in=Order.PAID_PAYMENT_STATUSES)),
         last_order_at=Max("orders__created_at", filter=shop_filter),
     )
 
@@ -127,9 +127,7 @@ def ops_customer_detail(request, user_id: int):
         OpsCustomerOrderOut(
             id=int(o.id),
             status=(o.status or ""),
-            payment_status=(
-                (getattr(getattr(o, "payment_intent", None), "status", "") or "")
-            ),
+            payment_status=(o.payment_status or ""),
             delivery_status=(o.delivery_status or ""),
             created_at=_to_iso(o.created_at),
             amount_gross=_to_money_str(_effective_order_total_gross(o)),
