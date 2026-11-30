@@ -741,7 +741,14 @@ def _group_ops_out(g) -> dict:
 def _get_group(group_id: int):
     from catalog.models import ProductGroup
 
-    g = ProductGroup.objects.prefetch_related("translations").filter(id=group_id).first()
+    from django.db.models import Count
+
+    g = (
+        ProductGroup.objects.prefetch_related("translations")
+        .annotate(product_count=Count("products"))
+        .filter(id=group_id)
+        .first()
+    )
     if g is None:
         raise HttpError(404, "Kolekcija nerasta")
     return g

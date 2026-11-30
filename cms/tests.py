@@ -110,6 +110,8 @@ class CmsOpsApiTests(TestCase):
         })
         self.assertEqual(r.status_code, 200, r.content)
         gid = r.json()["id"]
+        Product.objects.filter(pk=self.product.pk).update(group_id=gid)
+        self.assertEqual(self._get(f"/api/v1/ops/catalog/product-groups/{gid}").json()["product_count"], 1)
         self.assertEqual(r.json()["translations"][0]["name"], "Wędkarstwo zimowe")
         r = self.client.get("/api/v1/catalog/product-groups/ziema?lang=pl", HTTP_ACCEPT_LANGUAGE="pl")
         self.assertEqual(r.json()["name"], "Wędkarstwo zimowe")
