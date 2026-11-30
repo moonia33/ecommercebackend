@@ -250,7 +250,7 @@ def create_surcharge(
 def _create_montonio_link(s: Surcharge, *, language_code: str | None = None) -> None:
     result = montonio.create_order_payment(
         order=s.order,
-        language_code=language_code or s.order.customer_language,
+        language_code=language_code or s.order.language_code or None,
         amount_override=s.amount_gross,
         merchant_reference=s.reference,
         description=s.reason or f"Order {s.order_id} surcharge",
