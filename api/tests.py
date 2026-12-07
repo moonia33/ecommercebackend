@@ -4156,3 +4156,25 @@ class OpsFulfillmentPartTests(TestCase):
         self.assertNotEqual(moved[0]["id"], part["id"])
         self.assertEqual(moved[0]["status"], "in_warehouse")
         self.assertNotEqual(detail["fulfillment_status"], "to_order")
+
+    def test_supplier_reset_after_partial_receipt_stays_to_order(self):
+        self._auth()
+        oid = self._create_order([(self.variant_remote.id, 2)]).json()["id"]
+        part = self._detail(oid)["fulfillment_parts"][0]
+        line_id = part["lines"][0]["order_line_id"]
+        self._action(oid, part["id"], "mark-ordered")
+        self._action(oid, part["id"], "receive", lines=[{"order_line_id": line_id, "qty": 1}])
+        self._action(oid, part["id"], "report-problem", reason="Tiekėjas neturi")
+        self.client.patch(
+            f"/api/v1/ops/orders/{oid}/supplier",
+            data={"supplier_reservation_status": "pending"},
+            content_type="application/json", HTTP_HOST="ops.local")
+        self.assertEqual(self._detail(oid)["fulfillment_parts"][0]["status"], "to_order")
+        self.client.patch(
+            f"/api/v1/ops/orders/{oid}/lines/{line_id}",
+            data={"qty": 3}, content_type="application/json", HTTP_HOST="ops.local")
+        detail = self._detail(oid)
+        self.assertEqual(detail["fulfillment_parts"][0]["status"], "to_order")
+        self.assertEqual(detail["fulfillment_status"], "to_order")
+        res = self._action(oid, part["id"], "mark-ordered")
+        self.assertEqual(res.status_code, 200, res.content[:300])

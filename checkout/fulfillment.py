@@ -96,9 +96,10 @@ def derive_status(part: FulfillmentPart, lines: list[OrderLine] | None = None) -
     got = sum(min(int(ln.qty_received), int(ln.qty)) for ln in lines)
     if need > 0 and got >= need:
         return Status.IN_WAREHOUSE
-    if got > 0:
-        return Status.PARTIALLY_RECEIVED
-    return Status.ORDERED if part.ordered_at else Status.TO_ORDER
+    if not part.ordered_at:
+        # Outstanding units are not ordered (e.g. after a supplier reset).
+        return Status.TO_ORDER
+    return Status.PARTIALLY_RECEIVED if got > 0 else Status.ORDERED
 
 
 def is_overdue(part: FulfillmentPart, *, today: date | None = None) -> bool:
