@@ -336,11 +336,18 @@ def add_line(po: PurchaseOrder, *, variant_id: int, qty: int,
     existing = po.lines.filter(variant=variant).first()
     if existing is not None:
         return update_line(po, existing, qty=int(existing.qty_ordered) + int(qty), user=user)
-    _add_line(po, variant, qty=int(qty), unit_cost_eur=unit_cost_eur, link_demand=True)
+    _add_line(po, variant, qty=int(qty), unit_cost_eur=unit_cost_eur,
+              link_demand=not _is_stock_only(po))
     if po.status in SENT_STATUSES:
         _refresh_status(po)
         _sync_parts_ordered(po, user=user)
     return po
+
+
+def _is_stock_only(po: PurchaseOrder) -> bool:
+    """PO atsargoms (sukurtas be klientų poreikio) – nauji kiekiai lieka sandėliui."""
+    return (po.lines.exists()
+            and not PurchaseOrderDemand.objects.filter(po_line__purchase_order=po).exists())
 
 
 @transaction.atomic
@@ -352,6 +359,7 @@ def update_line(po: PurchaseOrder, line: PurchaseOrderLine, *, qty: int | None =
     line = PurchaseOrderLine.objects.select_for_update().get(id=line.id, purchase_order=po)
     fields: list[str] = []
     grew = False
+    links_demand = line.demands.exists()
     if qty is not None:
         qty = int(qty)
         if qty < int(line.qty_received):
@@ -378,7 +386,7 @@ def update_line(po: PurchaseOrder, line: PurchaseOrderLine, *, qty: int | None =
         if qty is not None:
             released = _released_parts(line)
             _trim_demand(line)
-            if grew:
+            if grew and links_demand:
                 _link_demand(line, warehouse=po.warehouse, limit=qty)
             _reset_uncovered(released, po=po, user=user)
     if po.status in SENT_STATUSES:

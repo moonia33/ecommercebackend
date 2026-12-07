@@ -4430,6 +4430,21 @@ class OpsPurchaseOrderTests(TestCase):
         self.assertEqual(self._remote_part(oid)[0]["status"], "to_order")
         self.assertEqual(self._to_order()[0]["qty_total"], 2)
 
+    def test_stock_only_po_edits_do_not_take_customer_demand(self):
+        self._auth()
+        oid = self._create_order([(self.variant_remote.id, 2)])
+        po = self._post("/purchase-orders", warehouse_id=self.remote_wh.id, link_demand=False,
+                        lines=[{"variant_id": self.variant_remote.id, "qty": 1}]).json()
+        line_id = po["lines"][0]["id"]
+        res = self._patch(f"/purchase-orders/{po['id']}/lines/{line_id}", qty=4)
+        self.assertEqual(res.status_code, 200, res.content[:300])
+        self.assertEqual(res.json()["lines"][0]["qty_for_orders"], 0)
+        res = self._post(f"/purchase-orders/{po['id']}/lines",
+                         variant_id=self.variant_nostock.id, qty=2)
+        self.assertEqual(res.status_code, 200, res.content[:300])
+        self.assertEqual(res.json()["order_ids"], [])
+        self.assertEqual(self._to_order()[0]["items"][0]["orders"][0]["order_id"], oid)
+
     def test_receive_on_draft_marks_covered_parts_ordered(self):
         self._auth()
         o1, o2 = self._two_orders()
