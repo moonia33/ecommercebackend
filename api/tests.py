@@ -4445,6 +4445,21 @@ class OpsPurchaseOrderTests(TestCase):
         self.assertEqual(res.json()["order_ids"], [])
         self.assertEqual(self._to_order()[0]["items"][0]["orders"][0]["order_id"], oid)
 
+    def test_scan_code_shared_by_two_lines_is_rejected(self):
+        self._auth()
+        for v in (self.variant_remote, self.variant_nostock):
+            v.supplier_code = "SAME-1"
+            v.save()
+        po = self._post("/purchase-orders", warehouse_id=self.remote_wh.id, link_demand=False,
+                        lines=[{"variant_id": self.variant_remote.id, "qty": 1},
+                               {"variant_id": self.variant_nostock.id, "qty": 1}]).json()
+        res = self._post(f"/purchase-orders/{po['id']}/scan", code="SAME-1",
+                         receive_warehouse_id=self.local_wh.id)
+        self.assertEqual(res.status_code, 409, res.content[:300])
+        res = self._post(f"/purchase-orders/{po['id']}/scan", code=self.variant_nostock.sku,
+                         receive_warehouse_id=self.local_wh.id)
+        self.assertEqual(res.status_code, 200, res.content[:300])
+
     def test_receive_on_draft_marks_covered_parts_ordered(self):
         self._auth()
         o1, o2 = self._two_orders()

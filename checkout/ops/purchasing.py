@@ -438,7 +438,7 @@ def ops_purchase_order_scan(request, po_id: int, payload: OpsPOScanIn):
     po = _get_po(po_id)
     if int(payload.qty) <= 0:
         raise HttpError(400, "qty must be > 0")
-    found = pur.find_line_by_code(po, payload.code)
+    found = _run(pur.find_line_by_code, po, payload.code)
     if found is None:
         raise HttpError(404, "Code not found in this purchase order")
     line, per_scan = found

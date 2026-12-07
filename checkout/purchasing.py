@@ -632,21 +632,29 @@ def _post_to_stock(line: PurchaseOrderLine, *, qty: int, warehouse: Warehouse,
 
 def find_line_by_code(po: PurchaseOrder, code: str) -> tuple[PurchaseOrderLine, int] | None:
     """Skeneris: EAN / pakuotės EAN / SKU / tiekėjo kodas → (eilutė, vienetai
-    vienam nuskaitymui). Pakuotės EAN = trade_pack_qty vienetų."""
+    vienam nuskaitymui). Pakuotės EAN = trade_pack_qty vienetų. Kodas, tinkantis
+    kelioms eilutėms, – klaida (reikia priimti ranka)."""
     code = (code or "").strip()
     if not code:
         return None
     lines = list(po.lines.select_related("variant"))
-    for line in lines:
+
+    def per_scan(line: PurchaseOrderLine) -> int:
         v = line.variant
-        if code in {v.barcode or "", v.sku or "", line.sku}:
-            return line, 1
-    for line in lines:
-        v = line.variant
-        if v.pack_barcode and code == v.pack_barcode:
-            per_scan = 1 if v.sold_as_pack else max(1, int(v.trade_pack_qty or 1))
-            return line, per_scan
-    for line in lines:
-        if code in {line.supplier_code, line.variant.supplier_code or ""} - {""}:
-            return line, 1
+        return 1 if v.sold_as_pack else max(1, int(v.trade_pack_qty or 1))
+
+    tiers = (
+        lambda ln: (1 if code in {ln.variant.barcode or "", ln.variant.sku or "", ln.sku} else 0),
+        lambda ln: (per_scan(ln) if ln.variant.pack_barcode and code == ln.variant.pack_barcode
+                    else 0),
+        lambda ln: (1 if code in {ln.supplier_code, ln.variant.supplier_code or ""} - {""}
+                    else 0),
+    )
+    for match in tiers:
+        found = [(ln, n) for ln in lines if (n := match(ln))]
+        if len(found) > 1:
+            raise PurchasingError(
+                f"Code {code} matches several lines ({', '.join(ln.sku for ln, _ in found)})")
+        if found:
+            return found[0]
     return None
