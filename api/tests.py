@@ -4065,3 +4065,73 @@ class OpsFulfillmentPartTests(TestCase):
         p = res.json()["fulfillment_parts"][0]
         self.assertEqual((p["supplier_reference"], p["expected_date"], p["notes"]),
                          ("INV-9", "2030-02-01", "skambinti"))
+
+    def test_partial_local_stock_flags_problem(self):
+        self._auth()
+        oid = self._create_order([(self.variant.id, 12)]).json()["id"]  # 10 on hand
+        detail = self._detail(oid)
+        part = detail["fulfillment_parts"][0]
+        self.assertEqual(part["route"], "own_stock")
+        self.assertEqual(part["status"], "problem")
+        self.assertTrue(part["problem_reason"].startswith("Trūksta likučio"))
+        self.assertEqual(detail["fulfillment_status"], "problem")
+        line_id = part["lines"][0]["order_line_id"]
+        self.client.patch(
+            f"/api/v1/ops/orders/{oid}/lines/{line_id}",
+            data={"qty": 10}, content_type="application/json", HTTP_HOST="ops.local")
+        detail = self._detail(oid)
+        self.assertEqual(detail["fulfillment_parts"][0]["status"], "in_warehouse")
+        self.assertEqual(detail["fulfillment_status"], "ready")
+
+    def test_line_added_after_ordering_gets_new_part(self):
+        self._auth()
+        oid = self._create_order([(self.variant_remote.id, 1)]).json()["id"]
+        part = self._detail(oid)["fulfillment_parts"][0]
+        self._action(oid, part["id"], "set-route", route="supplier_own_carrier")
+        self._action(oid, part["id"], "mark-shipped")
+        res = self.client.post(
+            f"/api/v1/ops/orders/{oid}/lines",
+            data={"variant_id": self.variant_remote.id, "qty": 1},
+            content_type="application/json", HTTP_HOST="ops.local")
+        self.assertEqual(res.status_code, 200, res.content[:300])
+        statuses = sorted(p["status"] for p in self._detail(oid)["fulfillment_parts"])
+        self.assertEqual(statuses, ["shipped", "to_order"])
+        self.assertEqual(self._detail(oid)["fulfillment_status"], "to_order")
+
+    def test_merge_keeps_distinct_parts_per_warehouse(self):
+        self._auth()
+        oid1 = self._create_order([(self.variant_remote.id, 1)]).json()["id"]
+        oid2 = self._create_order([(self.variant_remote.id, 1)]).json()["id"]
+        p2 = self._detail(oid2)["fulfillment_parts"][0]
+        self._action(oid2, p2["id"], "set-route", route="supplier_own_carrier")
+        self._action(oid2, p2["id"], "mark-shipped")
+        res = self.client.post(
+            "/api/v1/ops/orders/actions/merge",
+            data={"primary_order_id": oid1, "merged_order_ids": [oid2]},
+            content_type="application/json", HTTP_HOST="ops.local")
+        self.assertEqual(res.status_code, 200, res.content[:300])
+        parts = {(p["route"], p["status"]) for p in self._detail(oid1)["fulfillment_parts"]}
+        self.assertEqual(parts, {("via_local", "to_order"), ("supplier_own_carrier", "shipped")})
+
+    def test_revived_order_reopens_ordered_part(self):
+        from checkout.order_state import mark_order_cancelled, mark_order_paid
+        self._auth()
+        oid = self._create_order([(self.variant_remote.id, 1)]).json()["id"]
+        part = self._detail(oid)["fulfillment_parts"][0]
+        self._action(oid, part["id"], "mark-ordered")
+        mark_order_cancelled(Order.objects.get(id=oid))
+        mark_order_paid(Order.objects.get(id=oid))
+        detail = self._detail(oid)
+        self.assertEqual(detail["fulfillment_parts"][0]["status"], "ordered")
+        self.assertEqual(detail["fulfillment_status"], "awaiting_supplier")
+
+    def test_legacy_supplier_cancel_keeps_order_waiting(self):
+        self._auth()
+        oid = self._create_order([(self.variant.id, 1), (self.variant_remote.id, 1)]).json()["id"]
+        self.client.patch(
+            f"/api/v1/ops/orders/{oid}/supplier",
+            data={"supplier_reservation_status": "cancelled"},
+            content_type="application/json", HTTP_HOST="ops.local")
+        detail = self._detail(oid)
+        self.assertEqual(detail["fulfillment_status"], "problem")
+        self.assertEqual(detail["delivery_status"], "awaiting_stock")

@@ -730,7 +730,18 @@ def ops_update_order_line(request, order_id: int, line_id: int,
                 allocated = reserve_inventory_for_line(
                     order_line=line, qty=delta, strict=False)
             elif delta < 0:
-                released = release_inventory_for_line(order_line=line, qty=-delta)
+                # Release only units reserved beyond the new qty: unreserved
+                # (shortfall) units go first, so stock is not freed needlessly.
+                held = sum(
+                    int(q) for q in InventoryAllocation.objects.filter(
+                        order_line_id=line.id,
+                        status__in=[InventoryAllocation.Status.RESERVED,
+                                    InventoryAllocation.Status.CAPTURED],
+                    ).values_list("qty", flat=True)
+                )
+                excess = held - int(new_qty)
+                if excess > 0:
+                    released = release_inventory_for_line(order_line=line, qty=excess)
             if new_unit_net is not None:
                 line.unit_net = new_unit_net
             if new_name is not None:
@@ -1272,13 +1283,18 @@ def ops_merge_orders(request, payload: OpsOrderMergeIn):
     )
 
 
-def _get_part_for_ops(order: Order, part_id: int):
+def _lock_part_for_ops(order: Order, part_id: int) -> FulfillmentPart:
+    """Lock order + part rows (call inside atomic) so concurrent part actions
+    serialize instead of overwriting each other's receipts / projections."""
+    locked_order = Order.objects.select_for_update().get(id=order.id)
     part = (
-        FulfillmentPart.objects.select_related("order", "warehouse")
-        .filter(order=order, id=part_id).first()
+        FulfillmentPart.objects.select_for_update(of=("self",))
+        .select_related("warehouse")
+        .filter(order=locked_order, id=part_id).first()
     )
     if part is None:
         raise HttpError(404, "Fulfillment part not found")
+    part.order = locked_order
     return part
 
 
@@ -1301,8 +1317,7 @@ def ops_fulfillment_part_action(request, order_id: int, part_id: int, action: st
     order = _get_order_for_ops(order_id, shop_id=_request_shop_id(request))
     try:
         with transaction.atomic():
-            part = _get_part_for_ops(order, part_id)
-            part.order = order
+            part = _lock_part_for_ops(order, part_id)
             if action == "mark-ordered":
                 ff.mark_ordered(part, user=user, supplier_reference=payload.supplier_reference,
                                 expected_date=payload.expected_date, note=payload.note)
@@ -1337,13 +1352,13 @@ def ops_fulfillment_part_update(request, order_id: int, part_id: int,
     _ensure_shop_context_if_strict(request)
     user = _require_ops_user(request)
     order = _get_order_for_ops(order_id, shop_id=_request_shop_id(request))
-    part = _get_part_for_ops(order, part_id)
-    part.order = order
     try:
-        ff.update_details(part, user=user, supplier_reference=payload.supplier_reference,
-                          expected_date=payload.expected_date,
-                          clear_expected_date=payload.clear_expected_date,
-                          notes=payload.notes)
+        with transaction.atomic():
+            part = _lock_part_for_ops(order, part_id)
+            ff.update_details(part, user=user, supplier_reference=payload.supplier_reference,
+                              expected_date=payload.expected_date,
+                              clear_expected_date=payload.clear_expected_date,
+                              notes=payload.notes)
     except ff.FulfillmentError as exc:
         raise HttpError(400, str(exc))
     return _serialize_ops_order_detail(_order_detail_qs(order.id))
