@@ -45,13 +45,6 @@ ALLOWED_TRANSITIONS: dict[str, set[str]] = {
                        Status.IN_WAREHOUSE},
 }
 
-# Lower = less advanced; used when merging parts and for "worst" aggregation.
-_PROGRESS = {
-    Status.PROBLEM: 0, Status.TO_ORDER: 1, Status.ORDERED: 2,
-    Status.PARTIALLY_RECEIVED: 3, Status.IN_WAREHOUSE: 4, Status.SHIPPED: 4,
-    Status.CANCELLED: 5,
-}
-
 
 class FulfillmentError(ValueError):
     pass
@@ -193,47 +186,91 @@ def sync_fulfillment_parts(order: Order) -> None:
         warehouses[key] = wh
 
     with transaction.atomic():
-        used: set[int] = set()
+        parts_by_id = {p.id: p for p in parts}
+        assigned: dict[int, list[OrderLine]] = {}
         line_updates: list[OrderLine] = []
         for key, group in groups.items():
-            candidates = [p for p in parts if p.warehouse_id == key]
-            if candidates:
-                # Several parts for one warehouse (after a merge): keep the
-                # least advanced one — some goods still need that step.
-                part = min(candidates, key=lambda p: (_PROGRESS.get(p.status, 9), p.id))
-            else:
-                route = route_for_warehouse(warehouses[key])
-                part = FulfillmentPart(order=order, warehouse=warehouses[key], route=route)
-                part.status = derive_status(part, group)
-                part.save()
-                parts.append(part)
-                _record(order, name="part_created", part=part)
-            used.add(part.id)
-            if part.status == Status.CANCELLED:
-                # Order revived (e.g. late payment) — reopen the part.
-                _set_status(part, derive_status(part, group), event="part_reopened")
             for ln in group:
+                # A line stays in its part while the source warehouse matches —
+                # merged orders keep their own parts (route, PO ref, status).
+                part = parts_by_id.get(ln.fulfillment_part_id)
+                if part is None or part.warehouse_id != key:
+                    part = _accepting_part(parts, key)
+                if part is None:
+                    wh = warehouses[key]
+                    part = FulfillmentPart(order=order, warehouse=wh, route=route_for_warehouse(wh))
+                    part.status = derive_status(part, [])
+                    part.save()
+                    parts.append(part)
+                    parts_by_id[part.id] = part
+                    _record(order, name="part_created", part=part)
+                assigned.setdefault(part.id, []).append(ln)
                 if ln.fulfillment_part_id != part.id:
                     ln.fulfillment_part_id = part.id
                     line_updates.append(ln)
-            if part.status in {Status.PARTIALLY_RECEIVED, Status.IN_WAREHOUSE} \
-                    and part.route == Route.VIA_LOCAL:
-                derived = derive_status(part, group)
-                if derived != part.status:
-                    _set_status(part, derived, event="part_quantities_changed")
         if line_updates:
             OrderLine.objects.bulk_update(line_updates, ["fulfillment_part"])
 
+        for part_id, part_lines in assigned.items():
+            part = parts_by_id[part_id]
+            if part.status == Status.CANCELLED:
+                # Order revived (e.g. late payment) — reopen the part.
+                _set_status(part, derive_status(part, part_lines), event="part_reopened")
+            if part.status in {Status.PARTIALLY_RECEIVED, Status.IN_WAREHOUSE} \
+                    and part.route == Route.VIA_LOCAL:
+                derived = derive_status(part, part_lines)
+                if derived != part.status:
+                    _set_status(part, derived, event="part_quantities_changed")
+            if part.route == Route.OWN_STOCK:
+                _sync_stock_shortfall(part, part_lines)
+
         for part in parts:
-            if part.id in used:
+            if part.id in assigned or part.status in {Status.CANCELLED, Status.SHIPPED}:
                 continue
             if part.status in {Status.TO_ORDER, Status.IN_WAREHOUSE} and not part.supplier_reference:
                 part.delete()
-            elif part.status != Status.CANCELLED:
+            else:
                 _set_status(part, Status.CANCELLED, event="part_cancelled",
                             payload={"reason": "no_lines"})
 
         refresh_order_fulfillment(order)
+
+
+def _accepting_part(parts: list[FulfillmentPart], warehouse_id: int | None) -> FulfillmentPart | None:
+    """Part that can take new lines: not yet ordered at the supplier, or our
+    own stock. Ordered / received / shipped parts get a fresh part instead."""
+    for p in sorted(parts, key=lambda p: p.id):
+        if p.warehouse_id != warehouse_id:
+            continue
+        if p.status == Status.TO_ORDER:
+            return p
+        if p.route == Route.OWN_STOCK and p.status in {Status.IN_WAREHOUSE, Status.PROBLEM}:
+            return p
+    return None
+
+
+SHORTFALL_REASON = "Trūksta likučio"
+
+
+def _allocated_qty(line: OrderLine) -> int:
+    return sum(
+        int(a.qty) for a in line.inventory_allocations.all()
+        if a.status != InventoryAllocation.Status.RELEASED
+    )
+
+
+def _sync_stock_shortfall(part: FulfillmentPart, lines: list[OrderLine]) -> None:
+    """own_stock part is ready only if every unit is actually reserved."""
+    short = [ln.sku for ln in lines if _allocated_qty(ln) < int(ln.qty)]
+    if short and part.status == Status.IN_WAREHOUSE:
+        part.problem_reason = f"{SHORTFALL_REASON}: {', '.join(short)}"[:255]
+        _set_status(part, Status.PROBLEM, event="part_problem",
+                    extra_fields=["problem_reason"], payload={"reason": part.problem_reason})
+    elif not short and part.status == Status.PROBLEM \
+            and part.problem_reason.startswith(SHORTFALL_REASON):
+        part.problem_reason = ""
+        _set_status(part, Status.IN_WAREHOUSE, event="part_problem_resolved",
+                    extra_fields=["problem_reason"])
 
 
 def cancel_open_parts(order: Order, *, user=None) -> None:
