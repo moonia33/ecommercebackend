@@ -10,6 +10,12 @@ class Warehouse(models.Model):
         LOCAL = "local", "Local"
         REMOTE = "remote", "Remote (supplier/imported)"
 
+    class FulfillmentRoute(models.TextChoices):
+        OWN_STOCK = "own_stock", "Ships from our warehouse"
+        VIA_LOCAL = "via_local", "Supplier delivers to our warehouse, we repack"
+        SUPPLIER_OUR_LABEL = "supplier_our_label", "Supplier ships with our label"
+        SUPPLIER_OWN_CARRIER = "supplier_own_carrier", "Supplier ships with own carrier"
+
     code = models.SlugField(max_length=100, unique=True)
     name = models.CharField(max_length=255)
 
@@ -25,11 +31,25 @@ class Warehouse(models.Model):
     dispatch_days_min = models.PositiveSmallIntegerField(default=0)
     dispatch_days_max = models.PositiveSmallIntegerField(default=0)
 
+    # "Kaip siunčiama": tuščia = pagal kind (local → own_stock, remote → via_local).
+    fulfillment_route = models.CharField(
+        max_length=24, choices=FulfillmentRoute.choices, blank=True, default="")
+    # Tiekėjo B2B/e-shop paieška, pvz. https://b2b.tiekejas.lt/search?q={code}
+    supplier_search_url = models.CharField(max_length=500, blank=True, default="")
+
     is_active = models.BooleanField(default=True)
     sort_order = models.IntegerField(default=0)
 
     class Meta:
         ordering = ["sort_order", "code"]
+
+    @property
+    def effective_fulfillment_route(self) -> str:
+        if self.fulfillment_route:
+            return self.fulfillment_route
+        if self.kind == self.Kind.REMOTE:
+            return self.FulfillmentRoute.VIA_LOCAL
+        return self.FulfillmentRoute.OWN_STOCK
 
     def __str__(self) -> str:
         return f"{self.code} - {self.name}"

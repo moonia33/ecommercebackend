@@ -35,6 +35,7 @@ from catalog.models import (
     Warehouse,
 )
 from checkout.models import (
+    FulfillmentPart,
     InventoryAllocation,
     OpsJob,
     Order,
@@ -71,6 +72,9 @@ class OpsOrderSearchIn(Schema):
     product_q: str = ""
     supplier_code: str = ""
     supplier_status: str = ""
+    fulfillment_status: str = ""
+    # Darbo eilė: to_order | awaiting_supplier | ready_to_pack | packed | problem | shipped
+    queue: str = ""
     manufacturer_q: str = ""
     remote_only: bool = False
     eta_from: date | None = None
@@ -183,6 +187,7 @@ class OpsOrderListItemOut(Schema):
     fulfillment_mode: str
     supplier_reservation_status: str
     supplier_reference: str = ""
+    fulfillment_status: str = ""
     country_code: str
     shipping_method: str
     shipping_country_code: str = ""
@@ -308,6 +313,72 @@ class OpsOrderShippingUpdateOut(Schema):
     pickup_point_name: str = ""
     new_shipment_id: int | None = None
     balance_due: str = ""
+
+
+class OpsFulfillmentPartLineOut(Schema):
+    order_line_id: int
+    variant_id: int | None = None
+    sku: str = ""
+    name: str = ""
+    supplier_code: str = ""
+    barcode: str = ""
+    trade_pack_qty: int | None = None
+    qty: int = 0
+    qty_received: int = 0
+
+
+class OpsFulfillmentPartOut(Schema):
+    id: int
+    warehouse_id: int | None = None
+    warehouse_code: str = ""
+    warehouse_name: str = ""
+    warehouse_kind: str = ""
+    route: str
+    route_overridden: bool = False
+    status: str
+    supplier_reference: str = ""
+    expected_date: str = ""
+    is_overdue: bool = False
+    problem_reason: str = ""
+    notes: str = ""
+    ordered_at: str = ""
+    received_at: str = ""
+    shipped_at: str = ""
+    # Tiekėjo paieškos URL šablonas su {code}; FE pakeičia kodu.
+    supplier_search_url: str = ""
+    next_actions: list[str] = []
+    lines: list[OpsFulfillmentPartLineOut] = []
+
+
+class OpsFulfillmentReceiveLineIn(Schema):
+    order_line_id: int
+    qty: int
+
+
+class OpsFulfillmentPartActionIn(Schema):
+    note: str = ""
+    supplier_reference: str | None = None
+    expected_date: date | None = None
+    reason: str = ""
+    route: str = ""
+    # receive: None = viskas, kas dar negauta, atvyko
+    lines: list[OpsFulfillmentReceiveLineIn] | None = None
+
+
+class OpsFulfillmentPartUpdateIn(Schema):
+    supplier_reference: str | None = None
+    expected_date: date | None = None
+    clear_expected_date: bool = False
+    notes: str | None = None
+
+
+class OpsOrderQueuesOut(Schema):
+    to_order: int = 0
+    awaiting_supplier: int = 0
+    ready_to_pack: int = 0
+    packed: int = 0
+    problem: int = 0
+    shipped: int = 0
 
 
 class OpsOrderSupplierUpdateIn(Schema):
@@ -587,6 +658,7 @@ class OpsOrderDetailOut(OpsOrderListItemOut):
     shipments: list[OpsShipmentRowOut] = []
     surcharges: list[OpsSurchargeOut] = []
     discounts: list[OpsOrderDiscountOut] = []
+    fulfillment_parts: list[OpsFulfillmentPartOut] = []
 
 
 class OpsCustomerPhoneOut(Schema):
@@ -1051,6 +1123,79 @@ def _build_line_filter(filters: OpsOrderSearchIn, *, prefix: str = "") -> Q:
     return line_q
 
 
+ORDER_QUEUES = ("to_order", "awaiting_supplier", "ready_to_pack", "packed", "problem", "shipped")
+
+
+def _order_queue_q(queue: str) -> Q:
+    """Admin work queues. Only live (paid / COD) orders are worked on."""
+    from checkout.models import FulfillmentPart
+
+    FS = Order.FulfillmentStatus
+    DS = Order.DeliveryStatus
+    base = Q(status=Order.Status.PROCESSING)
+    if queue == "to_order":
+        return base & Q(fulfillment_status=FS.TO_ORDER)
+    if queue == "awaiting_supplier":
+        return base & Q(fulfillment_status=FS.AWAITING_SUPPLIER)
+    if queue == "ready_to_pack":
+        return base & Q(fulfillment_status=FS.READY) & Q(
+            delivery_status__in=[DS.PENDING, DS.AWAITING_STOCK, DS.PACKING])
+    if queue == "packed":
+        return base & Q(delivery_status=DS.PACKED)
+    if queue == "problem":
+        overdue = FulfillmentPart.objects.filter(
+            order=OuterRef("pk"),
+            status__in=[FulfillmentPart.Status.ORDERED, FulfillmentPart.Status.PARTIALLY_RECEIVED],
+            expected_date__lt=timezone.localdate(),
+        )
+        return base & (
+            Q(fulfillment_status=FS.PROBLEM) | Q(delivery_status=DS.ERROR) | Q(Exists(overdue)))
+    if queue == "shipped":
+        return base & Q(delivery_status__in=[DS.PICKED_UP, DS.IN_TRANSIT, DS.AT_PICKUP_POINT])
+    raise HttpError(400, f"Invalid queue '{queue}'")
+
+
+def _serialize_fulfillment_part(part) -> OpsFulfillmentPartOut:
+    from checkout.fulfillment import is_overdue, next_actions
+
+    wh = part.warehouse if part.warehouse_id else None
+    lines = []
+    for ln in part.lines.all():
+        v = ln.variant if ln.variant_id else None
+        lines.append(OpsFulfillmentPartLineOut(
+            order_line_id=ln.id,
+            variant_id=ln.variant_id,
+            sku=ln.sku or "",
+            name=ln.name or "",
+            supplier_code=(getattr(v, "supplier_code", "") or "") if v else "",
+            barcode=(getattr(v, "barcode", "") or "") if v else "",
+            trade_pack_qty=getattr(v, "trade_pack_qty", None) if v else None,
+            qty=int(ln.qty),
+            qty_received=int(ln.qty_received),
+        ))
+    return OpsFulfillmentPartOut(
+        id=part.id,
+        warehouse_id=part.warehouse_id,
+        warehouse_code=(wh.code if wh else "") or "",
+        warehouse_name=(wh.name if wh else "") or "",
+        warehouse_kind=(wh.kind if wh else "") or "",
+        route=part.route,
+        route_overridden=bool(part.route_overridden),
+        status=part.status,
+        supplier_reference=part.supplier_reference or "",
+        expected_date=part.expected_date.isoformat() if part.expected_date else "",
+        is_overdue=is_overdue(part),
+        problem_reason=part.problem_reason or "",
+        notes=part.notes or "",
+        ordered_at=part.ordered_at.isoformat() if part.ordered_at else "",
+        received_at=part.received_at.isoformat() if part.received_at else "",
+        shipped_at=part.shipped_at.isoformat() if part.shipped_at else "",
+        supplier_search_url=(wh.supplier_search_url if wh else "") or "",
+        next_actions=next_actions(part),
+        lines=lines,
+    )
+
+
 def _build_order_filter(filters: OpsOrderSearchIn, *, shop_id: int | None) -> tuple[Q, Q]:
     order_q = Q()
     line_q = _build_line_filter(filters)
@@ -1077,6 +1222,17 @@ def _build_order_filter(filters: OpsOrderSearchIn, *, shop_id: int | None) -> tu
     if supplier_status:
         order_q &= Q(supplier_reservation_status__in=[
             s.strip() for s in supplier_status.split(",") if s.strip()])
+
+    fulfillment_status = (filters.fulfillment_status or "").strip()
+    if fulfillment_status:
+        order_q &= Q(fulfillment_status__in=[
+            s.strip() for s in fulfillment_status.split(",") if s.strip()])
+
+    queue = (filters.queue or "").strip()
+    if queue:
+        if queue not in ORDER_QUEUES:
+            raise HttpError(400, f"Invalid queue '{queue}'")
+        order_q &= _order_queue_q(queue)
 
     q = (filters.q or "").strip()
     if q:
@@ -1222,6 +1378,7 @@ def _serialize_ops_order(order: Order) -> OpsOrderListItemOut:
         delivery_status=(order.delivery_status or ""),
         fulfillment_mode=(order.fulfillment_mode or ""),
         supplier_reservation_status=(order.supplier_reservation_status or ""),
+        fulfillment_status=(order.fulfillment_status or ""),
         supplier_reference=(order.supplier_reference or ""),
         country_code=(order.country_code or ""),
         shipping_method=(order.shipping_method or ""),
@@ -1362,6 +1519,7 @@ def _serialize_ops_order_detail(order: Order) -> OpsOrderDetailOut:
         payments=payments,
         customer_stats=_customer_order_stats(order.user_id, shop_id=shop_id),
         shipments=[_serialize_shipment(s) for s in order.shipments.all()],
+        fulfillment_parts=[_serialize_fulfillment_part(p) for p in order.fulfillment_parts.all()],
         discounts=[
             OpsOrderDiscountOut(
                 id=int(d.id),
@@ -1397,13 +1555,9 @@ def _serialize_ops_order_detail(order: Order) -> OpsOrderDetailOut:
 
 
 def _apply_order_action(order: Order, *, action: str, user, assignee: str = "", note: str = "") -> None:
-    now = timezone.now()
     action = (action or "").strip().lower()
 
     if action == "confirm":
-        if order.supplier_reservation_status == Order.SupplierReservationStatus.NOT_NEEDED:
-            order.supplier_reservation_status = Order.SupplierReservationStatus.PENDING
-            order.save(update_fields=["supplier_reservation_status", "updated_at"])
         _track_order_event(
             order=order,
             user=user,
@@ -1424,10 +1578,8 @@ def _apply_order_action(order: Order, *, action: str, user, assignee: str = "", 
         return
 
     if action == "move_to_picking":
-        order.supplier_reservation_status = Order.SupplierReservationStatus.RESERVED
-        if order.supplier_reserved_at is None:
-            order.supplier_reserved_at = now
-        order.save(update_fields=["supplier_reservation_status", "supplier_reserved_at", "updated_at"])
+        from checkout.fulfillment import apply_legacy_supplier_status
+        apply_legacy_supplier_status(order, Order.SupplierReservationStatus.RESERVED, user=user)
         _track_order_event(
             order=order,
             user=user,
@@ -1573,6 +1725,13 @@ def _order_detail_qs(order_id: int) -> Order:
             ),
             "events",
             "discounts",
+            Prefetch(
+                "fulfillment_parts",
+                queryset=FulfillmentPart.objects.select_related("warehouse")
+                .prefetch_related(Prefetch(
+                    "lines", queryset=OrderLine.objects.select_related("variant").order_by("id")))
+                .order_by("id"),
+            ),
         )
         .first()
     )

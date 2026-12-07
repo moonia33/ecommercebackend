@@ -20,11 +20,15 @@ def mark_order_paid(order: Order, *, save: bool = True) -> list[str]:
     if order.paid_at is None:
         order.paid_at = timezone.now()
     # Late payment after reservation expiry revives the cancelled order.
+    revived = order.status == Order.Status.CANCELLED
     if order.status in (Order.Status.PENDING, Order.Status.CANCELLED):
         order.status = Order.Status.PROCESSING
         fields.append("status")
     if save:
         order.save(update_fields=fields)
+        if revived:
+            from checkout.fulfillment import sync_fulfillment_parts
+            sync_fulfillment_parts(order)
     return fields
 
 
@@ -51,6 +55,8 @@ def mark_order_cancelled(order: Order, *, refunded: bool = False, save: bool = T
         fields.append("payment_status")
     if save:
         order.save(update_fields=fields)
+        from checkout.fulfillment import cancel_open_parts
+        cancel_open_parts(order)
     return fields
 
 

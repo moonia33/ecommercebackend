@@ -9,7 +9,7 @@ from django.shortcuts import get_object_or_404, redirect
 from django.urls import path, reverse
 from django.utils import timezone
 
-from .models import Cart, CartItem, FeeRule, Order, OrderConsent, OrderDiscount, OrderEvent, OrderFee, OrderLine, PaymentIntent, Shipment, Surcharge
+from .models import Cart, CartItem, FeeRule, FulfillmentPart, Order, OrderConsent, OrderDiscount, OrderEvent, OrderFee, OrderLine, PaymentIntent, Shipment, Surcharge
 
 
 class CartItemInline(admin.TabularInline):
@@ -40,6 +40,7 @@ class OrderLineInline(admin.TabularInline):
     model = OrderLine
     extra = 1
     autocomplete_fields = ("variant", "offer")
+    exclude = ("fulfillment_part",)
 
     class Form(forms.ModelForm):
         sku = forms.CharField(required=False)
@@ -143,6 +144,31 @@ class OrderDiscountInline(admin.TabularInline):
 
     def has_delete_permission(self, request, obj=None):
         return False
+
+
+class FulfillmentPartInline(admin.TabularInline):
+    model = FulfillmentPart
+    extra = 0
+    can_delete = False
+    fields = (
+        "warehouse", "route", "status", "supplier_reference", "expected_date",
+        "problem_reason", "ordered_at", "received_at", "shipped_at",
+    )
+    readonly_fields = fields
+    show_change_link = True
+
+    def has_add_permission(self, request, obj=None):
+        return False
+
+
+@admin.register(FulfillmentPart)
+class FulfillmentPartAdmin(admin.ModelAdmin):
+    list_display = ("id", "order", "warehouse", "route", "status", "supplier_reference",
+                    "expected_date", "created_at")
+    list_filter = ("status", "route", "warehouse")
+    search_fields = ("order__id", "supplier_reference")
+    raw_id_fields = ("order",)
+    readonly_fields = ("ordered_at", "received_at", "shipped_at", "created_at", "updated_at")
 
 
 class ShipmentInline(admin.TabularInline):
@@ -265,7 +291,7 @@ class OrderAdmin(admin.ModelAdmin):
         "created_at",
         "updated_at",
     )
-    inlines = (OrderConsentInline, OrderDiscountInline, OrderFeeInline, OrderLineInline, ShipmentInline, SurchargeInline,)
+    inlines = (OrderConsentInline, OrderDiscountInline, OrderFeeInline, OrderLineInline, FulfillmentPartInline, ShipmentInline, SurchargeInline,)
 
     class Form(forms.ModelForm):
         shipping_method = forms.ChoiceField(required=True)
@@ -506,7 +532,6 @@ class OrderAdmin(admin.ModelAdmin):
             pass
 
     def _bulk_set_supplier_reservation_status(self, request: HttpRequest, queryset, *, status: str):
-        now = timezone.now()
         changed = 0
         for o in queryset:
             before = {
@@ -515,13 +540,9 @@ class OrderAdmin(admin.ModelAdmin):
                 "supplier_reserved_at": (o.supplier_reserved_at.isoformat() if getattr(o, "supplier_reserved_at", None) else ""),
             }
 
-            o.supplier_reservation_status = status
-            if status == Order.SupplierReservationStatus.RESERVED and o.supplier_reserved_at is None:
-                o.supplier_reserved_at = now
-            if status != Order.SupplierReservationStatus.RESERVED:
-                o.supplier_reserved_at = None
-
-            o.save(update_fields=["supplier_reservation_status", "supplier_reserved_at", "updated_at"])
+            from checkout.fulfillment import apply_legacy_supplier_status
+            apply_legacy_supplier_status(o, status, user=request.user)
+            o.refresh_from_db()
             changed += 1
 
             after = {

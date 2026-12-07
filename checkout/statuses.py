@@ -142,6 +142,87 @@ STATUS_LABELS: dict[str, dict[str, dict[str, str]]] = {
             "pl": "Anulowano",
         },
     },
+    "fulfillment_status": {
+        "to_order": {
+            "lt": "Reikia užsakyti",
+            "en": "To order from supplier",
+            "pl": "Do zamówienia u dostawcy",
+        },
+        "awaiting_supplier": {
+            "lt": "Laukiama iš tiekėjo",
+            "en": "Awaiting supplier",
+            "pl": "Oczekuje na dostawcę",
+        },
+        "ready": {
+            "lt": "Visos prekės paruoštos",
+            "en": "All goods available",
+            "pl": "Wszystkie towary dostępne",
+        },
+        "problem": {
+            "lt": "Problema",
+            "en": "Problem",
+            "pl": "Problem",
+        },
+    },
+    "fulfillment_part_status": {
+        "to_order": {
+            "lt": "Reikia užsakyti",
+            "en": "To order",
+            "pl": "Do zamówienia",
+        },
+        "ordered": {
+            "lt": "Užsakyta, laukiama",
+            "en": "Ordered, awaiting",
+            "pl": "Zamówiono, oczekuje",
+        },
+        "partially_received": {
+            "lt": "Gauta dalis",
+            "en": "Partially received",
+            "pl": "Częściowo przyjęto",
+        },
+        "in_warehouse": {
+            "lt": "Mūsų sandėlyje",
+            "en": "In our warehouse",
+            "pl": "W naszym magazynie",
+        },
+        "shipped": {
+            "lt": "Išsiuntė tiekėjas",
+            "en": "Shipped by supplier",
+            "pl": "Wysłane przez dostawcę",
+        },
+        "problem": {
+            "lt": "Problema",
+            "en": "Problem",
+            "pl": "Problem",
+        },
+        "cancelled": {
+            "lt": "Atšaukta",
+            "en": "Cancelled",
+            "pl": "Anulowano",
+        },
+    },
+    "fulfillment_route": {
+        "own_stock": {
+            "lt": "Iš mūsų sandėlio",
+            "en": "From our warehouse",
+            "pl": "Z naszego magazynu",
+        },
+        "via_local": {
+            "lt": "Per mūsų sandėlį (tiekėjas atveža)",
+            "en": "Via our warehouse",
+            "pl": "Przez nasz magazyn",
+        },
+        "supplier_our_label": {
+            "lt": "Tiekėjas siunčia su mūsų etikete",
+            "en": "Supplier ships with our label",
+            "pl": "Dostawca wysyła z naszą etykietą",
+        },
+        "supplier_own_carrier": {
+            "lt": "Tiekėjas siunčia savo kurjeriu",
+            "en": "Supplier ships with own carrier",
+            "pl": "Dostawca wysyła własnym kurierem",
+        },
+    },
     "payment_status": {
         "unpaid": {
             "lt": "Neapmokėta",

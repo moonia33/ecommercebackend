@@ -1,6 +1,10 @@
 from __future__ import annotations
 
+import logging
+
 from .shared import *
+
+logger = logging.getLogger(__name__)
 
 
 class OpsWarehouseOut(Schema):
@@ -9,20 +13,67 @@ class OpsWarehouseOut(Schema):
     name: str = ""
     kind: str = ""
     country_code: str = ""
+    # Nustatyta reikšmė ("" = pagal kind) ir faktiškai taikoma.
+    fulfillment_route: str = ""
+    effective_fulfillment_route: str = ""
+    supplier_search_url: str = ""
+
+
+class OpsWarehouseUpdateIn(Schema):
+    fulfillment_route: str | None = None
+    supplier_search_url: str | None = None
+
+
+def _serialize_warehouse(w) -> OpsWarehouseOut:
+    return OpsWarehouseOut(
+        id=int(w.id), code=w.code or "", name=w.name or "",
+        kind=w.kind or "", country_code=w.country_code or "",
+        fulfillment_route=w.fulfillment_route or "",
+        effective_fulfillment_route=w.effective_fulfillment_route,
+        supplier_search_url=w.supplier_search_url or "",
+    )
 
 
 @router.get("/warehouses", response=list[OpsWarehouseOut], auth=_auth)
 def ops_list_warehouses(request):
     _ensure_shop_context_if_strict(request)
     _require_ops_user(request)
-    from catalog.models import Warehouse
     return [
-        OpsWarehouseOut(
-            id=int(w.id), code=w.code or "", name=w.name or "",
-            kind=w.kind or "", country_code=w.country_code or "")
+        _serialize_warehouse(w)
         for w in Warehouse.objects.filter(is_active=True)
         .order_by("sort_order", "code", "id")
     ]
+
+
+@router.patch("/warehouses/{warehouse_id}", response=OpsWarehouseOut, auth=_auth)
+def ops_update_warehouse(request, warehouse_id: int, payload: OpsWarehouseUpdateIn):
+    """Sandėlio vykdymo nustatymai: kaip siunčiama ir tiekėjo paieškos URL."""
+    _ensure_shop_context_if_strict(request)
+    user = _require_ops_user(request)
+    w = Warehouse.objects.filter(id=warehouse_id).first()
+    if w is None:
+        raise HttpError(404, "Warehouse not found")
+    fields: list[str] = []
+    if payload.fulfillment_route is not None:
+        route = payload.fulfillment_route.strip()
+        if route and route not in Warehouse.FulfillmentRoute.values:
+            raise HttpError(400, f"Invalid fulfillment_route '{route}'")
+        w.fulfillment_route = route
+        fields.append("fulfillment_route")
+    if payload.supplier_search_url is not None:
+        url = payload.supplier_search_url.strip()
+        if url and not url.lower().startswith(("https://", "http://")):
+            raise HttpError(400, "supplier_search_url must start with http(s)://")
+        if url and "{code}" not in url:
+            raise HttpError(400, "supplier_search_url must contain {code}")
+        w.supplier_search_url = url[:500]
+        fields.append("supplier_search_url")
+    if not fields:
+        raise HttpError(400, "No fields to update")
+    w.save(update_fields=fields)
+    logger.info(
+        "ops warehouse %s updated by %s: %s", w.code, getattr(user, "id", None), fields)
+    return _serialize_warehouse(w)
 
 
 @router.get("/inventory/alerts", response=OpsInventoryListOut, auth=_auth)

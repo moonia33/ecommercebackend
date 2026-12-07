@@ -6,6 +6,8 @@ from django.conf import settings
 from django.core.files.storage import storages
 from django.db import models
 
+from catalog.models.inventory import Warehouse
+
 
 def _private_label_storage():
     """Labels/invoices never go to the public CDN bucket."""
@@ -196,6 +198,14 @@ class Order(models.Model):
         CANCELLED = "cancelled", "Cancelled"
         ERROR = "error", "Error"
 
+    # Aggregate of FulfillmentPart statuses (work queues). Empty = nothing to fulfil.
+    class FulfillmentStatus(models.TextChoices):
+        NONE = "", "None"
+        TO_ORDER = "to_order", "Needs ordering from supplier"
+        AWAITING_SUPPLIER = "awaiting_supplier", "Awaiting supplier"
+        READY = "ready", "All goods available"
+        PROBLEM = "problem", "Problem"
+
     user = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.PROTECT,
@@ -228,6 +238,8 @@ class Order(models.Model):
     supplier_reserved_at = models.DateTimeField(null=True, blank=True)
     supplier_reference = models.CharField(max_length=120, blank=True, default="")
     supplier_notes = models.TextField(blank=True, default="")
+    fulfillment_status = models.CharField(
+        max_length=24, choices=FulfillmentStatus.choices, blank=True, default="", db_index=True)
 
     # Idempotency: unique per user (so "confirm" can be safely retried)
     idempotency_key = models.CharField(max_length=80, blank=True, default="")
@@ -605,6 +617,16 @@ class OrderLine(models.Model):
     total_vat = models.DecimalField(max_digits=12, decimal_places=2)
     total_gross = models.DecimalField(max_digits=12, decimal_places=2)
 
+    fulfillment_part = models.ForeignKey(
+        "checkout.FulfillmentPart",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="lines",
+    )
+    # Kiek vienetų jau gauta mūsų sandėlyje (via_local maršrutas).
+    qty_received = models.PositiveIntegerField(default=0)
+
     class Meta:
         ordering = ["id"]
 
@@ -664,6 +686,60 @@ class OrderLine(models.Model):
 
     def __str__(self) -> str:
         return f"order:{self.order_id} {self.sku} x{self.qty}"
+
+
+class FulfillmentPart(models.Model):
+    """Order part fulfilled from one source warehouse (cf. Shopify FulfillmentOrder).
+
+    Status flow (checkout/fulfillment.py holds the transition rules):
+      own_stock:            in_warehouse
+      via_local:            to_order -> ordered -> partially_received -> in_warehouse
+      supplier_* (direct):  to_order -> ordered -> shipped
+      any open status -> problem / cancelled
+    """
+
+    class Status(models.TextChoices):
+        TO_ORDER = "to_order", "To order from supplier"
+        ORDERED = "ordered", "Ordered, awaiting supplier"
+        PARTIALLY_RECEIVED = "partially_received", "Partially received"
+        IN_WAREHOUSE = "in_warehouse", "In our warehouse"
+        SHIPPED = "shipped", "Shipped by supplier"
+        PROBLEM = "problem", "Problem"
+        CANCELLED = "cancelled", "Cancelled"
+
+    order = models.ForeignKey(Order, on_delete=models.CASCADE, related_name="fulfillment_parts")
+    warehouse = models.ForeignKey(
+        "catalog.Warehouse",
+        null=True,
+        blank=True,
+        on_delete=models.PROTECT,
+        related_name="fulfillment_parts",
+    )
+    route = models.CharField(max_length=24, choices=Warehouse.FulfillmentRoute.choices)
+    route_overridden = models.BooleanField(default=False)
+    status = models.CharField(max_length=24, choices=Status.choices, default=Status.TO_ORDER)
+
+    supplier_reference = models.CharField(max_length=120, blank=True, default="")
+    expected_date = models.DateField(null=True, blank=True)
+    problem_reason = models.CharField(max_length=255, blank=True, default="")
+    notes = models.TextField(blank=True, default="")
+
+    ordered_at = models.DateTimeField(null=True, blank=True)
+    received_at = models.DateTimeField(null=True, blank=True)
+    shipped_at = models.DateTimeField(null=True, blank=True)
+
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["id"]
+        indexes = [
+            models.Index(fields=["status", "-created_at"]),
+            models.Index(fields=["warehouse", "status"]),
+        ]
+
+    def __str__(self) -> str:
+        return f"order:{self.order_id} part:{self.id} wh:{self.warehouse_id} {self.route} {self.status}"
 
 
 class InventoryAllocation(models.Model):
