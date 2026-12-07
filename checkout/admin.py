@@ -9,7 +9,7 @@ from django.shortcuts import get_object_or_404, redirect
 from django.urls import path, reverse
 from django.utils import timezone
 
-from .models import Cart, CartItem, FeeRule, FulfillmentPart, Order, OrderConsent, OrderDiscount, OrderEvent, OrderFee, OrderLine, PaymentIntent, Shipment, Surcharge
+from .models import Cart, CartItem, FeeRule, FulfillmentPart, Order, OrderConsent, OrderDiscount, OrderEvent, OrderFee, OrderLine, PaymentIntent, PurchaseOrder, PurchaseOrderLine, Shipment, Surcharge
 
 
 class CartItemInline(admin.TabularInline):
@@ -169,6 +169,25 @@ class FulfillmentPartAdmin(admin.ModelAdmin):
     search_fields = ("order__id", "supplier_reference")
     raw_id_fields = ("order",)
     readonly_fields = ("ordered_at", "received_at", "shipped_at", "created_at", "updated_at")
+
+
+class PurchaseOrderLineInline(admin.TabularInline):
+    model = PurchaseOrderLine
+    extra = 0
+    fields = ("variant", "sku", "supplier_code", "qty_ordered", "qty_received", "unit_cost_eur")
+    readonly_fields = ("sku", "supplier_code", "qty_received")
+    raw_id_fields = ("variant",)
+
+
+@admin.register(PurchaseOrder)
+class PurchaseOrderAdmin(admin.ModelAdmin):
+    list_display = ("number", "warehouse", "status", "supplier_reference", "expected_date",
+                    "ordered_at", "created_at")
+    list_filter = ("status", "warehouse")
+    search_fields = ("number", "supplier_reference", "lines__sku", "lines__supplier_code")
+    readonly_fields = ("number", "ordered_at", "received_at", "cancelled_at", "created_by",
+                       "created_at", "updated_at")
+    inlines = [PurchaseOrderLineInline]
 
 
 class ShipmentInline(admin.TabularInline):

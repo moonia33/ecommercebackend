@@ -514,6 +514,19 @@ def update_details(part: FulfillmentPart, *, user=None, supplier_reference: str 
     return part
 
 
+def reset_to_order(part: FulfillmentPart, *, user=None, reason: str = "") -> FulfillmentPart:
+    """Supplier order was withdrawn (e.g. purchase order cancelled) before
+    any goods arrived: the part goes back to the "to order" queue."""
+    if part.status not in {Status.ORDERED, Status.PROBLEM}:
+        raise FulfillmentError(f"Cannot reset to to_order from status {part.status}")
+    part.ordered_at = None
+    part.problem_reason = ""
+    _set_status(part, Status.TO_ORDER, user=user, event="part_reset",
+                extra_fields=["ordered_at", "problem_reason"], payload={"reason": reason})
+    refresh_order_fulfillment(part.order)
+    return part
+
+
 def apply_legacy_supplier_status(order: Order, status: str, *, user=None) -> None:
     """Old order-level supplier_reservation_status writes (ops PATCH,
     Django admin bulk actions) mapped onto the order's supplier parts."""

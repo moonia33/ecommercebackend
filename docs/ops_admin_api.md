@@ -100,6 +100,11 @@ Veiksmas:
 `PATCH /orders/{id}/fulfillment-parts/{part_id}`, `GET /orders/queues`,
 `?queue=` / `?fulfillment_status=` filtrai, `PATCH /warehouses/{id}`.
 
+## Užsakymai tiekėjams (PO)
+
+Žr. `docs/purchase_orders.md`: `GET /purchasing/to-order`, `/purchase-orders`
+(sąrašas, kūrimas, eilutės, `actions/mark-ordered|cancel`, `receive`, `scan`).
+
 ## POST `/api/v1/ops/orders/actions/bulk`
 
 Request:

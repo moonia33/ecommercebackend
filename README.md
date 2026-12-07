@@ -10,6 +10,7 @@ Ilgalaikei plėtrai paruošta e-commerce platforma su multi-shop, daugiašaliu t
 - Ops Admin MVP specifikacija (vadybininkų panelė): `docs/ops_admin_mvp_spec.md`
 - Ops Admin API dokumentacija: `docs/ops_admin_api.md`
 - Užsakymų vykdymas (vykdymo dalys, maršrutai, darbo eilės): `docs/order_fulfillment.md`
+- Užsakymai tiekėjams (PO), „Reikia užsakyti“, priėmimas: `docs/purchase_orders.md`
 - Middleware importų kontraktas: `docs/middleware/integration_spec.md`
 - Middleware job lifecycle: `docs/middleware/import_job_lifecycle.md`
 - FE API v2 trumpa santrauka: `docs/api_v2_frontend_guidelines.md`

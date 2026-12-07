@@ -42,6 +42,7 @@ def get_order_statuses(request):
             "fulfillment_status",
             "fulfillment_part_status",
             "fulfillment_route",
+            "purchase_order_status",
             "payment_status",
             "payment_provider",
         )
