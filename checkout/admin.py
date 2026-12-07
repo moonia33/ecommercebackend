@@ -172,11 +172,15 @@ class FulfillmentPartAdmin(admin.ModelAdmin):
 
 
 class PurchaseOrderLineInline(admin.TabularInline):
+    """Tik peržiūra: kiekiai, poreikis ir priėmimas – per ops API (checkout.purchasing)."""
     model = PurchaseOrderLine
     extra = 0
+    can_delete = False
     fields = ("variant", "sku", "supplier_code", "qty_ordered", "qty_received", "unit_cost_eur")
-    readonly_fields = ("sku", "supplier_code", "qty_received")
-    raw_id_fields = ("variant",)
+    readonly_fields = fields
+
+    def has_add_permission(self, request, obj=None):
+        return False
 
 
 @admin.register(PurchaseOrder)
@@ -185,9 +189,16 @@ class PurchaseOrderAdmin(admin.ModelAdmin):
                     "ordered_at", "created_at")
     list_filter = ("status", "warehouse")
     search_fields = ("number", "supplier_reference", "lines__sku", "lines__supplier_code")
-    readonly_fields = ("number", "ordered_at", "received_at", "cancelled_at", "created_by",
-                       "created_at", "updated_at")
+    # Būsena ir sandėlis keičiami tik per checkout.purchasing (priėmimas, paskirstymas).
+    readonly_fields = ("number", "warehouse", "status", "ordered_at", "received_at",
+                       "cancelled_at", "created_by", "created_at", "updated_at")
     inlines = [PurchaseOrderLineInline]
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
 
 
 class ShipmentInline(admin.TabularInline):
