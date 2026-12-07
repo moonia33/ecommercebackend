@@ -517,7 +517,8 @@ def apply_legacy_supplier_status(order: Order, status: str, *, user=None) -> Non
             elif status == Order.SupplierReservationStatus.FAILED and part.status in OPEN_STATUSES:
                 report_problem(part, user=user, reason="Supplier reservation failed")
             elif status == Order.SupplierReservationStatus.CANCELLED and part.status in OPEN_STATUSES:
-                _set_status(part, Status.CANCELLED, user=user, event="part_cancelled")
+                # Goods are still on the order — they must be sourced elsewhere.
+                report_problem(part, user=user, reason="Supplier reservation cancelled")
             elif status == Order.SupplierReservationStatus.PENDING and part.status in {
                     Status.ORDERED, Status.PROBLEM, Status.CANCELLED}:
                 part.ordered_at = None
