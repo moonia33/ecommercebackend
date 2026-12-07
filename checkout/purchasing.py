@@ -522,9 +522,7 @@ def receive(po: PurchaseOrder, *, quantities: dict[int, int], user=None,
     (perteklius į sandėlį)."""
     po = _lock(po)
     if po.status == POStatus.DRAFT:
-        po.status = POStatus.ORDERED
-        po.ordered_at = timezone.now()
-        po.save(update_fields=["status", "ordered_at", "updated_at"])
+        po = mark_ordered(po, user=user)
     if po.status not in SENT_STATUSES:
         raise PurchasingError(f"Cannot receive in status {po.status}")
     target = receive_warehouse or default_receive_warehouse()
@@ -593,8 +591,14 @@ def receive(po: PurchaseOrder, *, quantities: dict[int, int], user=None,
         locked = {p.id: p for p in FulfillmentPart.objects.select_for_update(of=("self",))
                   .select_related("order", "warehouse").filter(id__in=parts).order_by("id")}
         for pid, qtys in per_part.items():
-            ff.receive(locked[pid], user=user, quantities=dict(qtys),
+            part = locked[pid]
+            was_to_order = part.status == PartStatus.TO_ORDER
+            ff.receive(part, user=user, quantities=dict(qtys),
                        note=f"PO {po.number}" + (f": {note}" if note else ""))
+            # Likę vienetai niekur neužsakyti – dalis lieka „Reikia užsakyti“.
+            if (was_to_order and part.status == PartStatus.PARTIALLY_RECEIVED
+                    and _uncovered_by_sent(part) > 0):
+                ff.reset_to_order(part, user=user, reason=f"PO {po.number}: partial cover")
     _refresh_status(po)
     return po, result
 

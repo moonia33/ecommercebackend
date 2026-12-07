@@ -34,7 +34,8 @@ ALLOWED_TRANSITIONS: dict[str, set[str]] = {
                       Status.PROBLEM, Status.CANCELLED},
     Status.ORDERED: {Status.TO_ORDER, Status.PARTIALLY_RECEIVED, Status.IN_WAREHOUSE,
                      Status.SHIPPED, Status.PROBLEM, Status.CANCELLED},
-    Status.PARTIALLY_RECEIVED: {Status.IN_WAREHOUSE, Status.PROBLEM, Status.CANCELLED},
+    Status.PARTIALLY_RECEIVED: {Status.TO_ORDER, Status.IN_WAREHOUSE, Status.PROBLEM,
+                                Status.CANCELLED},
     Status.IN_WAREHOUSE: {Status.TO_ORDER, Status.PARTIALLY_RECEIVED, Status.PROBLEM,
                           Status.CANCELLED},
     Status.SHIPPED: {Status.PROBLEM},
@@ -515,9 +516,9 @@ def update_details(part: FulfillmentPart, *, user=None, supplier_reference: str 
 
 
 def reset_to_order(part: FulfillmentPart, *, user=None, reason: str = "") -> FulfillmentPart:
-    """Supplier order was withdrawn (e.g. purchase order cancelled) before
-    any goods arrived: the part goes back to the "to order" queue."""
-    if part.status not in {Status.ORDERED, Status.PROBLEM}:
+    """Outstanding units are no longer on any supplier order (e.g. purchase
+    order cancelled or only partly covered): back to the "to order" queue."""
+    if part.status not in {Status.ORDERED, Status.PARTIALLY_RECEIVED, Status.PROBLEM}:
         raise FulfillmentError(f"Cannot reset to to_order from status {part.status}")
     part.ordered_at = None
     part.problem_reason = ""

@@ -4415,3 +4415,29 @@ class OpsPurchaseOrderTests(TestCase):
         # Vietinis sandėlis nėra tiekėjas; tuščias poreikis – nėra ką užsakyti.
         self.assertEqual(self._post("/purchase-orders", warehouse_id=self.local_wh.id).status_code, 409)
         self.assertEqual(self._post("/purchase-orders", warehouse_id=self.remote_wh.id).status_code, 409)
+
+    def test_partial_cover_receipt_keeps_rest_to_order(self):
+        self._auth()
+        oid = self._create_order([(self.variant_remote.id, 5)])
+        po = self._post("/purchase-orders", warehouse_id=self.remote_wh.id,
+                        lines=[{"variant_id": self.variant_remote.id, "qty": 3}]).json()
+        self._post(f"/purchase-orders/{po['id']}/actions/mark-ordered")
+        self.assertEqual(self._remote_part(oid)[0]["status"], "to_order")
+        res = self._post(f"/purchase-orders/{po['id']}/receive",
+                         lines=[{"line_id": po["lines"][0]["id"], "qty": 3}],
+                         receive_warehouse_id=self.local_wh.id)
+        self.assertEqual(res.status_code, 200, res.content[:300])
+        self.assertEqual(self._remote_part(oid)[0]["status"], "to_order")
+        self.assertEqual(self._to_order()[0]["qty_total"], 2)
+
+    def test_receive_on_draft_marks_covered_parts_ordered(self):
+        self._auth()
+        o1, o2 = self._two_orders()
+        po = self._post("/purchase-orders", warehouse_id=self.remote_wh.id).json()
+        res = self._post(f"/purchase-orders/{po['id']}/receive",
+                         lines=[{"line_id": po["lines"][0]["id"], "qty": 2}],
+                         receive_warehouse_id=self.local_wh.id)
+        self.assertEqual(res.status_code, 200, res.content[:300])
+        self.assertEqual(res.json()["purchase_order"]["status"], "partially_received")
+        self.assertEqual(self._remote_part(o1)[0]["status"], "in_warehouse")
+        self.assertEqual(self._remote_part(o2)[0]["status"], "ordered")
