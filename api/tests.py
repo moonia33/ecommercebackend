@@ -6,7 +6,7 @@ from django.test import Client, RequestFactory, TestCase, override_settings
 from accounts.jwt_utils import issue_access_token
 from api.i18n import get_request_language_code, translation_fallback_chain
 from api.models import Shop, ShopLanguage
-from checkout.models import Cart, OpsJob, Order, OrderLine, PaymentIntent
+from checkout.models import Cart, OpsJob, Order, OrderEvent, OrderLine, PaymentIntent
 from catalog.models import Brand, Category, InventoryItem, Product, TaxClass, Variant, Warehouse
 from cms.models import CmsPage, CmsPageTranslation
 from homebuilder.models import HomePage, HomePageTranslation
@@ -1350,10 +1350,9 @@ class OpsInventoryReservationTests(TestCase):
         order = Order.objects.get(id=out["id"])
         self.assertEqual(order.supplier_reservation_status, "not_needed")
 
-    def test_remote_item_reserves_but_status_stays_manual(self):
-        """Remote-warehouse stock is reserved internally, but
-        supplier_reservation_status stays a manual flag (not_needed) —
-        the manager marks 'awaiting supplier' by hand."""
+    def test_remote_item_reserves_and_needs_ordering(self):
+        """Remote-warehouse stock is reserved internally and the order gets a
+        to_order fulfillment part; supplier_reservation_status is its projection."""
         self._auth()
         res = self._create_order(self.variant_remote.id, qty=2)
         self.assertEqual(res.status_code, 200, res.content[:300])
@@ -1361,7 +1360,8 @@ class OpsInventoryReservationTests(TestCase):
         self.assertEqual(int(self.remote_offer.qty_reserved), 2)
 
         order = Order.objects.get(id=res.json()["id"])
-        self.assertEqual(order.supplier_reservation_status, "not_needed")
+        self.assertEqual(order.supplier_reservation_status, "pending")
+        self.assertEqual(order.fulfillment_status, "to_order")
         m = res.json()["matched_lines"][0]
         self.assertEqual(m["warehouse_code"], "suppx")
         self.assertEqual(m["warehouse_kind"], "remote")
@@ -1371,7 +1371,9 @@ class OpsInventoryReservationTests(TestCase):
         res = self._create_order(self.variant_nostock.id, qty=1)
         self.assertEqual(res.status_code, 200, res.content[:300])
         order = Order.objects.get(id=res.json()["id"])
-        self.assertEqual(order.supplier_reservation_status, "not_needed")
+        # No stock anywhere — it has to be ordered from a supplier.
+        self.assertEqual(order.supplier_reservation_status, "pending")
+        self.assertEqual(order.fulfillment_status, "to_order")
         m = res.json()["matched_lines"][0]
         self.assertEqual(m["unallocated_qty"], 1)
         self.assertEqual(m["warehouse_code"], "")
@@ -1427,8 +1429,8 @@ class OpsInventoryReservationTests(TestCase):
         self.remote_offer.refresh_from_db()
         self.assertEqual(int(self.remote_offer.qty_reserved), 2)
         order = Order.objects.get(id=oid)
-        # supplier flag is manual — stock state doesn't change it
-        self.assertEqual(order.supplier_reservation_status, "not_needed")
+        self.assertEqual(order.supplier_reservation_status, "pending")
+        self.assertEqual(order.fulfillment_parts.count(), 2)
 
 
     def test_supplier_patch_sets_status_and_reference(self):
@@ -1467,8 +1469,10 @@ class OpsInventoryReservationTests(TestCase):
         self.assertFalse(
             InventoryAllocation.objects.filter(order_id=oid2).exists())
         order = Order.objects.get(id=oid1)
-        # manual flag — merge must not touch it
-        self.assertEqual(order.supplier_reservation_status, "not_needed")
+        self.assertEqual(order.supplier_reservation_status, "pending")
+        self.assertEqual(
+            sorted(order.fulfillment_parts.values_list("route", flat=True)),
+            ["own_stock", "via_local"])
 
     def test_supplier_code_filter_matches_allocations(self):
         self._auth()
@@ -3853,3 +3857,211 @@ class RequestLanguageShopDefaultTests(TestCase):
         req.shop = shop
         with override_settings(LANGUAGE_CODE="lt", LANGUAGES=[("lt", "LT"), ("pl", "PL")], SUPPORTED_LANGUAGE_CODES=["lt", "pl"]):
             self.assertEqual(get_request_language_code(req), "pl")
+
+
+@override_settings(ALLOWED_HOSTS=["*"], SHOP_CONTEXT_ENABLED=True, SHOP_CONTEXT_STRICT=True)
+class OpsFulfillmentPartTests(TestCase):
+    """Order split into fulfillment parts per source warehouse, part actions,
+    order-level projections and work queues."""
+
+    setUp = OpsInventoryReservationTests.setUp
+    _auth = OpsInventoryReservationTests._auth
+
+    def _create_order(self, lines):
+        return self.client.post(
+            "/api/v1/ops/orders",
+            data={
+                "user_id": self.customer.id,
+                "shipping_method": "dpd_locker",
+                "status": "paid",
+                "lines": [{"variant_id": v, "qty": q} for v, q in lines],
+            },
+            content_type="application/json", HTTP_HOST="ops.local")
+
+    def _action(self, oid, part_id, action, **data):
+        return self.client.post(
+            f"/api/v1/ops/orders/{oid}/fulfillment-parts/{part_id}/actions/{action}",
+            data=data, content_type="application/json", HTTP_HOST="ops.local")
+
+    def _detail(self, oid):
+        return self.client.get(f"/api/v1/ops/orders/{oid}", HTTP_HOST="ops.local").json()
+
+    def _parts_by_route(self, detail):
+        return {p["route"]: p for p in detail["fulfillment_parts"]}
+
+    def _queues(self):
+        return self.client.get("/api/v1/ops/orders/queues", HTTP_HOST="ops.local").json()
+
+    def test_mixed_order_waits_until_remote_part_received(self):
+        self._auth()
+        res = self._create_order([(self.variant.id, 1), (self.variant_remote.id, 3)])
+        self.assertEqual(res.status_code, 200, res.content[:300])
+        oid = res.json()["id"]
+
+        detail = self._detail(oid)
+        self.assertEqual(detail["fulfillment_status"], "to_order")
+        self.assertEqual(detail["delivery_status"], "awaiting_stock")
+        parts = self._parts_by_route(detail)
+        self.assertEqual(parts["own_stock"]["status"], "in_warehouse")
+        remote = parts["via_local"]
+        self.assertEqual(remote["status"], "to_order")
+        self.assertEqual(remote["warehouse_code"], "suppx")
+        self.assertEqual(remote["next_actions"][0], "mark_ordered")
+        self.assertEqual(self._queues()["to_order"], 1)
+
+        res = self._action(oid, remote["id"], "mark-ordered",
+                           supplier_reference="PO-1", expected_date="2030-01-10")
+        self.assertEqual(res.status_code, 200, res.content[:300])
+        detail = res.json()
+        remote = self._parts_by_route(detail)["via_local"]
+        self.assertEqual(remote["status"], "ordered")
+        self.assertEqual(remote["supplier_reference"], "PO-1")
+        self.assertEqual(detail["fulfillment_status"], "awaiting_supplier")
+        self.assertEqual(detail["supplier_reservation_status"], "reserved")
+        self.assertEqual(self._queues()["awaiting_supplier"], 1)
+
+        line_id = remote["lines"][0]["order_line_id"]
+        res = self._action(oid, remote["id"], "receive",
+                           lines=[{"order_line_id": line_id, "qty": 2}])
+        self.assertEqual(res.status_code, 200, res.content[:300])
+        remote = self._parts_by_route(res.json())["via_local"]
+        self.assertEqual(remote["status"], "partially_received")
+        self.assertEqual(remote["lines"][0]["qty_received"], 2)
+        self.assertEqual(res.json()["delivery_status"], "awaiting_stock")
+
+        # Over-receiving is rejected — surplus goes to stock in the PO flow.
+        res = self._action(oid, remote["id"], "receive",
+                           lines=[{"order_line_id": line_id, "qty": 5}])
+        self.assertEqual(res.status_code, 409)
+
+        res = self._action(oid, remote["id"], "receive")
+        self.assertEqual(res.status_code, 200, res.content[:300])
+        detail = res.json()
+        self.assertEqual(self._parts_by_route(detail)["via_local"]["status"], "in_warehouse")
+        self.assertEqual(detail["fulfillment_status"], "ready")
+        self.assertEqual(detail["delivery_status"], "pending")
+        q = self._queues()
+        self.assertEqual(q["ready_to_pack"], 1)
+        self.assertEqual(q["awaiting_supplier"], 0)
+
+        names = list(OrderEvent.objects.filter(order_id=oid, kind="fulfillment")
+                     .values_list("name", flat=True))
+        for name in ("part_created", "part_ordered", "part_received"):
+            self.assertIn(name, names)
+
+    def test_local_only_order_is_ready(self):
+        self._auth()
+        oid = self._create_order([(self.variant.id, 2)]).json()["id"]
+        detail = self._detail(oid)
+        self.assertEqual(detail["fulfillment_status"], "ready")
+        self.assertEqual(detail["supplier_reservation_status"], "not_needed")
+        self.assertEqual(detail["fulfillment_parts"][0]["next_actions"], ["set_route"])
+        res = self.client.get("/api/v1/ops/orders", {"queue": "ready_to_pack"},
+                              HTTP_HOST="ops.local")
+        self.assertIn(oid, [r["id"] for r in res.json()["results"]])
+
+    def test_invalid_transition_returns_409(self):
+        self._auth()
+        oid = self._create_order([(self.variant.id, 1)]).json()["id"]
+        part = self._detail(oid)["fulfillment_parts"][0]
+        self.assertEqual(self._action(oid, part["id"], "mark-ordered").status_code, 409)
+        self.assertEqual(self._action(oid, part["id"], "receive").status_code, 409)
+        self.assertEqual(self._action(oid, part["id"], "nope").status_code, 400)
+
+    def test_problem_and_resolve(self):
+        self._auth()
+        oid = self._create_order([(self.variant_remote.id, 1)]).json()["id"]
+        part = self._detail(oid)["fulfillment_parts"][0]
+        res = self._action(oid, part["id"], "report-problem", reason="Out of stock at supplier")
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.json()["fulfillment_status"], "problem")
+        self.assertEqual(res.json()["supplier_reservation_status"], "failed")
+        self.assertEqual(self._queues()["problem"], 1)
+        res = self._action(oid, part["id"], "resolve-problem")
+        self.assertEqual(res.json()["fulfillment_parts"][0]["status"], "to_order")
+        self.assertEqual(res.json()["fulfillment_status"], "to_order")
+
+    def test_overdue_part_is_in_problem_queue(self):
+        self._auth()
+        oid = self._create_order([(self.variant_remote.id, 1)]).json()["id"]
+        part = self._detail(oid)["fulfillment_parts"][0]
+        res = self._action(oid, part["id"], "mark-ordered", expected_date="2020-01-01")
+        self.assertTrue(res.json()["fulfillment_parts"][0]["is_overdue"])
+        self.assertEqual(self._queues()["problem"], 1)
+
+    def test_route_override_supplier_direct(self):
+        self._auth()
+        oid = self._create_order([(self.variant_remote.id, 1)]).json()["id"]
+        part = self._detail(oid)["fulfillment_parts"][0]
+        res = self._action(oid, part["id"], "set-route", route="supplier_own_carrier")
+        self.assertEqual(res.status_code, 200, res.content[:300])
+        part = res.json()["fulfillment_parts"][0]
+        self.assertTrue(part["route_overridden"])
+        self.assertEqual(part["next_actions"][0], "mark_ordered")
+        self.assertEqual(self._action(oid, part["id"], "receive").status_code, 409)
+        res = self._action(oid, part["id"], "mark-shipped")
+        self.assertEqual(res.status_code, 200, res.content[:300])
+        self.assertEqual(res.json()["fulfillment_parts"][0]["status"], "shipped")
+        self.assertEqual(res.json()["fulfillment_status"], "ready")
+
+    def test_warehouse_route_default_applies_to_new_parts(self):
+        self._auth()
+        res = self.client.patch(
+            f"/api/v1/ops/warehouses/{self.remote_wh.id}",
+            data={"fulfillment_route": "supplier_our_label",
+                  "supplier_search_url": "https://b2b.example.com/search?q={code}"},
+            content_type="application/json", HTTP_HOST="ops.local")
+        self.assertEqual(res.status_code, 200, res.content[:300])
+        self.assertEqual(res.json()["effective_fulfillment_route"], "supplier_our_label")
+        oid = self._create_order([(self.variant_remote.id, 1)]).json()["id"]
+        part = self._detail(oid)["fulfillment_parts"][0]
+        self.assertEqual(part["route"], "supplier_our_label")
+        self.assertFalse(part["route_overridden"])
+        self.assertEqual(part["supplier_search_url"], "https://b2b.example.com/search?q={code}")
+
+    def test_warehouse_search_url_validation(self):
+        self._auth()
+        for url in ("javascript:alert(1)//{code}", "https://b2b.example.com/search"):
+            res = self.client.patch(
+                f"/api/v1/ops/warehouses/{self.remote_wh.id}",
+                data={"supplier_search_url": url},
+                content_type="application/json", HTTP_HOST="ops.local")
+            self.assertEqual(res.status_code, 400)
+
+    def test_qty_increase_reopens_received_part(self):
+        self._auth()
+        oid = self._create_order([(self.variant_remote.id, 1)]).json()["id"]
+        part = self._detail(oid)["fulfillment_parts"][0]
+        self._action(oid, part["id"], "receive")
+        line_id = part["lines"][0]["order_line_id"]
+        res = self.client.patch(
+            f"/api/v1/ops/orders/{oid}/lines/{line_id}",
+            data={"qty": 3}, content_type="application/json", HTTP_HOST="ops.local")
+        self.assertEqual(res.status_code, 200, res.content[:300])
+        detail = self._detail(oid)
+        self.assertEqual(detail["fulfillment_parts"][0]["status"], "partially_received")
+        self.assertEqual(detail["fulfillment_status"], "awaiting_supplier")
+
+    def test_cancel_order_cancels_open_parts(self):
+        from checkout.order_state import mark_order_cancelled
+        self._auth()
+        oid = self._create_order([(self.variant_remote.id, 1)]).json()["id"]
+        mark_order_cancelled(Order.objects.get(id=oid))
+        order = Order.objects.get(id=oid)
+        self.assertEqual(set(order.fulfillment_parts.values_list("status", flat=True)),
+                         {"cancelled"})
+        self.assertEqual(order.fulfillment_status, "")
+
+    def test_part_details_patch(self):
+        self._auth()
+        oid = self._create_order([(self.variant_remote.id, 1)]).json()["id"]
+        part = self._detail(oid)["fulfillment_parts"][0]
+        res = self.client.patch(
+            f"/api/v1/ops/orders/{oid}/fulfillment-parts/{part['id']}",
+            data={"supplier_reference": "INV-9", "expected_date": "2030-02-01",
+                  "notes": "skambinti"},
+            content_type="application/json", HTTP_HOST="ops.local")
+        self.assertEqual(res.status_code, 200, res.content[:300])
+        p = res.json()["fulfillment_parts"][0]
+        self.assertEqual((p["supplier_reference"], p["expected_date"], p["notes"]),
+                         ("INV-9", "2030-02-01", "skambinti"))

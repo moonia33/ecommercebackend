@@ -39,6 +39,9 @@ def get_order_statuses(request):
             "delivery_status",
             "fulfillment_mode",
             "supplier_reservation_status",
+            "fulfillment_status",
+            "fulfillment_part_status",
+            "fulfillment_route",
             "payment_status",
             "payment_provider",
         )

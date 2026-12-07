@@ -180,6 +180,10 @@ pirmą žingsnį — ops'ui lieka inspekcija.
 
 ## 4. Split shipments — analizė
 
+> **2026-12:** įgyvendintos vykdymo dalys (`FulfillmentPart`, maršrutai,
+> `fulfillment_status`) – žr. `docs/order_fulfillment.md`. `ShipmentLine` ir
+> dalinis išsiuntimas – kitas etapas (Plane BZ-36).
+
 **Dabartinis modelis:** viena `Order` = viena siunta. `tracking_number`,
 `carrier_shipment_id`, `shipping_label_pdf`, `delivery_status` — viskas
 order'io lygmenyje. **Dalinio išsiuntimo šiandiena nepalaikoma.**

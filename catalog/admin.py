@@ -962,9 +962,10 @@ class WarehouseAdmin(admin.ModelAdmin):
         "city",
         "dispatch_days_min",
         "dispatch_days_max",
-        "is_active",
+        "fulfillment_route",
+            "is_active",
     )
-    list_filter = ("is_active", "kind", "country_code")
+    list_filter = ("is_active", "kind", "fulfillment_route", "country_code")
     search_fields = ("code", "name", "city")
     ordering = ("sort_order", "code")
 

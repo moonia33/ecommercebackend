@@ -330,6 +330,13 @@ def reserve_inventory_for_order(*, order_id: int) -> None:
                 ln.offer_id = inv_id
                 ln.save(update_fields=["offer"])
 
+    from checkout.fulfillment import sync_fulfillment_parts
+    from checkout.models import Order
+
+    order = Order.objects.filter(id=order_id).first()
+    if order is not None:
+        sync_fulfillment_parts(order)
+
 
 def capture_inventory_for_order(*, order_id: int) -> None:
     from catalog.models import InventoryItem
@@ -567,6 +574,9 @@ def reserve_inventory_for_line(*, order_line, qty: int | None = None,
     if first_inv is not None and not line.offer_id:
         line.offer_id = int(first_inv.id)
         line.save(update_fields=["offer"])
+    elif allocated:
+        from checkout.fulfillment import sync_fulfillment_parts
+        sync_fulfillment_parts(line.order)
 
     if strict and need > 0:
         raise ValueError("Not enough stock")

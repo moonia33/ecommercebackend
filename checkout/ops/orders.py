@@ -163,6 +163,19 @@ def ops_orders_pick_list(request, warehouse_code: str):
     return OpsPickListOut(warehouse_code=wc, rows=out_rows)
 
 
+@router.get("/orders/queues", response=OpsOrderQueuesOut, auth=_auth)
+def ops_order_queues(request, shop_code: str = ""):
+    """Darbo eilių skaičiai (admin užsakymų sąrašo skirtukai)."""
+    _ensure_shop_context_if_strict(request)
+    _require_ops_user(request)
+    order_q, _ = _build_order_filter(
+        OpsOrderSearchIn(shop_code=shop_code), shop_id=_request_shop_id(request))
+    qs = Order.objects.filter(order_q)
+    return OpsOrderQueuesOut(**{
+        q: qs.filter(_order_queue_q(q)).count() for q in ORDER_QUEUES
+    })
+
+
 @router.get("/orders/{order_id}", response=OpsOrderDetailOut, auth=_auth)
 def ops_order_detail(request, order_id: int):
     _ensure_shop_context_if_strict(request)
@@ -467,19 +480,12 @@ def ops_update_order_supplier(request, order_id: int,
     order = _get_order_for_ops(order_id, shop_id=_request_shop_id(request))
 
     changed: list[str] = []
+    status = None
     if payload.supplier_reservation_status is not None:
         status = payload.supplier_reservation_status.strip()
         valid = {c.value for c in Order.SupplierReservationStatus}
         if status not in valid:
             raise HttpError(400, f"Invalid supplier_reservation_status '{status}'")
-        order.supplier_reservation_status = status
-        now = timezone.now()
-        if status == Order.SupplierReservationStatus.RESERVED:
-            if order.supplier_reserved_at is None:
-                order.supplier_reserved_at = now
-        else:
-            order.supplier_reserved_at = None
-        changed.extend(["supplier_reservation_status", "supplier_reserved_at"])
     if payload.supplier_reference is not None:
         order.supplier_reference = payload.supplier_reference.strip()
         changed.append("supplier_reference")
@@ -487,9 +493,17 @@ def ops_update_order_supplier(request, order_id: int,
         order.supplier_notes = payload.supplier_notes
         changed.append("supplier_notes")
 
-    if not changed:
+    if not changed and status is None:
         raise HttpError(400, "No fields to update")
-    order.save(update_fields=changed + ["updated_at"])
+    if changed:
+        order.save(update_fields=changed + ["updated_at"])
+    if status is not None:
+        # Legacy order-level flag: mapped onto the order's supplier parts,
+        # the order field itself is a projection of them.
+        from checkout.fulfillment import apply_legacy_supplier_status
+        apply_legacy_supplier_status(order, status, user=user)
+        order.refresh_from_db()
+        changed.append("supplier_reservation_status")
 
     _track_order_event(
         order=order,
@@ -1207,6 +1221,7 @@ def ops_merge_orders(request, payload: OpsOrderMergeIn):
                 raise HttpError(409, f"Order {oid} cannot be merged (status={src.status})")
 
             src.lines.update(order=primary)
+            src.fulfillment_parts.update(order=primary)
             src.fees.update(order=primary)
             src.discounts.update(order=primary)
             src.shipments.update(order=primary)
@@ -1239,8 +1254,8 @@ def ops_merge_orders(request, payload: OpsOrderMergeIn):
             actor_user=user,
             payload={"merged_order_ids": merged},
         )
-        # Supplier reservation status is a manual workflow flag — merging
-        # orders does not change it (the manager sets it by hand).
+        from checkout.fulfillment import sync_fulfillment_parts
+        sync_fulfillment_parts(primary)
 
     from checkout.surcharges import reconcile_order_balance
     reconcile_order_balance(
@@ -1255,3 +1270,80 @@ def ops_merge_orders(request, payload: OpsOrderMergeIn):
         updated_ids=[primary.id],
         failed_ids=[],
     )
+
+
+def _get_part_for_ops(order: Order, part_id: int):
+    part = (
+        FulfillmentPart.objects.select_related("order", "warehouse")
+        .filter(order=order, id=part_id).first()
+    )
+    if part is None:
+        raise HttpError(404, "Fulfillment part not found")
+    return part
+
+
+_PART_ACTIONS = {"mark-ordered", "receive", "mark-shipped", "report-problem",
+                 "resolve-problem", "set-route"}
+
+
+@router.post("/orders/{order_id}/fulfillment-parts/{part_id}/actions/{action}",
+             response=OpsOrderDetailOut, auth=_auth)
+def ops_fulfillment_part_action(request, order_id: int, part_id: int, action: str,
+                                payload: OpsFulfillmentPartActionIn):
+    """Vykdymo dalies veiksmas: mark-ordered | receive | mark-shipped |
+    report-problem | resolve-problem | set-route."""
+    from checkout import fulfillment as ff
+
+    _ensure_shop_context_if_strict(request)
+    user = _require_ops_user(request)
+    if action not in _PART_ACTIONS:
+        raise HttpError(400, f"Invalid action '{action}'")
+    order = _get_order_for_ops(order_id, shop_id=_request_shop_id(request))
+    try:
+        with transaction.atomic():
+            part = _get_part_for_ops(order, part_id)
+            part.order = order
+            if action == "mark-ordered":
+                ff.mark_ordered(part, user=user, supplier_reference=payload.supplier_reference,
+                                expected_date=payload.expected_date, note=payload.note)
+            elif action == "receive":
+                quantities = None
+                if payload.lines is not None:
+                    quantities = {}
+                    for ln in payload.lines:
+                        quantities[int(ln.order_line_id)] = (
+                            quantities.get(int(ln.order_line_id), 0) + int(ln.qty))
+                ff.receive(part, user=user, quantities=quantities, note=payload.note)
+            elif action == "mark-shipped":
+                ff.mark_shipped(part, user=user, note=payload.note)
+            elif action == "report-problem":
+                ff.report_problem(part, user=user, reason=payload.reason or payload.note)
+            elif action == "resolve-problem":
+                ff.resolve_problem(part, user=user, note=payload.note)
+            elif action == "set-route":
+                ff.set_route(part, route=(payload.route or "").strip(), user=user)
+    except ff.FulfillmentError as exc:
+        raise HttpError(409, str(exc))
+    return _serialize_ops_order_detail(_order_detail_qs(order.id))
+
+
+@router.patch("/orders/{order_id}/fulfillment-parts/{part_id}",
+              response=OpsOrderDetailOut, auth=_auth)
+def ops_fulfillment_part_update(request, order_id: int, part_id: int,
+                                payload: OpsFulfillmentPartUpdateIn):
+    """Tiekėjo užsakymo nr., laukiama data, pastabos."""
+    from checkout import fulfillment as ff
+
+    _ensure_shop_context_if_strict(request)
+    user = _require_ops_user(request)
+    order = _get_order_for_ops(order_id, shop_id=_request_shop_id(request))
+    part = _get_part_for_ops(order, part_id)
+    part.order = order
+    try:
+        ff.update_details(part, user=user, supplier_reference=payload.supplier_reference,
+                          expected_date=payload.expected_date,
+                          clear_expected_date=payload.clear_expected_date,
+                          notes=payload.notes)
+    except ff.FulfillmentError as exc:
+        raise HttpError(400, str(exc))
+    return _serialize_ops_order_detail(_order_detail_qs(order.id))

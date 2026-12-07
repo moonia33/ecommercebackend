@@ -34,6 +34,8 @@ Puslapiuotas užsakymų sąrašas su kritine paieška pagal:
 
 - baziniai: `shop_code`, `status`, `payment_status`, `shipping_type`, `assignee`, `date_from`, `date_to`, `q`, `page`, `page_size`
 - tiekimo paieška: `product_q`, `supplier_code`, `manufacturer_q`, `remote_only`, `eta_from`, `eta_to`
+- vykdymas: `fulfillment_status` (kableliais), `queue` (`to_order`, `awaiting_supplier`,
+  `ready_to_pack`, `packed`, `problem`, `shipped`)
 
 ### Response
 
@@ -61,8 +63,9 @@ Request:
 
 Veiksmas:
 
-- jei `supplier_reservation_status=not_needed` -> `pending`
 - įrašo `OrderEvent(name="ops_confirmed")`
+- tiekėjo būsena nebekeičiama ranka – ją skaičiuoja vykdymo dalys
+  (žr. `docs/order_fulfillment.md`)
 
 ## POST `/api/v1/ops/orders/{order_id}/actions/assign`
 
@@ -86,9 +89,16 @@ Request:
 
 Veiksmas:
 
-- `supplier_reservation_status=reserved`
-- `supplier_reserved_at=now` (jei buvo tuščias)
+- visos tiekėjo dalys `to_order`/`problem` → `ordered`
+  (`supplier_reservation_status` → `reserved` kaip projekcija)
 - `OrderEvent(name="ops_moved_to_picking")`
+
+## Vykdymo dalys ir darbo eilės
+
+Žr. `docs/order_fulfillment.md`: `fulfillment_parts[]` detalėje,
+`POST /orders/{id}/fulfillment-parts/{part_id}/actions/{action}`,
+`PATCH /orders/{id}/fulfillment-parts/{part_id}`, `GET /orders/queues`,
+`?queue=` / `?fulfillment_status=` filtrai, `PATCH /warehouses/{id}`.
 
 ## POST `/api/v1/ops/orders/actions/bulk`
 
