@@ -4075,6 +4075,8 @@ class OpsFulfillmentPartTests(TestCase):
         self.assertEqual(part["status"], "problem")
         self.assertTrue(part["problem_reason"].startswith("Trūksta likučio"))
         self.assertEqual(detail["fulfillment_status"], "problem")
+        res = self._action(oid, part["id"], "resolve-problem")
+        self.assertIn(res.status_code, (400, 409))
         line_id = part["lines"][0]["order_line_id"]
         self.client.patch(
             f"/api/v1/ops/orders/{oid}/lines/{line_id}",
@@ -4135,3 +4137,22 @@ class OpsFulfillmentPartTests(TestCase):
         detail = self._detail(oid)
         self.assertEqual(detail["fulfillment_status"], "problem")
         self.assertEqual(detail["delivery_status"], "awaiting_stock")
+
+    def test_received_line_moved_to_new_part_keeps_received_status(self):
+        from checkout.fulfillment import sync_fulfillment_parts
+        from checkout.models import FulfillmentPart
+        self._auth()
+        oid = self._create_order([(self.variant_remote.id, 1)]).json()["id"]
+        part = self._detail(oid)["fulfillment_parts"][0]
+        self._action(oid, part["id"], "mark-ordered")
+        line_id = part["lines"][0]["order_line_id"]
+        self._action(oid, part["id"], "receive", lines=[{"order_line_id": line_id, "qty": 1}])
+        # Simulate the line's source warehouse changing away from the part.
+        FulfillmentPart.objects.filter(id=part["id"]).update(warehouse=self.local_wh)
+        sync_fulfillment_parts(Order.objects.get(id=oid))
+        detail = self._detail(oid)
+        moved = [p for p in detail["fulfillment_parts"] if p["lines"]]
+        self.assertEqual(len(moved), 1)
+        self.assertNotEqual(moved[0]["id"], part["id"])
+        self.assertEqual(moved[0]["status"], "in_warehouse")
+        self.assertNotEqual(detail["fulfillment_status"], "to_order")

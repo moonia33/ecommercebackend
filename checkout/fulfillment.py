@@ -216,7 +216,7 @@ def sync_fulfillment_parts(order: Order) -> None:
             if part.status == Status.CANCELLED:
                 # Order revived (e.g. late payment) — reopen the part.
                 _set_status(part, derive_status(part, part_lines), event="part_reopened")
-            if part.status in {Status.PARTIALLY_RECEIVED, Status.IN_WAREHOUSE} \
+            if part.status in {Status.TO_ORDER, Status.PARTIALLY_RECEIVED, Status.IN_WAREHOUSE} \
                     and part.route == Route.VIA_LOCAL:
                 derived = derive_status(part, part_lines)
                 if derived != part.status:
@@ -259,9 +259,13 @@ def _allocated_qty(line: OrderLine) -> int:
     )
 
 
+def _shortfall_skus(lines: list[OrderLine]) -> list[str]:
+    return [ln.sku for ln in lines if _allocated_qty(ln) < int(ln.qty)]
+
+
 def _sync_stock_shortfall(part: FulfillmentPart, lines: list[OrderLine]) -> None:
     """own_stock part is ready only if every unit is actually reserved."""
-    short = [ln.sku for ln in lines if _allocated_qty(ln) < int(ln.qty)]
+    short = _shortfall_skus(lines)
     if short and part.status == Status.IN_WAREHOUSE:
         part.problem_reason = f"{SHORTFALL_REASON}: {', '.join(short)}"[:255]
         _set_status(part, Status.PROBLEM, event="part_problem",
@@ -454,6 +458,10 @@ def report_problem(part: FulfillmentPart, *, user=None, reason: str) -> Fulfillm
 def resolve_problem(part: FulfillmentPart, *, user=None, note: str = "") -> FulfillmentPart:
     if part.status != Status.PROBLEM:
         raise FulfillmentError("Part has no open problem")
+    if part.route == Route.OWN_STOCK:
+        short = _shortfall_skus(list(part.lines.prefetch_related("inventory_allocations")))
+        if short:
+            raise FulfillmentError(f"{SHORTFALL_REASON}: {', '.join(short)}")
     part.problem_reason = ""
     _set_status(part, derive_status(part), user=user, event="part_problem_resolved",
                 extra_fields=["problem_reason"], payload={"note": note})
