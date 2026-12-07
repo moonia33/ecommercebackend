@@ -40,7 +40,9 @@ ALLOWED_TRANSITIONS: dict[str, set[str]] = {
     Status.SHIPPED: {Status.PROBLEM},
     Status.PROBLEM: {Status.TO_ORDER, Status.ORDERED, Status.PARTIALLY_RECEIVED,
                      Status.IN_WAREHOUSE, Status.SHIPPED, Status.CANCELLED},
-    Status.CANCELLED: {Status.TO_ORDER, Status.IN_WAREHOUSE},
+    # Reopened when a cancelled order is revived (late payment).
+    Status.CANCELLED: {Status.TO_ORDER, Status.ORDERED, Status.PARTIALLY_RECEIVED,
+                       Status.IN_WAREHOUSE},
 }
 
 # Lower = less advanced; used when merging parts and for "worst" aggregation.
