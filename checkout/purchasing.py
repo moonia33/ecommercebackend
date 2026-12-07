@@ -170,8 +170,10 @@ def to_order_demand(*, warehouse_id: int | None = None) -> list[DemandGroup]:
 
 def _link_demand(po_line: PurchaseOrderLine, *, warehouse: Warehouse, limit: int) -> None:
     """Priskiria PO eilutę seniausiems neužsakytiems poreikiams (iki limit)."""
-    lines = _demand_lines_qs().filter(
-        fulfillment_part__warehouse=warehouse, variant=po_line.variant)
+    # Užrakinam eilutes: du lygiagretūs juodraščiai negali paimti tų pačių vienetų.
+    lines = (_demand_lines_qs()
+             .filter(fulfillment_part__warehouse=warehouse, variant=po_line.variant)
+             .select_for_update(of=("self",)).order_by("id"))
     already = sum(int(d.qty) for d in po_line.demands.all())
     remaining = max(0, int(limit) - already)
     for line in sorted(lines, key=_paid_key):
