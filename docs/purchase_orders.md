@@ -44,7 +44,12 @@ Atšaukus PO arba sumažinus kiekį, nebepadengtos dalys (be gautų prekių) gr�
 - Ranka: `POST /purchase-orders/{id}/receive` su `lines=[{line_id, qty}]`.
 - Skeneriu: `POST /purchase-orders/{id}/scan` su `code` – EAN, SKU arba tiekėjo kodas
   (1 vnt.), pakuotės EAN (`pack_barcode`) – `trade_pack_qty` vnt. (jei prekė
-  `sold_as_pack`, 1 vnt.). `qty` = nuskaitymų skaičius.
+  `sold_as_pack`, 1 vnt.). `qty` = nuskaitymų skaičius. Jei kodas tinka kelioms PO
+  eilutėms – 409, priimama ranka.
+- Juodraščio priėmimas pirmiausia pažymi PO „Užsakyta“ (kaip `mark-ordered`).
+- Jei dalį tik iš dalies dengia PO, po priėmimo ji lieka `to_order` – likę vienetai
+  matomi „Reikia užsakyti“.
+- Django admin PO tik peržiūrai (būsena, sandėlis, eilutės) – keičiama per ops API.
 
 Atvykęs kiekis pirmiausia skiriamas laukiantiems užsakymams (`PurchaseOrderDemand`,
 seniausiai apmokėtas pirmas) per `fulfillment.receive` – dalis tampa
