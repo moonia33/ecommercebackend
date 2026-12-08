@@ -121,6 +121,23 @@ class SendFromCodeTests(TestCase):
                                        context={"order_id": 7}, language_code="et")
         self.assertEqual(OutboundEmail.objects.get(id=res.outbound_id).subject, "ET 7")
 
+    @override_settings(STOREFRONT_URLS={}, STOREFRONT_URL="https://bz.example")
+    def test_db_template_gets_order_url(self):
+        EmailTemplate.objects.update_or_create(
+            key="order_paid", language_code="et",
+            defaults={"subject": "ET {{ order_id }}", "body_text": "{{ order_url }}", "is_active": True})
+
+        class FakeOrder:
+            id = 9
+            currency = "EUR"
+
+        with patch("config.celery.safe_delay"):
+            res = send_templated_email(template_key="order_paid", to_email="a@example.com",
+                                       context={"order": FakeOrder()}, language_code="et")
+        out = OutboundEmail.objects.get(id=res.outbound_id)
+        self.assertEqual(out.subject, "ET 9")
+        self.assertEqual(out.body_text, "https://bz.example/paskyra/uzsakymai/9")
+
     def test_unknown_language_falls_back_to_english_code_template(self):
         with patch("config.celery.safe_delay"):
             res = send_templated_email(template_key="order_delayed", to_email="a@example.com",

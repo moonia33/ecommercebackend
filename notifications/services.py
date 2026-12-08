@@ -136,10 +136,12 @@ def send_templated_email(
         return _failed(to_email=to_email, template_key=template_key,
                        error="Template not found or inactive")
 
+    from .emails.render import legacy_context
+
     render_ctx: dict[str, Any] = {
         "site_name": getattr(settings, "SITE_NAME", ""),
         "support_email": getattr(settings, "DEFAULT_FROM_EMAIL", ""),
-        **(context or {}),
+        **legacy_context(context, normalize_language_code(template.language_code), shop),
     }
 
     try:

@@ -20,12 +20,12 @@ class RenderedEmail:
     language_code: str
 
 
-def _enrich(ctx: dict, lang: str, shop) -> None:
+def _enrich(ctx: dict, lang: str, shop, *, summary: bool = True) -> None:
     order = ctx.get("order")
     if order is not None:
         ctx.setdefault("order_id", order.id)
         ctx.setdefault("currency", order.currency)
-        if "summary" not in ctx:
+        if summary and "summary" not in ctx:
             ctx["summary"] = order_summary(order, lang)
     if ctx.get("order_id") and not ctx.get("order_url"):
         ctx["order_url"] = storefront_url(f"/paskyra/uzsakymai/{ctx['order_id']}", lang, shop)
@@ -37,6 +37,14 @@ def _enrich(ctx: dict, lang: str, shop) -> None:
         ctx.setdefault("product_name", loc.get("name") or product.name)
         ctx.setdefault("product_url", storefront_url(f"/p/{loc.get('slug') or product.slug}",
                                                      lang, shop))
+
+
+def legacy_context(context: dict | None, lang: str, shop=None) -> dict:
+    """DB šablonams: tie patys `order_id`/`order_url`/`product_*`/`shop_url` kaip kode."""
+    ctx = dict(context or {})
+    _enrich(ctx, lang, shop if shop is not None else default_shop(), summary=False)
+    ctx.setdefault("shop_url", storefront_url("/", lang, shop if shop is not None else default_shop()))
+    return ctx
 
 
 def render_email(key: str, *, context: dict | None, language_code: str, shop=None) -> RenderedEmail:
