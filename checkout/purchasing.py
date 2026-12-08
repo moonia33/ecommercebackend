@@ -515,9 +515,10 @@ def _reset_uncovered(part_ids: list[int], *, po: PurchaseOrder, user=None) -> No
     parts = (FulfillmentPart.objects.select_for_update(of=("self",))
              .select_related("order", "warehouse").filter(id__in=set(part_ids)).order_by("id"))
     for part in parts:
-        if part.status != PartStatus.ORDERED or _uncovered_by_sent(part) == 0:
+        # Ir dalinai gautos: likę vienetai grįžta į „Reikia užsakyti“.
+        if part.status not in {PartStatus.ORDERED, PartStatus.PARTIALLY_RECEIVED}:
             continue
-        if any(int(ln.qty_received) for ln in part.lines.all()):
+        if _uncovered_by_sent(part) == 0:
             continue
         ff.reset_to_order(part, user=user, reason=f"PO {po.number}")
 

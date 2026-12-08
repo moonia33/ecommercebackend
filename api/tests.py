@@ -4574,3 +4574,19 @@ class OpsPurchaseOrderTests(TestCase):
         part, _ = self._remote_part(o1)
         self.assertEqual(part["status"], "ordered")
         self.assertEqual(part["supplier_reference"], "SUP-1")
+
+    def test_reduce_sent_po_after_partial_receipt_returns_rest_to_order(self):
+        self._auth()
+        oid = self._create_order([(self.variant_remote.id, 3)])
+        po = self._post("/purchase-orders", warehouse_id=self.remote_wh.id).json()
+        line_id = po["lines"][0]["id"]
+        self._post(f"/purchase-orders/{po['id']}/actions/mark-ordered")
+        self._post(f"/purchase-orders/{po['id']}/receive", lines=[{"line_id": line_id, "qty": 1}],
+                   receive_warehouse_id=self.local_wh.id)
+        res = self._patch(f"/purchase-orders/{po['id']}/lines/{line_id}", qty=1)
+        self.assertEqual(res.status_code, 200, res.content[:300])
+        self.assertEqual(res.json()["status"], "received")
+        part, _ = self._remote_part(oid)
+        self.assertEqual(part["status"], "to_order")
+        self.assertEqual(part["next_actions"][0], "add_to_cart")
+        self.assertEqual(self._to_order()[0]["qty_total"], 2)
