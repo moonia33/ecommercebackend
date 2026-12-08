@@ -172,3 +172,12 @@ class PlunkEventTests(TestCase):
             Client().post("/api/v1/newsletter/unsubscribe", data={"email": "stranger@example.com"},
                           content_type="application/json", HTTP_HOST="ops.local")
         self.assertFalse(PlunkEvent.objects.exists())
+
+    def test_reassigned_order_keeps_minimal_payload(self):
+        o = self._order()
+        with self.captureOnCommitCallbacks(execute=True):
+            plunk.emit_order(o.id, "placed")
+        other = get_user_model().objects.create_user(email="other@example.com", password="x")
+        Order.objects.filter(pk=o.pk).update(user=other)
+        ev = PlunkEvent.objects.get()
+        self.assertEqual(plunk._body(ev)["data"], {"orderId": o.id})

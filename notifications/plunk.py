@@ -300,7 +300,8 @@ def _resolve_order_data(ev) -> None:
     if not ev.event.startswith("order.") or set(ev.data or {}) != {"orderId"}:
         return
     order = Order.objects.select_related("user", "shop").filter(pk=ev.data["orderId"]).first()
-    if order is not None and order.user_id:
+    # Užsakymas perskirtas kitam pirkėjui – svetimų duomenų šiam kontaktui nesiunčiame.
+    if order is not None and (getattr(order.user, "email", "") or "").strip().lower() == ev.email:
         ev.data = order_data(order, ev.event.split(".", 1)[1])
 
 
