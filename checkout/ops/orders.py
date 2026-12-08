@@ -1299,7 +1299,7 @@ def _lock_part_for_ops(order: Order, part_id: int) -> FulfillmentPart:
 
 
 _PART_ACTIONS = {"mark-ordered", "receive", "mark-shipped", "report-problem",
-                 "resolve-problem", "set-route", "add-to-cart"}
+                 "resolve-problem", "set-route", "add-to-cart", "supplier-label"}
 
 
 @router.post("/orders/{order_id}/fulfillment-parts/{part_id}/actions/{action}",
@@ -1330,6 +1330,17 @@ def ops_fulfillment_part_action(request, order_id: int, part_id: int, action: st
         except pur.PurchasingError as exc:
             raise HttpError(409, str(exc))
         return _serialize_ops_order_detail(_order_detail_qs(order.id))
+    if action == "supplier-label":
+        # Etiketė tiekėjui: atskira siunta tik su šios dalies prekėmis.
+        part = order.fulfillment_parts.filter(id=part_id).first()
+        if part is None:
+            raise HttpError(404, "Fulfillment part not found")
+        if part.route != ff.Route.SUPPLIER_OUR_LABEL or part.status in {
+                ff.Status.SHIPPED, ff.Status.CANCELLED}:
+            raise HttpError(409, "Etiketė tiekėjui – tik dalims, kurias tiekėjas siunčia su mūsų etikete")
+        shipment = ff.ensure_part_shipment(part, user=user)
+        _generate_shipment_label(shipment, user=user)
+        return _serialize_ops_order_detail(_order_detail_qs(order.id))
     try:
         with transaction.atomic():
             part = _lock_part_for_ops(order, part_id)
@@ -1345,7 +1356,9 @@ def ops_fulfillment_part_action(request, order_id: int, part_id: int, action: st
                             quantities.get(int(ln.order_line_id), 0) + int(ln.qty))
                 ff.receive(part, user=user, quantities=quantities, note=payload.note)
             elif action == "mark-shipped":
-                ff.mark_shipped(part, user=user, note=payload.note)
+                ff.mark_shipped(part, user=user, note=payload.note,
+                                tracking_number=payload.tracking_number,
+                                carrier_code=payload.carrier_code)
             elif action == "report-problem":
                 ff.report_problem(part, user=user, reason=payload.reason or payload.note)
             elif action == "resolve-problem":

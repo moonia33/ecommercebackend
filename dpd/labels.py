@@ -8,7 +8,7 @@ from django.conf import settings
 from django.core.files.base import ContentFile
 from django.utils import timezone
 
-from checkout.models import Order
+from checkout.models import Order, aggregate_delivery_status
 
 from .client import DpdApiError, DpdClient
 
@@ -422,7 +422,7 @@ def generate_a6_label_pdf_for_order(
         # Mirror the label to the order for backward compatibility.
         order.shipping_label_pdf = shipment.shipping_label_pdf.name
         order.shipping_label_generated_at = shipment.label_generated_at
-        order.delivery_status = Order.DeliveryStatus.PACKED
+        order.delivery_status = aggregate_delivery_status(order)
         order.save(update_fields=[
             "shipping_label_pdf", "shipping_label_generated_at",
             "delivery_status", "tracking_number", "updated_at",

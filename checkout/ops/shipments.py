@@ -148,6 +148,36 @@ def ops_create_shipment(request, order_id: int, payload: OpsShipmentCreateIn):
     return _serialize_shipment(shipment)
 
 
+class OpsPartialShipmentLineIn(Schema):
+    order_line_id: int
+    qty: int
+
+
+class OpsPartialShipmentIn(Schema):
+    lines: list[OpsPartialShipmentLineIn]
+    notes: str = ""
+
+
+@router.post("/orders/{order_id}/shipments/partial", response=OpsShipmentRowOut, auth=_auth)
+def ops_create_partial_shipment(request, order_id: int, payload: OpsPartialShipmentIn):
+    """„Išsiųsti dalį dabar“: siunta tik su pasirinktomis, jau turimomis prekėmis.
+    Etiketė – POST /shipments/id/{id}/label."""
+    from checkout import fulfillment as ff
+
+    _ensure_shop_context_if_strict(request)
+    user = _require_ops_user(request)
+    order = _get_order_for_ops(order_id, shop_id=_request_shop_id(request))
+    quantities: dict[int, int] = {}
+    for ln in payload.lines:
+        quantities[int(ln.order_line_id)] = quantities.get(int(ln.order_line_id), 0) + int(ln.qty)
+    try:
+        shipment = ff.create_partial_shipment(order, quantities=quantities, user=user,
+                                              notes=payload.notes)
+    except ff.FulfillmentError as exc:
+        raise HttpError(409, str(exc))
+    return _serialize_shipment(shipment)
+
+
 @router.patch("/shipments/{shipment_id}", response=OpsShipmentRowOut, auth=_auth)
 def ops_update_shipment(request, shipment_id: int, payload: OpsShipmentUpdateIn):
     """Change carrier / method / locker / tracking / status on a shipment."""
@@ -305,8 +335,7 @@ def ops_mark_shipment_shipped(request, order_id: int):
     shipment = _get_or_create_primary_shipment(order, user=user)
     shipment.status = Shipment.Status.PICKED_UP
     shipment.save(update_fields=["status", "updated_at"])
-    order.delivery_status = Order.DeliveryStatus.PICKED_UP
-    order.save(update_fields=["delivery_status", "updated_at"])
+    shipment.apply_to_order_projection()
     _track_order_event(
         order=order, user=user,
         kind=OrderEvent.Kind.DELIVERY, name="ops_mark_shipped",

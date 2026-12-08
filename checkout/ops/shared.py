@@ -256,11 +256,21 @@ class OpsShipmentListOut(Schema):
     results: list[OpsShipmentOut]
 
 
+class OpsShipmentLineOut(Schema):
+    order_line_id: int
+    sku: str = ""
+    name: str = ""
+    qty: int = 0
+
+
 class OpsShipmentRowOut(Schema):
     id: int
     order_id: int
     kind: str
     status: str
+    # Tiekėjo siunčiama dalis; eilutės tuščios = siunta veža viską.
+    fulfillment_part_id: int | None = None
+    lines: list[OpsShipmentLineOut] = []
     shipping_method: str = ""
     carrier_code: str = ""
     carrier_shipment_id: str = ""
@@ -329,6 +339,9 @@ class OpsFulfillmentPartLineOut(Schema):
     trade_pack_qty: int | None = None
     qty: int = 0
     qty_received: int = 0
+    qty_shipped: int = 0
+    # Kiek jau turime ir galime išsiųsti dabar („Išsiųsti dalį dabar“).
+    qty_shippable: int = 0
 
 
 class OpsFulfillmentPartPOOut(Schema):
@@ -362,6 +375,10 @@ class OpsFulfillmentPartOut(Schema):
     cart_po_id: int | None = None
     cart_po_number: str = ""
     purchase_orders: list[OpsFulfillmentPartPOOut] = []
+    # Tiekėjo siunčiamos dalies siunta (etiketė / sekimo nr.).
+    shipment_id: int | None = None
+    shipment_tracking_number: str = ""
+    shipment_label_url: str = ""
     lines: list[OpsFulfillmentPartLineOut] = []
 
 
@@ -376,6 +393,9 @@ class OpsFulfillmentPartActionIn(Schema):
     expected_date: date | None = None
     reason: str = ""
     route: str = ""
+    # mark-shipped (tiekėjas siunčia pats)
+    tracking_number: str = ""
+    carrier_code: str = ""
     # receive: None = viskas, kas dar negauta, atvyko
     lines: list[OpsFulfillmentReceiveLineIn] | None = None
 
@@ -1200,9 +1220,14 @@ def _order_queue_q(queue: str) -> Q:
 
 
 def _serialize_fulfillment_part(part) -> OpsFulfillmentPartOut:
-    from checkout.fulfillment import SUPPLIER_ROUTES, is_overdue, next_actions
-    from checkout.models import FulfillmentPart
+    from checkout.fulfillment import (DIRECT_ROUTES, SUPPLIER_ROUTES, is_overdue, next_actions,
+                                      part_shipment, shippable_qty_by_line)
+    from checkout.models import FulfillmentPart, unshipped_qty_by_line
     from checkout.purchasing import part_coverage
+
+    unshipped = unshipped_qty_by_line(part.order)
+    shippable = shippable_qty_by_line(part.order) if unshipped is not None else {}
+    shipment = part_shipment(part) if part.route in DIRECT_ROUTES else None
 
     coverage = None
     if part.route in SUPPLIER_ROUTES and part.status in {
@@ -1224,6 +1249,8 @@ def _serialize_fulfillment_part(part) -> OpsFulfillmentPartOut:
             trade_pack_qty=getattr(v, "trade_pack_qty", None) if v else None,
             qty=int(ln.qty),
             qty_received=int(ln.qty_received),
+            qty_shipped=(int(ln.qty) - unshipped.get(ln.id, 0)) if unshipped is not None else 0,
+            qty_shippable=shippable.get(ln.id, 0),
         ))
     return OpsFulfillmentPartOut(
         id=part.id,
@@ -1249,6 +1276,9 @@ def _serialize_fulfillment_part(part) -> OpsFulfillmentPartOut:
         cart_po_number=(coverage.cart.number or "") if coverage and coverage.cart else "",
         purchase_orders=[OpsFulfillmentPartPOOut(id=po.id, number=po.number or "", status=po.status)
                          for po in (coverage.purchase_orders if coverage else [])],
+        shipment_id=shipment.id if shipment else None,
+        shipment_tracking_number=(shipment.tracking_number or "") if shipment else "",
+        shipment_label_url=_label_url(shipment) if shipment else "",
         lines=lines,
     )
 
@@ -1732,14 +1762,33 @@ def _execute_ops_job(job: OpsJob, *, user) -> OpsJob:
 
 
 def _get_or_create_primary_shipment(order: Order, *, user=None) -> Shipment:
-    shipment = (
-        order.shipments.filter(
-            kind=Shipment.Kind.OUTBOUND,
-        )
+    """Mūsų siunta užsakymui. Kai yra siuntų su eilutėmis (dalinis / tiekėjo
+    siuntimas) – dar neišvykusi mūsų siunta arba nauja su likusiomis prekėmis."""
+    from checkout import fulfillment as ff
+
+    ours = (
+        order.shipments.filter(kind=Shipment.Kind.OUTBOUND, fulfillment_part__isnull=True)
         .exclude(status=Shipment.Status.CANCELLED)
         .order_by("-created_at", "-id")
-        .first()
     )
+    if order.shipments.filter(kind=Shipment.Kind.OUTBOUND, lines__isnull=False).exclude(
+            status=Shipment.Status.CANCELLED).exists():
+        remaining = ff.remaining_lines_for_shipment(order)
+        shipment = ours.filter(status__in=[Shipment.Status.PENDING, Shipment.Status.PACKED]).first()
+        if shipment is None and not remaining:
+            shipment = ours.first()
+        if shipment is None:
+            shipment = Shipment.objects.create(
+                order=order, kind=Shipment.Kind.OUTBOUND, status=Shipment.Status.PENDING,
+                shipping_method=order.shipping_method or "",
+                pickup_locker=order.pickup_locker,
+                pickup_point_id=order.pickup_point_id or "",
+                pickup_point_name=order.pickup_point_name or "",
+                created_by=user,
+            )
+            ff._add_shipment_lines(shipment, remaining)
+        return shipment
+    shipment = ours.first()
     if shipment is None:
         shipment = Shipment.objects.create(
             order=order,
@@ -1832,7 +1881,7 @@ def _replace_shipment_for_carrier_change(
     style). The previous one is cancelled when it was not yet handed to a
     carrier; if it is already on the way it is preserved untouched."""
     previous = (
-        order.shipments.filter(kind=Shipment.Kind.OUTBOUND)
+        order.shipments.filter(kind=Shipment.Kind.OUTBOUND, fulfillment_part__isnull=True)
         .exclude(status=Shipment.Status.CANCELLED)
         .order_by("-created_at", "-id")
         .first()
@@ -1859,8 +1908,19 @@ def _replace_shipment_for_carrier_change(
         pickup_point_name=pickup_point_name or "",
         created_by=user,
     )
+    if previous is not None and previous.status == Shipment.Status.CANCELLED:
+        _copy_shipment_lines(previous, shipment)
     shipment.apply_to_order_projection()
     return shipment
+
+
+def _copy_shipment_lines(src: Shipment, dst: Shipment) -> None:
+    from checkout.models import ShipmentLine
+
+    ShipmentLine.objects.bulk_create([
+        ShipmentLine(shipment=dst, order_line_id=sl.order_line_id, qty=sl.qty)
+        for sl in src.lines.all()
+    ])
 
 
 def _fork_labelled_shipment(shipment: Shipment, *, user=None) -> Shipment:
@@ -1875,8 +1935,10 @@ def _fork_labelled_shipment(shipment: Shipment, *, user=None) -> Shipment:
         pickup_point_id=shipment.pickup_point_id,
         pickup_point_name=shipment.pickup_point_name,
         notes=shipment.notes,
+        fulfillment_part=shipment.fulfillment_part,
         created_by=user,
     )
+    _copy_shipment_lines(shipment, fresh)
     old_status = shipment.status
     if old_status in {Shipment.Status.PENDING, Shipment.Status.PACKED}:
         shipment.status = Shipment.Status.CANCELLED
@@ -1906,6 +1968,10 @@ def _generate_shipment_label(shipment: Shipment, *, user) -> Shipment:
     elif shipping_method in {"unisend_pickup", "unisend_courier", "lpexpress", "lpexpress_courier"}:
         from unisend.labels import generate_label_pdf_for_order
 
+        if not shipment.carrier_shipment_id and shipment.lines.exists():
+            # Atskira siunta (dalis / tiekėjui) – naujas Unisend siuntinys.
+            order.carrier_shipment_id = ""
+            order.tracking_number = ""
         # Unisend writes tracking/label to the order — mirror onto the shipment.
         generate_label_pdf_for_order(order, store_on_order=False)
         if order.tracking_number and not shipment.tracking_number:
@@ -1937,18 +2003,26 @@ def _generate_shipment_label(shipment: Shipment, *, user) -> Shipment:
     return shipment
 
 
+def _label_url(s: Shipment) -> str:
+    if not s.shipping_label_pdf:
+        return ""
+    try:
+        return s.shipping_label_pdf.url
+    except Exception:
+        return ""
+
+
 def _serialize_shipment(s: Shipment) -> OpsShipmentRowOut:
-    label_url = ""
-    if s.shipping_label_pdf:
-        try:
-            label_url = s.shipping_label_pdf.url
-        except Exception:
-            label_url = ""
+    label_url = _label_url(s)
     return OpsShipmentRowOut(
         id=int(s.id),
         order_id=int(s.order_id),
         kind=s.kind,
         status=s.status,
+        fulfillment_part_id=s.fulfillment_part_id,
+        lines=[OpsShipmentLineOut(order_line_id=sl.order_line_id, sku=sl.order_line.sku or "",
+                                  name=sl.order_line.name or "", qty=int(sl.qty))
+               for sl in s.lines.select_related("order_line").all()],
         shipping_method=s.shipping_method or "",
         carrier_code=s.carrier_code or "",
         carrier_shipment_id=s.carrier_shipment_id or "",

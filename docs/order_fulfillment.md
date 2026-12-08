@@ -92,8 +92,12 @@ Visi dalių pokyčiai rašomi į `OrderEvent(kind="fulfillment")`:
 - `POST /api/v1/ops/orders/{id}/fulfillment-parts/{part_id}/actions/{action}`
   – `mark-ordered` (`supplier_reference`, `expected_date`), `receive`
   (`lines: [{order_line_id, qty}]`, be `lines` = viskas atvyko),
-  `mark-shipped`, `report-problem` (`reason`), `resolve-problem`,
-  `set-route` (`route`). Atsakymas – atnaujinta užsakymo detalė.
+  `mark-shipped` (`tracking_number`, `carrier_code`), `supplier-label`,
+  `report-problem` (`reason`), `resolve-problem`, `set-route` (`route`).
+  Atsakymas – atnaujinta užsakymo detalė.
+- `POST /api/v1/ops/orders/{id}/shipments/partial` – `lines: [{order_line_id, qty}]`
+  („Išsiųsti dalį dabar“), atsakymas – siunta; etiketė per
+  `POST /api/v1/ops/shipments/id/{shipment_id}/label`.
 - `PATCH /api/v1/ops/orders/{id}/fulfillment-parts/{part_id}` –
   `supplier_reference`, `expected_date`, `clear_expected_date`, `notes`.
 - `GET /api/v1/ops/orders?queue=...` ir `?fulfillment_status=a,b`.
@@ -116,6 +120,32 @@ Darbo eilės (tik `status=processing`):
 Statusų lokalizacijos: `checkout/statuses.py` domenai `fulfillment_status`,
 `fulfillment_part_status`, `fulfillment_route` (`GET /api/v1/orders/statuses`).
 
+## Siuntos ir dalinis išsiuntimas (BZ-36)
+
+`ShipmentLine(shipment, order_line, qty)` – kurias eilutes ir kiek vienetų veža
+siunta. **Siunta be eilučių veža viską** (įprastas atvejis – viskas kartu; senos
+siuntos nesikeičia). `Shipment.fulfillment_part` – siuntą siunčia tiekėjas.
+
+- **Tiekėjas siunčia savo kurjeriu** (`supplier_own_carrier`): `mark-shipped` su
+  `tracking_number` / `carrier_code` sukuria siuntą (`picked_up`) su dalies
+  eilutėmis. Sekimo nr. projektuojamas į `Order.tracking_number`.
+- **Tiekėjas siunčia su mūsų etikete** (`supplier_our_label`): `supplier-label`
+  sukuria dalies siuntą ir DPD / Unisend etiketę (atskiras siuntinys);
+  `mark-shipped` tą pačią siuntą pažymi `picked_up`.
+- **„Išsiųsti dalį dabar“** (išimtis): `shipments/partial` – tik jau turimos
+  prekės (`own_stock` – visas kiekis, `via_local` – `qty_received`), atėmus jau
+  išsiųstas. Negalima, jei užsakymas jau turi siuntą be eilučių.
+- Kai yra siuntų su eilutėmis, „Lipdukas“ / „Išsiųsta“ užsakymo lygiu naudoja
+  dar neišvykusią mūsų siuntą arba sukuria naują su likusiomis prekėmis
+  (`remaining_lines_for_shipment`).
+
+`aggregate_delivery_status`: kol yra neišsiųstų vienetų (`unshipped_qty_by_line`),
+būsena rodo, ką daryti su likučiu – atvira mūsų siunta (`pending` / `packed` /
+`error`), kitaip `awaiting_stock` / `pending` pagal `fulfillment_status`. Taip
+mišrus užsakymas po tiekėjo išsiuntimo patenka į „Paruošta pakuoti“, o kai
+viskas išsiųsta – į „Išsiųsta“. Eilutės detalėje: `qty_shipped`, `qty_shippable`;
+dalyje: `shipment_id`, `shipment_tracking_number`, `shipment_label_url`.
+
 ## Migracijos
 
 - `catalog 0070`, `checkout 0046` – schema.
@@ -123,8 +153,9 @@ Statusų lokalizacijos: `checkout/statuses.py` domenai `fulfillment_status`,
   dalis; tiekėjo dalių būsena iš seno `supplier_reservation_status`
   (`reserved` → `ordered`, `failed` → `problem`), jau pakuojami/išsiųsti →
   `in_warehouse` / `shipped`.
+- `checkout 0049` – `ShipmentLine`, `Shipment.fulfillment_part` (BZ-36).
 
 ## Toliau (Plane modulis „Užsakymų vykdymas ir tiekėjų užsakymai“)
 
 BZ-34 tiekėjų užsakymai (PO) ir priėmimas skeneriu – `docs/purchase_orders.md`, BZ-35 admin darbo eilės,
-BZ-36 `ShipmentLine` ir dalinis išsiuntimas, BZ-37 kliento sekimas ir laiškai.
+BZ-36 `ShipmentLine` ir dalinis išsiuntimas (žr. aukščiau), BZ-37 kliento sekimas ir laiškai.

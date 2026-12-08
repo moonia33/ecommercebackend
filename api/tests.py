@@ -4005,6 +4005,150 @@ class OpsFulfillmentPartTests(TestCase):
         self.assertEqual(res.json()["fulfillment_parts"][0]["status"], "shipped")
         self.assertEqual(res.json()["fulfillment_status"], "ready")
 
+    def _partial(self, oid, lines):
+        return self.client.post(
+            f"/api/v1/ops/orders/{oid}/shipments/partial",
+            data={"lines": [{"order_line_id": lid, "qty": q} for lid, q in lines]},
+            content_type="application/json", HTTP_HOST="ops.local")
+
+    def _line_ids(self, detail):
+        return {p["route"]: p["lines"][0]["order_line_id"] for p in detail["fulfillment_parts"]}
+
+    def test_supplier_own_carrier_order_goes_to_shipped(self):
+        self._auth()
+        oid = self._create_order([(self.variant_remote.id, 2)]).json()["id"]
+        part = self._detail(oid)["fulfillment_parts"][0]
+        self._action(oid, part["id"], "set-route", route="supplier_own_carrier")
+        res = self._action(oid, part["id"], "mark-shipped",
+                           tracking_number=" TRK-1 ", carrier_code="gls")
+        self.assertEqual(res.status_code, 200, res.content[:300])
+        detail = res.json()
+        self.assertEqual(detail["delivery_status"], "picked_up")
+        self.assertEqual(detail["tracking_number"], "TRK-1")
+        self.assertEqual(len(detail["shipments"]), 1)
+        sh = detail["shipments"][0]
+        self.assertEqual(sh["fulfillment_part_id"], part["id"])
+        self.assertEqual(sh["carrier_code"], "gls")
+        self.assertEqual([ln["qty"] for ln in sh["lines"]], [2])
+        p = detail["fulfillment_parts"][0]
+        self.assertEqual(p["shipment_tracking_number"], "TRK-1")
+        self.assertEqual(p["lines"][0]["qty_shipped"], 2)
+        q = self._queues()
+        self.assertEqual(q["shipped"], 1)
+        self.assertEqual(q["ready_to_pack"], 0)
+
+    def test_mixed_order_supplier_direct_then_our_parcel(self):
+        self._auth()
+        oid = self._create_order([(self.variant.id, 1), (self.variant_remote.id, 2)]).json()["id"]
+        parts = self._parts_by_route(self._detail(oid))
+        remote = parts["via_local"]
+        self._action(oid, remote["id"], "set-route", route="supplier_own_carrier")
+        detail = self._action(oid, remote["id"], "mark-shipped", tracking_number="TRK-S").json()
+        # Tiekėjas išsiuntė savo dalį – mūsų dalis dar laukia pakavimo.
+        self.assertEqual(detail["fulfillment_status"], "ready")
+        self.assertEqual(detail["delivery_status"], "pending")
+        self.assertEqual(self._queues()["ready_to_pack"], 1)
+        local_line = self._line_ids(detail)["own_stock"]
+        own = self._parts_by_route(detail)["own_stock"]
+        self.assertEqual(own["lines"][0]["qty_shippable"], 1)
+
+        res = self.client.post(f"/api/v1/ops/shipments/{oid}/mark-shipped", HTTP_HOST="ops.local")
+        self.assertEqual(res.status_code, 200, res.content[:300])
+        detail = self._detail(oid)
+        self.assertEqual(detail["delivery_status"], "picked_up")
+        ours = [s for s in detail["shipments"] if s["fulfillment_part_id"] is None]
+        self.assertEqual(len(ours), 1)
+        self.assertEqual([(ln["order_line_id"], ln["qty"]) for ln in ours[0]["lines"]],
+                         [(local_line, 1)])
+        self.assertEqual(self._queues()["shipped"], 1)
+
+    def test_partial_shipment_now(self):
+        self._auth()
+        oid = self._create_order([(self.variant.id, 2), (self.variant_remote.id, 1)]).json()["id"]
+        detail = self._detail(oid)
+        ids = self._line_ids(detail)
+        local, remote = ids["own_stock"], ids["via_local"]
+        self.assertEqual(self._parts_by_route(detail)["own_stock"]["lines"][0]["qty_shippable"], 2)
+
+        self.assertEqual(self._partial(oid, [(remote, 1)]).status_code, 409)
+        self.assertEqual(self._partial(oid, [(local, 3)]).status_code, 409)
+        self.assertEqual(self._partial(oid, []).status_code, 409)
+        res = self._partial(oid, [(local, 1)])
+        self.assertEqual(res.status_code, 200, res.content[:300])
+        sid = res.json()["id"]
+        self.assertEqual([(ln["order_line_id"], ln["qty"]) for ln in res.json()["lines"]],
+                         [(local, 1)])
+        self.assertEqual(self._detail(oid)["delivery_status"], "pending")
+
+        res = self.client.patch(f"/api/v1/ops/shipments/{sid}", data={"status": "picked_up"},
+                                content_type="application/json", HTTP_HOST="ops.local")
+        self.assertEqual(res.status_code, 200, res.content[:300])
+        detail = self._detail(oid)
+        # Likusios prekės dar laukia tiekėjo.
+        self.assertEqual(detail["delivery_status"], "awaiting_stock")
+        own_line = self._parts_by_route(detail)["own_stock"]["lines"][0]
+        self.assertEqual((own_line["qty_shipped"], own_line["qty_shippable"]), (1, 1))
+        self.assertEqual(self._queues()["shipped"], 0)
+
+        part = self._parts_by_route(detail)["via_local"]
+        self._action(oid, part["id"], "mark-ordered")
+        detail = self._action(oid, part["id"], "receive").json()
+        self.assertEqual(detail["fulfillment_status"], "ready")
+        self.assertEqual(detail["delivery_status"], "pending")
+        self.assertEqual(self._queues()["ready_to_pack"], 1)
+
+        self.client.post(f"/api/v1/ops/shipments/{oid}/mark-shipped", HTTP_HOST="ops.local")
+        detail = self._detail(oid)
+        self.assertEqual(detail["delivery_status"], "picked_up")
+        last = max(detail["shipments"], key=lambda s: s["id"])
+        self.assertEqual(sorted((ln["order_line_id"], ln["qty"]) for ln in last["lines"]),
+                         sorted([(local, 1), (remote, 1)]))
+
+    def test_partial_shipment_blocked_by_combined_shipment(self):
+        self._auth()
+        oid = self._create_order([(self.variant.id, 2)]).json()["id"]
+        res = self.client.post(f"/api/v1/ops/orders/{oid}/shipments", data={},
+                               content_type="application/json", HTTP_HOST="ops.local")
+        self.assertEqual(res.status_code, 200, res.content[:300])
+        line = self._detail(oid)["fulfillment_parts"][0]["lines"][0]
+        self.assertEqual(line["qty_shippable"], 0)
+        self.assertEqual(self._partial(oid, [(line["order_line_id"], 1)]).status_code, 409)
+
+    def test_supplier_label_creates_part_shipment(self):
+        from unittest import mock
+
+        from django.utils import timezone
+
+        def fake_label(order, *, store_on_order=False, shipment=None, **kw):
+            shipment.tracking_number = "DPD-1"
+            shipment.status = "packed"
+            shipment.label_generated_at = timezone.now()
+            shipment.save(update_fields=["tracking_number", "status", "label_generated_at"])
+            shipment.apply_to_order_projection()
+            return b"%PDF"
+
+        self._auth()
+        oid = self._create_order([(self.variant.id, 1), (self.variant_remote.id, 1)]).json()["id"]
+        remote = self._parts_by_route(self._detail(oid))["via_local"]
+        self._action(oid, remote["id"], "set-route", route="supplier_our_label")
+        with mock.patch("dpd.labels.generate_a6_label_pdf_for_order", side_effect=fake_label) as m:
+            res = self._action(oid, remote["id"], "supplier-label")
+        self.assertEqual(res.status_code, 200, res.content[:300])
+        self.assertEqual(m.call_count, 1)
+        detail = res.json()
+        part = self._parts_by_route(detail)["supplier_our_label"]
+        self.assertEqual(part["shipment_tracking_number"], "DPD-1")
+        # Tiekėjo etiketė nekeičia mūsų dalies būsenos.
+        self.assertEqual(detail["delivery_status"], "awaiting_stock")
+        local = self._parts_by_route(detail)["own_stock"]
+        self.assertEqual(self._action(oid, local["id"], "supplier-label").status_code, 409)
+
+        detail = self._action(oid, part["id"], "mark-shipped").json()
+        direct = [s for s in detail["shipments"] if s["fulfillment_part_id"] == part["id"]]
+        self.assertEqual([(s["status"], s["tracking_number"]) for s in direct],
+                         [("picked_up", "DPD-1")])
+        self.assertEqual(detail["delivery_status"], "pending")
+
     def test_warehouse_route_default_applies_to_new_parts(self):
         self._auth()
         res = self.client.patch(

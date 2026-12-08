@@ -20,6 +20,10 @@ from checkout.models import (
     OrderEvent,
     OrderLine,
     Shipment,
+    ShipmentLine,
+    aggregate_delivery_status,
+    live_outbound_shipments,
+    unshipped_qty_by_line,
 )
 
 Route = Warehouse.FulfillmentRoute
@@ -342,7 +346,15 @@ def refresh_order_fulfillment(order: Order) -> None:
         fields.append("fulfillment_status")
 
     has_outbound = order.shipments.filter(kind=Shipment.Kind.OUTBOUND).exists()
-    if not has_outbound and order.delivery_status in _PRE_SHIPMENT_DELIVERY:
+    split = order.shipments.filter(kind=Shipment.Kind.OUTBOUND, lines__isnull=False).exclude(
+        status=Shipment.Status.CANCELLED).exists()
+    if split:
+        # Siuntos su eilutėmis (dalinis / tiekėjo siuntimas) – agregatas pagal siuntas.
+        ds = aggregate_delivery_status(order)
+        if order.delivery_status != ds:
+            order.delivery_status = ds
+            fields.append("delivery_status")
+    elif not has_outbound and order.delivery_status in _PRE_SHIPMENT_DELIVERY:
         waiting = fs in {Order.FulfillmentStatus.TO_ORDER,
                          Order.FulfillmentStatus.AWAITING_SUPPLIER,
                          Order.FulfillmentStatus.PROBLEM}
@@ -439,7 +451,8 @@ def receive(part: FulfillmentPart, *, user=None, quantities: dict[int, int] | No
     return part
 
 
-def mark_shipped(part: FulfillmentPart, *, user=None, note: str = "") -> FulfillmentPart:
+def mark_shipped(part: FulfillmentPart, *, user=None, note: str = "",
+                 tracking_number: str = "", carrier_code: str = "") -> FulfillmentPart:
     if part.route not in DIRECT_ROUTES:
         raise FulfillmentError("Only supplier-direct parts are shipped by the supplier")
     if part.status not in {Status.TO_ORDER, Status.ORDERED, Status.PROBLEM}:
@@ -452,9 +465,119 @@ def mark_shipped(part: FulfillmentPart, *, user=None, note: str = "") -> Fulfill
         _set_status(part, Status.ORDERED, user=user, event="part_ordered",
                     extra_fields=["ordered_at"])
     _set_status(part, Status.SHIPPED, user=user, event="part_shipped",
-                extra_fields=["ordered_at", "shipped_at", "problem_reason"], payload={"note": note})
+                extra_fields=["ordered_at", "shipped_at", "problem_reason"],
+                payload={"note": note, "tracking_number": tracking_number})
+    shipment = ensure_part_shipment(part, user=user)
+    shipment.status = Shipment.Status.PICKED_UP
+    if tracking_number.strip():
+        shipment.tracking_number = tracking_number.strip()[:64]
+    if carrier_code.strip():
+        shipment.carrier_code = carrier_code.strip()[:32]
+    shipment.save(update_fields=["status", "tracking_number", "carrier_code", "updated_at"])
+    shipment.apply_to_order_projection()
     refresh_order_fulfillment(part.order)
     return part
+
+
+# ---------------------------------------------------------------- shipments
+
+def part_shipment(part: FulfillmentPart) -> Shipment | None:
+    return (part.shipments.filter(kind=Shipment.Kind.OUTBOUND)
+            .exclude(status=Shipment.Status.CANCELLED).order_by("-id").first())
+
+
+def _add_shipment_lines(shipment: Shipment, quantities: dict[int, int]) -> None:
+    ShipmentLine.objects.bulk_create([
+        ShipmentLine(shipment=shipment, order_line_id=lid, qty=qty)
+        for lid, qty in quantities.items() if qty > 0
+    ])
+
+
+def ensure_part_shipment(part: FulfillmentPart, *, user=None) -> Shipment:
+    """Tiekėjo siunčiama dalis = atskira siunta su tos dalies eilutėmis."""
+    if part.route not in DIRECT_ROUTES:
+        raise FulfillmentError("Only supplier-direct parts have their own shipment")
+    shipment = part_shipment(part)
+    if shipment is not None:
+        return shipment
+    order = part.order
+    own_label = part.route == Route.SUPPLIER_OUR_LABEL
+    shipment = Shipment.objects.create(
+        order=order, kind=Shipment.Kind.OUTBOUND, status=Shipment.Status.PENDING,
+        fulfillment_part=part,
+        shipping_method=(order.shipping_method or "") if own_label else "",
+        pickup_locker=order.pickup_locker if own_label else None,
+        pickup_point_id=(order.pickup_point_id or "") if own_label else "",
+        pickup_point_name=(order.pickup_point_name or "") if own_label else "",
+        created_by=user,
+    )
+    _add_shipment_lines(shipment, {ln.id: int(ln.qty) for ln in part.lines.all()})
+    return shipment
+
+
+def shippable_qty_by_line(order: Order) -> dict[int, int]:
+    """Kiek kiekvienos eilutės vienetų jau turime sandėlyje ir dar neišsiuntėme."""
+    live = live_outbound_shipments(order)
+    unshipped = unshipped_qty_by_line(order, live)
+    if unshipped is None:
+        return {}
+    out: dict[int, int] = {}
+    parts = (order.fulfillment_parts.exclude(status__in=[Status.CANCELLED, Status.SHIPPED])
+             .exclude(route__in=DIRECT_ROUTES).prefetch_related("lines"))
+    for part in parts:
+        for ln in part.lines.all():
+            have = int(ln.qty) if part.route == Route.OWN_STOCK else min(
+                int(ln.qty_received), int(ln.qty))
+            shipped = int(ln.qty) - unshipped.get(ln.id, 0)
+            left = min(have - shipped, unshipped.get(ln.id, 0))
+            if left > 0:
+                out[ln.id] = left
+    return out
+
+
+def remaining_lines_for_shipment(order: Order) -> dict[int, int]:
+    """Visi dar neišsiųsti (ne tiekėjo siunčiami) vienetai – kitai mūsų siuntai."""
+    unshipped = unshipped_qty_by_line(order) or {}
+    direct = set(OrderLine.objects.filter(
+        order=order, fulfillment_part__route__in=DIRECT_ROUTES).values_list("id", flat=True))
+    return {lid: q for lid, q in unshipped.items() if lid not in direct}
+
+
+@transaction.atomic
+def create_partial_shipment(order: Order, *, quantities: dict[int, int], user=None,
+                            notes: str = "") -> Shipment:
+    """„Išsiųsti dalį dabar“ – atskira siunta tik su jau turimomis prekėmis."""
+    Order.objects.select_for_update().filter(id=order.id).first()
+    for sh in live_outbound_shipments(order):
+        if not sh.lines.all():
+            raise FulfillmentError(
+                f"Užsakymas jau turi bendrą siuntą S{sh.id} – dalinis išsiuntimas negalimas")
+    available = shippable_qty_by_line(order)
+    if not available:
+        raise FulfillmentError("Nėra prekių, kurias galima išsiųsti dabar")
+    wanted = {int(k): int(v) for k, v in quantities.items() if int(v) > 0}
+    if not wanted:
+        raise FulfillmentError("Pasirinkite bent vieną prekę")
+    for lid, qty in wanted.items():
+        if qty > available.get(lid, 0):
+            raise FulfillmentError(
+                f"Eilutė {lid}: galima išsiųsti {available.get(lid, 0)}, prašoma {qty}")
+    shipment = Shipment.objects.create(
+        order=order, kind=Shipment.Kind.OUTBOUND, status=Shipment.Status.PENDING,
+        shipping_method=order.shipping_method or "",
+        pickup_locker=order.pickup_locker,
+        pickup_point_id=order.pickup_point_id or "",
+        pickup_point_name=order.pickup_point_name or "",
+        notes=notes or "", created_by=user,
+    )
+    _add_shipment_lines(shipment, wanted)
+    OrderEvent.objects.create(
+        order=order, kind=OrderEvent.Kind.DELIVERY, name="partial_shipment_created",
+        actor_user=user if getattr(user, "is_authenticated", False) else None,
+        payload={"shipment_id": shipment.id, "lines": {str(k): v for k, v in wanted.items()}})
+    shipment.apply_to_order_projection()
+    refresh_order_fulfillment(order)
+    return shipment
 
 
 def report_problem(part: FulfillmentPart, *, user=None, reason: str) -> FulfillmentPart:
