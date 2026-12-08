@@ -1041,6 +1041,29 @@ def _ensure_shop_context_if_strict(request) -> None:
         raise HttpError(404, "Shop not resolved for host")
 
 
+_FIELD_LABELS = {
+    "tracking_number": "Sekimo nr.",
+    "carrier_code": "Vežėjo kodas",
+    "carrier_shipment_id": "Vežėjo siuntos nr.",
+    "shipping_method": "Pristatymo būdas",
+    "supplier_reference": "Tiekėjo užsakymo nr.",
+    "problem_reason": "Problemos priežastis",
+}
+
+
+def _check_max_length(model, **values) -> None:
+    """400 su aiškiu pranešimu vietoj DB DataError (500), kai tekstas per ilgas."""
+    for name, value in values.items():
+        if value is None:
+            continue
+        limit = model._meta.get_field(name).max_length
+        length = len(str(value).strip())
+        if limit and length > limit:
+            label = _FIELD_LABELS.get(name, name)
+            raise HttpError(
+                400, f"{label} per ilgas: daugiausia {limit} simb., įvesta {length}.")
+
+
 def _require_ops_user(request):
     user = getattr(request, "auth", None)
     if user is None or not getattr(user, "is_authenticated", False):

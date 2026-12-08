@@ -745,6 +745,31 @@ class OpsShipmentsAndOrderManagementTests(TestCase):
         self.assertEqual(self.order.tracking_number, "ABC123")
         self.assertEqual(self.order.delivery_status, "in_transit")
 
+    def test_shipment_too_long_values_return_clear_400(self):
+        self._auth()
+        res = self.client.post(
+            f"/api/v1/ops/orders/{self.order.id}/shipments",
+            data={"kind": "outbound", "tracking_number": "X" * 98},
+            content_type="application/json", HTTP_HOST="ops.local")
+        self.assertEqual(res.status_code, 400)
+        self.assertIn("Sekimo nr. per ilgas: daugiausia 64", res.json()["detail"])
+
+        res = self.client.post(
+            f"/api/v1/ops/orders/{self.order.id}/shipments",
+            data={"kind": "outbound", "tracking_number": "X" * 64},
+            content_type="application/json", HTTP_HOST="ops.local")
+        self.assertEqual(res.status_code, 200)
+        sid = res.json()["id"]
+
+        res = self.client.patch(
+            f"/api/v1/ops/shipments/{sid}",
+            data={"tracking_number": "Y" * 98},
+            content_type="application/json", HTTP_HOST="ops.local")
+        self.assertEqual(res.status_code, 400)
+        self.assertIn("įvesta 98", res.json()["detail"])
+        from checkout.models import Shipment
+        self.assertEqual(Shipment.objects.get(id=sid).tracking_number, "X" * 64)
+
     def test_registry_lists_all_shipments_per_order(self):
         """The /siuntos list is Shipment-based: every parcel of an order must
         appear as its own row (outbound + return + cancelled forks)."""
