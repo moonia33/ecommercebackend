@@ -51,6 +51,15 @@ Siunčia `checkout/customer_emails.py` (po sėkmingos transakcijos, vieną kart�
 
 Neužbaigtas kortelės/banklink mokėjimas (30 min. rezervacija) atšaukiamas tyliai.
 
+## Peržiūra ir bandomasis siuntimas (admin „Laiškai“)
+
+Tik staff. Pavyzdiniai duomenys – `EmailSpec.sample`.
+
+- `GET /api/v1/ops/emails` – katalogas.
+- `GET /api/v1/ops/emails/{key}/preview?language_code=lv` – `subject`, `body_html`, `body_text`.
+- `POST /api/v1/ops/emails/{key}/test` `{language_code, to_email?}` – tema su `[TEST] `,
+  `OutboundEmail.template_key = test-<key>`; be `to_email` siunčiama prisijungusiam staff.
+
 ## Nustatymai (env)
 
 | Kintamasis | Paskirtis |
