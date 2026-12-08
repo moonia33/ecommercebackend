@@ -1446,9 +1446,10 @@ class OpsInventoryReservationTests(TestCase):
             content_type="application/json", HTTP_HOST="ops.local")
         self.assertEqual(res.status_code, 200)
         order = Order.objects.get(id=oid)
-        self.assertEqual(order.supplier_reservation_status, "reserved")
-        self.assertIsNotNone(order.supplier_reserved_at)
+        # Neapmokėtas užsakymas į tiekėjo krepšelį nepatenka; „Užsakyta“ – tik per PO.
+        self.assertEqual(order.supplier_reservation_status, "pending")
         self.assertEqual(order.supplier_reference, "PO-777")
+        self.assertEqual(order.supplier_notes, "confirmed by supplier")
 
     def test_merge_moves_allocations_to_primary(self):
         from checkout.models import InventoryAllocation
@@ -3906,7 +3907,7 @@ class OpsFulfillmentPartTests(TestCase):
         remote = parts["via_local"]
         self.assertEqual(remote["status"], "to_order")
         self.assertEqual(remote["warehouse_code"], "suppx")
-        self.assertEqual(remote["next_actions"][0], "mark_ordered")
+        self.assertEqual(remote["next_actions"][0], "add_to_cart")
         self.assertEqual(self._queues()["to_order"], 1)
 
         res = self._action(oid, remote["id"], "mark-ordered",
@@ -3997,7 +3998,7 @@ class OpsFulfillmentPartTests(TestCase):
         self.assertEqual(res.status_code, 200, res.content[:300])
         part = res.json()["fulfillment_parts"][0]
         self.assertTrue(part["route_overridden"])
-        self.assertEqual(part["next_actions"][0], "mark_ordered")
+        self.assertEqual(part["next_actions"][0], "add_to_cart")
         self.assertEqual(self._action(oid, part["id"], "receive").status_code, 409)
         res = self._action(oid, part["id"], "mark-shipped")
         self.assertEqual(res.status_code, 200, res.content[:300])
@@ -4471,3 +4472,91 @@ class OpsPurchaseOrderTests(TestCase):
         self.assertEqual(res.json()["purchase_order"]["status"], "partially_received")
         self.assertEqual(self._remote_part(o1)[0]["status"], "in_warehouse")
         self.assertEqual(self._remote_part(o2)[0]["status"], "ordered")
+
+    def _queues(self):
+        return self._get("/orders/queues").json()
+
+    def _part_action(self, oid, part_id, action, **data):
+        return self._post(f"/orders/{oid}/fulfillment-parts/{part_id}/actions/{action}", **data)
+
+    def test_supplier_cart_accumulates_orders_and_release_marks_ordered(self):
+        self._auth()
+        o1, o2 = self._two_orders()
+        self.assertEqual(self._queues()["to_order"], 2)
+        part, _ = self._remote_part(o1)
+        self.assertEqual(part["next_actions"][0], "add_to_cart")
+        self.assertEqual(part["qty_uncovered"], 2)
+
+        # Iš užsakymo kortelės: tik šio užsakymo prekės.
+        res = self._part_action(o1, part["id"], "add-to-cart")
+        self.assertEqual(res.status_code, 200, res.content[:300])
+        part = next(p for p in res.json()["fulfillment_parts"] if p["route"] == "via_local")
+        self.assertEqual(part["status"], "to_order")
+        self.assertEqual(part["qty_uncovered"], 0)
+        self.assertEqual(part["next_actions"][0], "open_cart")
+        cart_id = part["cart_po_id"]
+        self.assertIsNotNone(cart_id)
+        q = self._queues()
+        self.assertEqual((q["to_order"], q["awaiting_supplier"]), (1, 1))
+        rows = self._get("/orders", queue="awaiting_supplier").json()["results"]
+        self.assertEqual([(r["id"], r["in_supplier_cart"]) for r in rows], [(o1, True)])
+        groups = self._to_order()
+        self.assertEqual(groups[0]["qty_total"], 3)
+        self.assertEqual(groups[0]["cart_po_id"], cart_id)
+        # Antra kartą tas pats – nėra ką dėti.
+        self.assertEqual(self._part_action(o1, part["id"], "add-to-cart").status_code, 409)
+
+        # Iš „Reikia užsakyti“: likęs tiekėjo poreikis į tą patį krepšelį.
+        res = self._post("/purchasing/cart", warehouse_id=self.remote_wh.id)
+        self.assertEqual(res.status_code, 200, res.content[:300])
+        cart = res.json()
+        self.assertEqual(cart["id"], cart_id)
+        self.assertEqual(cart["status"], "draft")
+        self.assertEqual([(ln["qty_ordered"], ln["qty_for_orders"]) for ln in cart["lines"]], [(5, 5)])
+        self.assertEqual(sorted(cart["order_ids"]), [o1, o2])
+        self.assertEqual(self._to_order(), [])
+        self.assertEqual(self._queues()["to_order"], 0)
+
+        res = self._post(f"/purchase-orders/{cart_id}/actions/mark-ordered",
+                         supplier_reference="SUP-9")
+        self.assertEqual(res.status_code, 200, res.content[:300])
+        for oid in (o1, o2):
+            part, detail = self._remote_part(oid)
+            self.assertEqual(part["status"], "ordered")
+            self.assertEqual(part["purchase_orders"][0]["id"], cart_id)
+            self.assertEqual(detail["fulfillment_status"], "awaiting_supplier")
+        rows = self._get("/orders", queue="awaiting_supplier").json()["results"]
+        self.assertFalse(any(r["in_supplier_cart"] for r in rows))
+
+        # Naujas užsakymas – naujas krepšelis (senasis jau paleistas).
+        o3 = self._create_order([(self.variant_remote.id, 1)])
+        part, _ = self._remote_part(o3)
+        res = self._part_action(o3, part["id"], "add-to-cart")
+        new_cart = next(p for p in res.json()["fulfillment_parts"])["cart_po_id"]
+        self.assertNotEqual(new_cart, cart_id)
+
+    def test_legacy_reserved_adds_to_cart_instead_of_marking_ordered(self):
+        self._auth()
+        o1, _ = self._two_orders()
+        res = self._patch(f"/orders/{o1}/supplier", supplier_reservation_status="reserved")
+        self.assertEqual(res.status_code, 200, res.content[:300])
+        part, _ = self._remote_part(o1)
+        self.assertEqual(part["status"], "to_order")
+        self.assertIsNotNone(part["cart_po_id"])
+        self.assertEqual(self._to_order()[0]["qty_total"], 3)
+
+    def test_orphan_ordered_parts_command_moves_parts_to_cart(self):
+        from io import StringIO
+
+        from django.core.management import call_command
+        self._auth()
+        o1, _ = self._two_orders()
+        part, _ = self._remote_part(o1)
+        self._part_action(o1, part["id"], "mark-ordered")
+        self.assertEqual(self._to_order()[0]["qty_total"], 3)
+        call_command("cart_orphan_ordered_parts", stdout=StringIO())
+        self.assertEqual(self._remote_part(o1)[0]["status"], "ordered")
+        call_command("cart_orphan_ordered_parts", "--apply", stdout=StringIO())
+        part, _ = self._remote_part(o1)
+        self.assertEqual(part["status"], "to_order")
+        self.assertIsNotNone(part["cart_po_id"])

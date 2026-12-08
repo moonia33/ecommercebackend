@@ -112,12 +112,17 @@ def is_overdue(part: FulfillmentPart, *, today: date | None = None) -> bool:
     )
 
 
-def next_actions(part: FulfillmentPart) -> list[str]:
-    """Primary action first — admin shows it as the "next step" button."""
+def next_actions(part: FulfillmentPart, coverage=None) -> list[str]:
+    """Primary action first — admin shows it as the "next step" button.
+    Supplier goods are ordered only through the supplier cart (draft PO):
+    add_to_cart while units are uncovered, open_cart once all are in it."""
     st = part.status
     actions: list[str] = []
     if st == Status.TO_ORDER:
-        actions.append("mark_ordered")
+        if coverage is None:
+            from checkout.purchasing import part_coverage
+            coverage = part_coverage(part)
+        actions.append("open_cart" if coverage.uncovered == 0 and coverage.cart else "add_to_cart")
     elif st in {Status.ORDERED, Status.PARTIALLY_RECEIVED}:
         actions.append("mark_shipped" if part.route in DIRECT_ROUTES else "receive")
     elif st == Status.PROBLEM:
@@ -536,7 +541,18 @@ def apply_legacy_supplier_status(order: Order, status: str, *, user=None) -> Non
         try:
             if status == Order.SupplierReservationStatus.RESERVED and part.status in {
                     Status.TO_ORDER, Status.PROBLEM}:
-                mark_ordered(part, user=user)
+                # „Rezervuota pas tiekėją“ = prekės tiekėjo krepšelyje (PO juodraštyje);
+                # „Užsakyta“ dalis tampa tik paleidus PO.
+                from checkout import purchasing as pur
+                if part.status == Status.PROBLEM:
+                    resolve_problem(part, user=user)
+                if part.status == Status.TO_ORDER and part.warehouse_id:
+                    try:
+                        pur.add_to_cart(warehouse=part.warehouse,
+                                        order_line_ids=[ln.id for ln in part.lines.all()],
+                                        user=user)
+                    except pur.PurchasingError:
+                        pass
             elif status == Order.SupplierReservationStatus.FAILED and part.status in OPEN_STATUSES:
                 report_problem(part, user=user, reason="Supplier reservation failed")
             elif status == Order.SupplierReservationStatus.CANCELLED and part.status in OPEN_STATUSES:

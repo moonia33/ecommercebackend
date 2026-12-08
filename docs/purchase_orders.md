@@ -31,6 +31,26 @@ Kiekvienai prekei: SKU, `supplier_code` (`order_code` – jei tuščias, SKU), E
 `search_url` iš `Warehouse.supplier_search_url` (`{code}` pakeičiamas URL-koduotu kodu)
 ir užsakymų sąrašas. Grupė turi `copy_text` „Kopijuoti visus“: `kodas<TAB>kiekis`.
 
+## Tiekėjo krepšelis
+
+Tiekėjo krepšelis yra atviras PO juodraštis (`draft`) su klientų poreikiu, vienas
+kiekvienam tiekėjui (`purchasing.open_cart`). Prekės į jį kaupiamos kelias dienas, o
+vėliau visas krepšelis paleidžiamas vienu užsakymu tiekėjui (`mark-ordered`).
+
+- Prekės į krepšelį dedamos per `POST /api/v1/ops/purchasing/cart` su laukais
+  `warehouse_id`, `variant_ids?` ir `order_line_ids?`. Užsakymo kortelėje tam yra dalies
+  veiksmas `add-to-cart`. Jei krepšelio nėra, jis sukuriamas. Esamos prekės eilutės
+  kiekis padidinamas, o poreikis susiejamas būtent su nurodytomis kliento eilutėmis.
+- Kol prekės krepšelyje, dalis lieka `to_order`. Užsakymas iškrenta iš darbo eilės
+  `to_order` ir rodomas `awaiting_supplier` eilėje su `in_supplier_cart=true`.
+- Dalies `next_actions[0]` reikšmė yra `add_to_cart`, jei yra į PO neįtrauktų vienetų
+  (`qty_uncovered`), arba `open_cart`, jei visi vienetai jau krepšelyje
+  (`cart_po_id`, `cart_po_number`). `purchase_orders` nurodo visus PO, kuriuose yra dalis.
+- Senas `supplier_reservation_status=reserved` taip pat deda prekes į krepšelį.
+  Dalis tampa „Užsakyta“ tik paleidus PO.
+- Dalis, kurios anksčiau buvo pažymėtos „Užsakyta“ be PO, sutvarko komanda
+  `manage.py cart_orphan_ordered_parts` (be parametrų – tik peržiūra, su `--apply` – pakeitimai).
+
 ## Kai PO pažymimas „Užsakyta“
 
 Susietos vykdymo dalys `to_order` → `ordered`, kai visus jų negautus vienetus dengia

@@ -38,6 +38,11 @@ class OpsToOrderGroupOut(Schema):
     items_count: int = 0
     qty_total: int = 0
     copy_text: str = ""
+    # Atviras tiekėjo krepšelis (PO juodraštis), į kurį dedamos prekės.
+    cart_po_id: int | None = None
+    cart_po_number: str = ""
+    cart_lines_count: int = 0
+    cart_created_at: str = ""
     items: list[OpsToOrderItemOut] = []
 
 
@@ -107,6 +112,13 @@ class OpsPOLineIn(Schema):
     # None = reikalingas klientų užsakymams kiekis.
     qty: int | None = None
     unit_cost_eur: Decimal | None = None
+
+
+class OpsCartAddIn(Schema):
+    warehouse_id: int
+    # None = visas tiekėjo neužsakytas poreikis.
+    variant_ids: list[int] | None = None
+    order_line_ids: list[int] | None = None
 
 
 class OpsPOCreateIn(Schema):
@@ -290,7 +302,12 @@ def ops_purchasing_to_order(request, warehouse_id: int | None = None):
                     route=e.line.fulfillment_part.route,
                     paid_at=_to_iso(e.line.order.paid_at)) for e in it.entries],
             ))
+        cart = pur.open_cart(wh) if wh else None
         groups.append(OpsToOrderGroupOut(
+            cart_po_id=cart.id if cart else None,
+            cart_po_number=(cart.number or "") if cart else "",
+            cart_lines_count=cart.lines.count() if cart else 0,
+            cart_created_at=_to_iso(cart.created_at) if cart else "",
             warehouse_id=wh.id if wh else None, warehouse_code=(wh.code if wh else "") or "",
             warehouse_name=(wh.name if wh else "") or "",
             supplier_search_url=(wh.supplier_search_url if wh else "") or "",
@@ -299,6 +316,18 @@ def ops_purchasing_to_order(request, warehouse_id: int | None = None):
             items=items,
         ))
     return OpsToOrderOut(groups=groups)
+
+
+@router.post("/purchasing/cart", response=OpsPOOut, auth=_auth)
+def ops_purchasing_add_to_cart(request, payload: OpsCartAddIn):
+    """Į tiekėjo krepšelį (atvirą PO juodraštį; sukuriamas, jei nėra)."""
+    user = _ops(request)
+    wh = Warehouse.objects.filter(id=payload.warehouse_id).first()
+    if wh is None:
+        raise HttpError(404, "Warehouse not found")
+    po = _run(pur.add_to_cart, warehouse=wh, variant_ids=payload.variant_ids,
+              order_line_ids=payload.order_line_ids, user=user)
+    return _serialize_po(_get_po(po.id))
 
 
 @router.get("/purchase-orders", response=OpsPOListOut, auth=_auth)
