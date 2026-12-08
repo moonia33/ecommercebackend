@@ -67,7 +67,7 @@ class EmailBuild:
             (self.t("bank_name"), details.get("bank")),
             (self.t("bank_purpose"), purpose),
             (self.t("bank_amount"), amount),
-        ])
+        ], details.get("instructions") or "")
 
 
 @dataclass(frozen=True)
