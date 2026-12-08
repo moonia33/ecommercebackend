@@ -413,9 +413,6 @@ def sync_part_from_sent_po(part: FulfillmentPart, *, user=None) -> None:
           .order_by("-id").first())
     if po is None or _uncovered_by_sent(part) > 0:
         return
-    if po.expected_date is None and part.expected_date is not None:
-        part.expected_date = None
-        part.save(update_fields=["expected_date"])
     ff.mark_ordered(part, user=user, supplier_reference=po.supplier_reference or po.number,
                     expected_date=po.expected_date, note=f"PO {po.number}")
 
