@@ -889,6 +889,9 @@ class OrderAdmin(admin.ModelAdmin):
                 "updated_at",
             ]
         )
+        from checkout.surcharges import sync_unpaid_offline_intent
+
+        sync_unpaid_offline_intent(order)
 
     def save_model(self, request, obj, form, change):
         from checkout.models import PaymentIntent
