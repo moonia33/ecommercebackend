@@ -172,7 +172,7 @@ def send_sample_email(*, template_key: str, to_email: str, language_code: str,
         return SendEmailResult(ok=False, outbound_id=None, error=f"{INVALID_RECIPIENT_PREFIX}: {to_email}")
     if template_key not in EMAILS:
         return SendEmailResult(ok=False, outbound_id=None, error=f"Template not found: {template_key}")
-    lang = resolve_language(language_code)
+    lang = resolve_language(language_code, shop)
     r = render_sample(template_key, language_code=lang, shop=shop)
     return _queue(to_email=to_email, template_key=f"test-{template_key}"[:100], language_code=lang,
                   subject=f"[TEST] {r.subject}", body_text=r.body_text, body_html=r.body_html,
