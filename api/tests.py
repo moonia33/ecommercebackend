@@ -1933,6 +1933,27 @@ class OpsReturnTests(OpsLineEditDiscountTests):
         mail = OutboundEmail.objects.get(template_key="return_received")
         self.assertIn(ret["number"], mail.subject)
 
+    def test_partial_receive_then_status_received_lists_received_qty(self):
+        from unittest import mock
+
+        self._auth()
+        oid = self._create_order(qty=2)
+        self._deliver(oid)
+        ret = self._create_return(oid, self._line(oid), qty=2).json()
+        res = self.client.post(
+            f"/api/v1/ops/returns/{ret['id']}/receive",
+            data={"lines": [{"return_line_id": ret["lines"][0]["id"], "qty": 1}]},
+            content_type="application/json", HTTP_HOST="ops.local")
+        self.assertEqual(res.status_code, 200, res.content[:300])
+        with mock.patch("checkout.customer_emails._send", return_value=True) as send, \
+                self.captureOnCommitCallbacks(execute=True):
+            res = self.client.post(f"/api/v1/ops/returns/{ret['id']}/status/received",
+                                   HTTP_HOST="ops.local")
+        self.assertEqual(res.status_code, 200, res.content[:300])
+        key, ctx = send.call_args.args[1], send.call_args.args[2]
+        self.assertEqual(key, "return_received")
+        self.assertEqual([ln["qty"] for ln in ctx["return_lines"]], [1])
+
     def test_receive_restocks_inventory(self):
         self._auth()
         oid = self._create_order(qty=2)
