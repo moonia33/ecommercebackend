@@ -41,23 +41,23 @@ T = {
                "Tellimuse olek: {{ order_url }}\n"),
     },
     "order_arrived": {
-        "lt": ("{% if at_pickup_point %}Užsakymas #{{ order_id }} laukia paštomate{% else %}Užsakymas #{{ order_id }} pristatytas{% endif %}",
+        "lt": ("{% if at_pickup_point %}Užsakymo #{{ order_id }} siunta laukia paštomate{% else %}Užsakymo #{{ order_id }} siunta pristatyta{% endif %}",
                "{% if at_pickup_point %}Jūsų siunta{% if tracking_number %} {{ tracking_number }}{% endif %} laukia{% if pickup_point_name %} paštomate „{{ pickup_point_name }}“{% else %} atsiėmimo vietoje{% endif %}.\n"
                "{% else %}Jūsų siunta{% if tracking_number %} {{ tracking_number }}{% endif %} pristatyta.\n{% endif %}"
                "Užsakymas: {{ order_url }}\n"),
-        "en": ("{% if at_pickup_point %}Order #{{ order_id }} is waiting at the pickup point{% else %}Order #{{ order_id }} has been delivered{% endif %}",
+        "en": ("{% if at_pickup_point %}Your parcel for order #{{ order_id }} is waiting at the pickup point{% else %}Your parcel for order #{{ order_id }} has been delivered{% endif %}",
                "{% if at_pickup_point %}Your parcel{% if tracking_number %} {{ tracking_number }}{% endif %} is waiting{% if pickup_point_name %} at \"{{ pickup_point_name }}\"{% else %} at the pickup point{% endif %}.\n"
                "{% else %}Your parcel{% if tracking_number %} {{ tracking_number }}{% endif %} has been delivered.\n{% endif %}"
                "Order: {{ order_url }}\n"),
-        "pl": ("{% if at_pickup_point %}Zamówienie nr {{ order_id }} czeka w punkcie odbioru{% else %}Zamówienie nr {{ order_id }} zostało dostarczone{% endif %}",
+        "pl": ("{% if at_pickup_point %}Przesyłka z zamówienia nr {{ order_id }} czeka w punkcie odbioru{% else %}Przesyłka z zamówienia nr {{ order_id }} została dostarczona{% endif %}",
                "{% if at_pickup_point %}Twoja paczka{% if tracking_number %} {{ tracking_number }}{% endif %} czeka{% if pickup_point_name %} w punkcie „{{ pickup_point_name }}”{% else %} w punkcie odbioru{% endif %}.\n"
                "{% else %}Twoja paczka{% if tracking_number %} {{ tracking_number }}{% endif %} została dostarczona.\n{% endif %}"
                "Zamówienie: {{ order_url }}\n"),
-        "lv": ("{% if at_pickup_point %}Pasūtījums Nr. {{ order_id }} gaida pakomātā{% else %}Pasūtījums Nr. {{ order_id }} ir piegādāts{% endif %}",
+        "lv": ("{% if at_pickup_point %}Pasūtījuma Nr. {{ order_id }} sūtījums gaida pakomātā{% else %}Pasūtījuma Nr. {{ order_id }} sūtījums ir piegādāts{% endif %}",
                "{% if at_pickup_point %}Jūsu sūtījums{% if tracking_number %} {{ tracking_number }}{% endif %} gaida{% if pickup_point_name %} pakomātā \"{{ pickup_point_name }}\"{% else %} saņemšanas vietā{% endif %}.\n"
                "{% else %}Jūsu sūtījums{% if tracking_number %} {{ tracking_number }}{% endif %} ir piegādāts.\n{% endif %}"
                "Pasūtījums: {{ order_url }}\n"),
-        "et": ("{% if at_pickup_point %}Tellimus nr {{ order_id }} ootab pakiautomaadis{% else %}Tellimus nr {{ order_id }} on kohale toimetatud{% endif %}",
+        "et": ("{% if at_pickup_point %}Tellimuse nr {{ order_id }} saadetis ootab pakiautomaadis{% else %}Tellimuse nr {{ order_id }} saadetis on kohale toimetatud{% endif %}",
                "{% if at_pickup_point %}Teie pakk{% if tracking_number %} {{ tracking_number }}{% endif %} ootab{% if pickup_point_name %} pakiautomaadis \"{{ pickup_point_name }}\"{% else %} väljastuspunktis{% endif %}.\n"
                "{% else %}Teie pakk{% if tracking_number %} {{ tracking_number }}{% endif %} on kohale toimetatud.\n{% endif %}"
                "Tellimus: {{ order_url }}\n"),
