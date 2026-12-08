@@ -41,6 +41,12 @@ class CustomerPaymentEmailTests(TestCase):
         self.assertIn(f"Nr. {due.id}", mail.subject)
         self.assertIn("50,00", mail.body_text)
 
+    def test_reminder_uses_current_order_total(self):
+        o = self._order(age_hours=50)
+        Order.objects.filter(pk=o.pk).update(total_gross=Decimal("62.40"))
+        send_payment_reminders()
+        self.assertIn("62,40", self._mails("payment_reminder").get().body_text)
+
     def test_expired_bank_transfer_gets_cancel_email_gateway_silent(self):
         from checkout.services import expire_pending_payment_reservations
 
