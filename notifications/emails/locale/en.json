@@ -103,5 +103,51 @@
     "intro": "An item you're watching is back in stock: {{ product_name }}.",
     "note": "Quantities may be limited.",
     "view_product": "View item"
+  },
+  "order_received": {
+    "subject": "Order #{{ order_id }} received",
+    "preheader": "{% if is_cod %}We have received your order and are preparing it.{% else %}We have received your order – it is waiting for a bank transfer.{% endif %}",
+    "title": "Thank you, we have received your order",
+    "intro": "We have received your order #{{ order_id }}.",
+    "next_bank": "We will start preparing the order once we receive your payment. The items are reserved for you for {{ pay_hours }} hours. Please pay by bank transfer using these details:",
+    "next_cod": "We are already preparing your order. You will pay on collection. We will email you again once it ships."
+  },
+  "payment_reminder": {
+    "subject": "Reminder: payment for order #{{ order_id }}",
+    "preheader": "Your order is still waiting for payment.",
+    "title": "Your order is waiting for payment",
+    "intro": "We have not received payment for order #{{ order_id }} yet.",
+    "deadline": "The items are reserved for you until {{ deadline }}. If we do not receive payment by then, the order will be cancelled.",
+    "already_paid": "If you have already paid, please ignore this email: a bank transfer can take up to one business day."
+  },
+  "order_cancelled": {
+    "subject": "Order #{{ order_id }} cancelled",
+    "preheader": "Your order has been cancelled.",
+    "title": "Order cancelled",
+    "intro_unpaid": "We did not receive payment in time, so order #{{ order_id }} has been cancelled and the reserved items are back on sale.",
+    "intro_refunded": "Order #{{ order_id }} has been cancelled. We will refund the amount paid to the same payment method.",
+    "intro_other": "Order #{{ order_id }} has been cancelled.",
+    "next": "If this is a mistake or you would like to order again, just reply to this email and we will help."
+  },
+  "refund_issued": {
+    "subject": "Refund for order #{{ order_id }}",
+    "preheader": "Your refund has been issued.",
+    "title": "Refund issued",
+    "intro": "We have refunded {{ amount }} for order #{{ order_id }}.",
+    "timing": "Depending on your bank, the money usually appears in your account within 1–5 business days."
+  },
+  "return_received": {
+    "subject": "We have received your return ({{ return_number }})",
+    "preheader": "We have received your returned items and are checking them.",
+    "title": "We have received your return",
+    "intro": "We have received the items for return {{ return_number }} (order #{{ order_id }}):",
+    "next": "We will check their condition and refund you. We will email you again once that is done."
+  },
+  "return_rejected": {
+    "subject": "Return {{ return_number }} not approved",
+    "preheader": "We cannot approve your return.",
+    "title": "Return not approved",
+    "intro": "Unfortunately we cannot approve return {{ return_number }} (order #{{ order_id }}). Items:",
+    "next": "If you would like to know more or disagree with the decision, just reply to this email."
   }
 }

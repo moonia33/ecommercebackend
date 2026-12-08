@@ -1917,6 +1917,22 @@ class OpsReturnTests(OpsLineEditDiscountTests):
         res = self._create_return(oid, line, qty=1)
         self.assertEqual(res.status_code, 400)
 
+    def test_fully_received_return_emails_customer_once(self):
+        from notifications.models import OutboundEmail
+
+        self._auth()
+        oid = self._create_order(qty=1)
+        self._deliver(oid)
+        ret = self._create_return(oid, self._line(oid), qty=1).json()
+        with self.captureOnCommitCallbacks(execute=True):
+            res = self.client.post(
+                f"/api/v1/ops/returns/{ret['id']}/receive",
+                data={"lines": [{"return_line_id": ret["lines"][0]["id"], "qty": 1}]},
+                content_type="application/json", HTTP_HOST="ops.local")
+        self.assertEqual(res.status_code, 200, res.content[:300])
+        mail = OutboundEmail.objects.get(template_key="return_received")
+        self.assertIn(ret["number"], mail.subject)
+
     def test_receive_restocks_inventory(self):
         self._auth()
         oid = self._create_order(qty=2)
@@ -2801,6 +2817,19 @@ class GiftCardCheckoutTests(CheckoutProviderConfirmTests):
         self.card.refresh_from_db()
         self.assertEqual(self.card.balance, Decimal("0.00"))
         self.assertEqual(self.card.status, "depleted")
+
+    def test_bank_transfer_order_received_email_has_remaining_amount(self):
+        from notifications.models import OutboundEmail
+
+        self.card.balance = "5.00"
+        self.card.save(update_fields=["balance"])
+        res = self._confirm_split(code="TESTCARD1234", payment_method="bank_transfer")
+        self.assertEqual(res.status_code, 200, res.content[:400])
+        order = Order.objects.get(id=res.json()["order_id"])
+        mail = OutboundEmail.objects.get(template_key="order_received")
+        remaining = f"{order.payment_intent.amount_gross:.2f}".replace(".", ",")
+        self.assertIn(f"Suma: {remaining}", mail.body_text)
+        self.assertIn(f"#{order.id}", mail.subject)
 
     def test_balance_exceeds_total_keeps_remainder(self):
         """Card balance > order total → debits only total, keeps rest."""

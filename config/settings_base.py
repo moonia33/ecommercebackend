@@ -190,6 +190,9 @@ DEFAULT_FROM_EMAIL = env("DEFAULT_FROM_EMAIL", default=env(
 # Klientų laiškai (notifications/emails): atsakymai keliauja į pagalbą,
 # nuorodos – į kalbos domeną ("lt=https://...,lv=https://...").
 EMAIL_REPLY_TO = env("EMAIL_REPLY_TO", default="")
+# Priminimas apmokėti pavedimą po N val. (0 = išjungta); atšaukimas –
+# INVENTORY_RESERVATION_TTL_HOURS_BANK_TRANSFER.
+BANK_TRANSFER_REMINDER_HOURS = env.int("BANK_TRANSFER_REMINDER_HOURS", default=48)
 EMAIL_SUPPORT_ADDRESS = env("EMAIL_SUPPORT_ADDRESS", default="")
 EMAIL_LOGO_URL = env("EMAIL_LOGO_URL", default="")
 SITE_NAME = env("SITE_NAME", default="")

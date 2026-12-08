@@ -22,6 +22,12 @@ def execute_ops_job_task(job_id: int):
 
 
 @shared_task
+def send_payment_reminders_task() -> int:
+    from checkout.customer_emails import send_payment_reminders
+    return send_payment_reminders()
+
+
+@shared_task
 def notify_order_delays_task() -> int:
     from checkout.customer_tracking import notify_delays
     return notify_delays()

@@ -265,3 +265,79 @@ def catalog_back_in_stock(e: EmailBuild):
         b.paragraph(e.t("note"), muted=True),
         b.button(e.t("view_product"), e.c.get("product_url")),
     ]
+
+
+# ------------------------------------------------------------ mokėjimas, atšaukimas, grąžinimai
+
+@email("order_received", title="Užsakymas gautas (pavedimas / atsiskaitymas atsiimant)",
+       sample=_order(is_cod=False, pay_hours=72, bank=_sample_bank()))
+def order_received(e: EmailBuild):
+    cod = e.c.get("is_cod")
+    return [
+        b.heading(e.t("title")),
+        b.paragraph(e.t("intro")),
+        b.paragraph(e.t("next_cod" if cod else "next_bank")),
+        None if cod else e.bank_details(e.c.get("bank")),
+        *e.order_summary(),
+        e.view_order(),
+    ]
+
+
+@email("payment_reminder", title="Priminimas apmokėti",
+       sample=_order(deadline="2026-12-11", bank=_sample_bank()))
+def payment_reminder(e: EmailBuild):
+    deadline = e.date(e.c.get("deadline")) if e.c.get("deadline") else ""
+    return [
+        b.heading(e.t("title")),
+        b.paragraph(e.t("intro")),
+        b.paragraph(e.t("deadline", deadline=deadline)) if deadline else None,
+        e.bank_details(e.c.get("bank")),
+        b.paragraph(e.t("already_paid"), muted=True),
+        e.view_order(),
+    ]
+
+
+@email("order_cancelled", title="Užsakymas atšauktas", sample=_order(reason="unpaid"))
+def order_cancelled(e: EmailBuild):
+    reason = e.c.get("reason") if e.c.get("reason") in ("unpaid", "refunded") else "other"
+    return [
+        b.heading(e.t("title")),
+        b.paragraph(e.t(f"intro_{reason}")),
+        *e.order_summary(),
+        b.paragraph(e.t("next")),
+    ]
+
+
+@email("refund_issued", title="Pinigai grąžinti", sample=_order(amount_gross=Decimal("31.80")))
+def refund_issued(e: EmailBuild):
+    return [
+        b.heading(e.t("title")),
+        b.paragraph(e.t("intro", amount=e.money(e.c.get("amount_gross")))),
+        b.paragraph(e.t("timing")),
+        e.view_order(),
+    ]
+
+
+def _return_sample() -> dict:
+    return _order(return_number="GR-0042",
+                  return_lines=[{"name": "Valas Daiwa J-Braid 0,10 mm", "qty": 1}])()
+
+
+@email("return_received", title="Grąžinamos prekės gautos", sample=_return_sample)
+def return_received(e: EmailBuild):
+    return [
+        b.heading(e.t("title")),
+        b.paragraph(e.t("intro")),
+        b.items(e.c.get("return_lines") or []),
+        b.paragraph(e.t("next")),
+    ]
+
+
+@email("return_rejected", title="Grąžinimas nepatvirtintas", sample=_return_sample)
+def return_rejected(e: EmailBuild):
+    return [
+        b.heading(e.t("title")),
+        b.paragraph(e.t("intro")),
+        b.items(e.c.get("return_lines") or []),
+        b.paragraph(e.t("next")),
+    ]

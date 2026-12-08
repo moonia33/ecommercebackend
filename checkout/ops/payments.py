@@ -135,6 +135,8 @@ def ops_payment_refund(request, payment_id: int, payload: OpsPaymentActionIn):
         pi.status = PaymentIntent.Status.CANCELLED
         pi.save(update_fields=["status", "updated_at"])
         mark_order_cancelled(pi.order, refunded=was_paid)
+        from checkout.customer_emails import on_commit, send_order_cancelled
+        on_commit(send_order_cancelled, pi.order, reason="refunded" if was_paid else "other")
         release_coupon_for_order(order_id=pi.order_id)
         release_inventory_for_order(order_id=pi.order_id)
         try:

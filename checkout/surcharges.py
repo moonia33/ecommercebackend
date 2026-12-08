@@ -311,6 +311,8 @@ def mark_surcharge_paid(*, surcharge: Surcharge, user=None) -> Surcharge:
     surcharge.save(update_fields=["status", "paid_at", "updated_at"])
     if surcharge.direction == Surcharge.Direction.REFUND:
         refresh_refund_status(surcharge.order)
+        from checkout.customer_emails import on_commit, send_refund_issued
+        on_commit(send_refund_issued, surcharge)
     OrderEvent.objects.create(
         order=surcharge.order,
         kind=OrderEvent.Kind.PAYMENT,
@@ -347,6 +349,8 @@ def resolve_refund(*, surcharge: Surcharge, user=None) -> Surcharge:
     surcharge.status = Surcharge.Status.RESOLVED
     surcharge.save(update_fields=["status", "updated_at"])
     refresh_refund_status(surcharge.order)
+    from checkout.customer_emails import on_commit, send_refund_issued
+    on_commit(send_refund_issued, surcharge)
     OrderEvent.objects.create(
         order=surcharge.order,
         kind=OrderEvent.Kind.PAYMENT,

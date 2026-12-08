@@ -103,5 +103,51 @@
     "intro": "Obserwowany produkt jest znów dostępny: {{ product_name }}.",
     "note": "Liczba sztuk może być ograniczona.",
     "view_product": "Zobacz produkt"
+  },
+  "order_received": {
+    "subject": "Zamówienie nr {{ order_id }} przyjęte",
+    "preheader": "{% if is_cod %}Otrzymaliśmy zamówienie i już je przygotowujemy.{% else %}Otrzymaliśmy zamówienie – pozostało opłacić je przelewem.{% endif %}",
+    "title": "Dziękujemy, otrzymaliśmy zamówienie",
+    "intro": "Otrzymaliśmy Twoje zamówienie nr {{ order_id }}.",
+    "next_bank": "Zaczniemy przygotowywać zamówienie po otrzymaniu płatności. Produkty zarezerwowaliśmy na {{ pay_hours }} godz. Prosimy o przelew na poniższe dane:",
+    "next_cod": "Już przygotowujemy zamówienie. Zapłacisz przy odbiorze. Gdy je wyślemy, napiszemy osobno."
+  },
+  "payment_reminder": {
+    "subject": "Przypominamy o opłaceniu zamówienia nr {{ order_id }}",
+    "preheader": "Zamówienie wciąż czeka na płatność.",
+    "title": "Zamówienie czeka na płatność",
+    "intro": "Nie otrzymaliśmy jeszcze płatności za zamówienie nr {{ order_id }}.",
+    "deadline": "Produkty są zarezerwowane do {{ deadline }}. Jeśli do tego czasu nie otrzymamy płatności, anulujemy zamówienie.",
+    "already_paid": "Jeśli już zapłaciłeś, zignoruj tę wiadomość: przelew może potrwać do jednego dnia roboczego."
+  },
+  "order_cancelled": {
+    "subject": "Zamówienie nr {{ order_id }} anulowane",
+    "preheader": "Zamówienie zostało anulowane.",
+    "title": "Zamówienie anulowane",
+    "intro_unpaid": "Nie otrzymaliśmy płatności w wyznaczonym terminie, dlatego anulowaliśmy zamówienie nr {{ order_id }}, a zarezerwowane produkty wróciły do sprzedaży.",
+    "intro_refunded": "Anulowaliśmy zamówienie nr {{ order_id }}. Zapłaconą kwotę zwrócimy tą samą metodą płatności.",
+    "intro_other": "Anulowaliśmy zamówienie nr {{ order_id }}.",
+    "next": "Jeśli to pomyłka lub chcesz złożyć zamówienie ponownie, odpowiedz na tę wiadomość – pomożemy."
+  },
+  "refund_issued": {
+    "subject": "Zwróciliśmy pieniądze za zamówienie nr {{ order_id }}",
+    "preheader": "Pieniądze zostały zwrócone.",
+    "title": "Pieniądze zwrócone",
+    "intro": "Zwróciliśmy {{ amount }} za zamówienie nr {{ order_id }}.",
+    "timing": "W zależności od banku pieniądze pojawiają się na koncie zwykle w ciągu 1–5 dni roboczych."
+  },
+  "return_received": {
+    "subject": "Otrzymaliśmy zwracane produkty ({{ return_number }})",
+    "preheader": "Otrzymaliśmy zwracane produkty i je sprawdzamy.",
+    "title": "Otrzymaliśmy zwracane produkty",
+    "intro": "Otrzymaliśmy produkty ze zwrotu {{ return_number }} (zamówienie nr {{ order_id }}):",
+    "next": "Sprawdzimy ich stan i zwrócimy pieniądze. Gdy to zrobimy, napiszemy osobno."
+  },
+  "return_rejected": {
+    "subject": "Zwrot {{ return_number }} nie został zaakceptowany",
+    "preheader": "Nie możemy zaakceptować zwrotu.",
+    "title": "Zwrot nie został zaakceptowany",
+    "intro": "Niestety nie możemy zaakceptować zwrotu {{ return_number }} (zamówienie nr {{ order_id }}). Produkty:",
+    "next": "Jeśli chcesz dowiedzieć się więcej lub nie zgadzasz się z decyzją, odpowiedz na tę wiadomość."
   }
 }

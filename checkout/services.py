@@ -699,6 +699,12 @@ def expire_pending_payment_reservations(*, now=None) -> int:
                 pi.status = PaymentIntent.Status.CANCELLED
                 pi.save(update_fields=["status", "updated_at"])
 
+            # Klientui rašome tik apie pavedimus – jam buvo pažadėtas rezervavimo laikas.
+            # Neužbaigtas kortelės/banklink mokėjimas (30 min.) – tylus.
+            if pi and pi.provider == PaymentIntent.Provider.BANK_TRANSFER:
+                from checkout.customer_emails import on_commit, send_order_cancelled
+                on_commit(send_order_cancelled, o, reason="unpaid")
+
             expired += 1
 
     return expired
