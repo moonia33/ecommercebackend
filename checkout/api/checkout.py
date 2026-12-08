@@ -938,6 +938,10 @@ def checkout_confirm(request, payload: CheckoutConfirmIn):
         pi.raw_request = {**(pi.raw_request or {}), "inbank_session": session.raw}
         pi.save(update_fields=["external_id", "redirect_url", "status", "raw_request", "updated_at"])
 
+    from notifications.plunk import emit_order
+
+    emit_order(order.id, "placed")
+
     if pi.provider in {PaymentIntent.Provider.BANK_TRANSFER, PaymentIntent.Provider.COD}:
         from checkout.customer_emails import send_order_received
         try:
