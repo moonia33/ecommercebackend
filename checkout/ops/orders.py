@@ -1325,7 +1325,8 @@ def ops_fulfillment_part_action(request, order_id: int, part_id: int, action: st
     _check_max_length(Shipment, tracking_number=payload.tracking_number,
                       carrier_code=payload.carrier_code)
     _check_max_length(FulfillmentPart, supplier_reference=payload.supplier_reference,
-                      problem_reason=payload.reason or None)
+                      problem_reason=(payload.reason or payload.note
+                                      if action == "report-problem" else payload.reason) or None)
     if action == "add-to-cart":
         # Be dalies užrakto: krepšelis rakina sandėlį ir PO (kaip PO paleidimas).
         part = order.fulfillment_parts.select_related("warehouse").filter(id=part_id).first()

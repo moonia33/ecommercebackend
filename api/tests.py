@@ -4007,6 +4007,9 @@ class OpsFulfillmentPartTests(TestCase):
         self._auth()
         oid = self._create_order([(self.variant_remote.id, 1)]).json()["id"]
         part = self._detail(oid)["fulfillment_parts"][0]
+        res = self._action(oid, part["id"], "report-problem", note="x" * 300)
+        self.assertEqual(res.status_code, 400)
+        self.assertIn("Problemos priežastis per ilgas", res.json()["detail"])
         res = self._action(oid, part["id"], "report-problem", reason="Out of stock at supplier")
         self.assertEqual(res.status_code, 200)
         self.assertEqual(res.json()["fulfillment_status"], "problem")
