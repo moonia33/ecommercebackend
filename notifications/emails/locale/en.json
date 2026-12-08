@@ -1,0 +1,107 @@
+{
+  "common": {
+    "view_order": "View order",
+    "track_order": "Track order",
+    "subtotal": "Items",
+    "shipping": "Shipping",
+    "free": "Free",
+    "total": "Total",
+    "discount": "Discount",
+    "delivery_address": "Delivery address",
+    "pickup_point": "Pickup point",
+    "tracking_number": "Tracking number",
+    "carrier": "Carrier",
+    "bank_title": "Payment details",
+    "bank_beneficiary": "Beneficiary",
+    "bank_iban": "Account no. (IBAN)",
+    "bank_bic": "BIC/SWIFT",
+    "bank_name": "Bank",
+    "bank_purpose": "Payment reference",
+    "bank_purpose_default": "Order {{ order_id }}",
+    "bank_amount": "Amount",
+    "signoff": "Kind regards,",
+    "team": "The Baltijos Žvynas team",
+    "questions": "Questions? Simply reply to this email{% if support_email %} or write to {{ support_email }}{% endif %}.",
+    "footer_note": "You received this email about your order or account at {{ site_name }}."
+  },
+  "auth_otp_code": {
+    "subject": "{{ code }} – your sign-in code",
+    "preheader": "The code is valid for {{ ttl_minutes }} min.",
+    "title": "Your sign-in code",
+    "intro": "Enter this code in the sign-in window:",
+    "ttl": "The code is valid for {{ ttl_minutes }} min.",
+    "ignore": "If you didn't request a code, you can ignore this email – no one can sign in to your account without it."
+  },
+  "order_paid": {
+    "subject": "Order #{{ order_id }} is paid",
+    "preheader": "Payment received – we're preparing your order.",
+    "title": "Thank you, payment received",
+    "intro": "We've received payment for order #{{ order_id }}.",
+    "next_physical": "We're now preparing your order and will email you again once it ships.",
+    "next_digital": "{% if gift_recipient_email %}The gift card code has been sent to {{ gift_recipient_email }}.{% else %}The gift card code has been sent in a separate email.{% endif %}"
+  },
+  "order_shipped": {
+    "subject": "Order #{{ order_id }} has shipped",
+    "preheader": "{% if is_partial %}Part of your order is on its way.{% else %}Your order is on its way.{% endif %}",
+    "title": "{% if is_partial %}Part of your order is on its way{% else %}Your order is on its way{% endif %}",
+    "intro": "{% if is_partial %}We've shipped part of order #{{ order_id }}. The remaining items will follow as soon as they're ready.{% else %}We've shipped order #{{ order_id }}.{% endif %}"
+  },
+  "order_arrived": {
+    "subject": "{% if at_pickup_point %}Order #{{ order_id }} is ready for pickup{% else %}Order #{{ order_id }} has been delivered{% endif %}",
+    "preheader": "{% if at_pickup_point %}Your parcel is ready for pickup.{% else %}Your parcel has been delivered.{% endif %}",
+    "title": "{% if at_pickup_point %}Your parcel is waiting{% else %}Your parcel has been delivered{% endif %}",
+    "intro": "{% if at_pickup_point %}The parcel for order #{{ order_id }} is waiting {% if pickup_point_name %}at the parcel locker “{{ pickup_point_name }}”{% else %}at the pickup point{% endif %}. The carrier will send you the pickup code.{% else %}The parcel for order #{{ order_id }} has been delivered. We hope you enjoy your purchase.{% endif %}"
+  },
+  "order_delayed": {
+    "subject": "Order #{{ order_id }} is delayed",
+    "preheader": "Some items will arrive later than planned.",
+    "title": "Your order is slightly delayed",
+    "intro": "We're sorry – some items in order #{{ order_id }} will reach us later than planned.",
+    "eta": "New estimated delivery: {{ eta }}",
+    "next": "We'll ship your order as soon as all items are ready. If you'd like to change or cancel it, simply reply to this email."
+  },
+  "order_surcharge": {
+    "subject": "Additional payment for order #{{ order_id }}",
+    "preheader": "Your order requires an additional payment.",
+    "title": "Additional payment",
+    "intro": "Order #{{ order_id }} requires an additional payment of {{ amount }}.",
+    "reason": "Reason: {{ reason }}",
+    "pay": "Pay now"
+  },
+  "return_instructions": {
+    "subject": "Return {{ return_number }} approved (order #{{ order_id }})",
+    "preheader": "How to send back your items.",
+    "title": "Return approved",
+    "intro": "We've approved return {{ return_number }} for order #{{ order_id }}. Items to return:",
+    "return_tracking": "Return tracking number",
+    "steps": "Pack the items so they won't be damaged in transit and send them within 14 days. Once we receive them, we'll check their condition and refund your money."
+  },
+  "invoice_issued": {
+    "subject": "{% if is_credit %}Credit note {{ invoice_number }}{% else %}Invoice {{ invoice_number }}{% endif %}",
+    "preheader": "Your invoice is attached (PDF).",
+    "title": "{% if is_credit %}Credit note{% else %}Invoice{% endif %}",
+    "intro": "Please find attached {% if is_credit %}credit note{% else %}invoice{% endif %} {{ invoice_number }} for order #{{ order_id }}.",
+    "number": "Number",
+    "date": "Date",
+    "total": "Amount"
+  },
+  "gift_card_issued": {
+    "subject": "Your gift card",
+    "preheader": "Your gift card code is inside.",
+    "title": "Gift card",
+    "intro": "Thank you for your purchase. Your gift card is ready – the code is below.",
+    "intro_gift": "You've received a {{ site_name }} gift card. The code is below.",
+    "amount": "Value",
+    "expires": "Valid until",
+    "how": "Enter the code at checkout – the card covers the full order amount or part of it. Any unused balance stays on the card.",
+    "shop": "Start shopping"
+  },
+  "catalog_back_in_stock": {
+    "subject": "Back in stock: {{ product_name }}",
+    "preheader": "An item you're watching is back in stock.",
+    "title": "Back in stock",
+    "intro": "An item you're watching is back in stock: {{ product_name }}.",
+    "note": "Quantities may be limited.",
+    "view_product": "View item"
+  }
+}

@@ -204,7 +204,7 @@ def _email_issued_cards(*, order, cards: list[GiftCard]) -> None:
     try:
         from notifications.services import send_templated_email
 
-        shop_url = (getattr(settings, "STOREFRONT_URL", "") or "").rstrip("/")
+        is_gift = bool((getattr(order, "gift_recipient_email", "") or "").strip())
         for card in cards:
             send_templated_email(
                 template_key="gift_card_issued",
@@ -214,12 +214,14 @@ def _email_issued_cards(*, order, cards: list[GiftCard]) -> None:
                 context={
                     "card_code": card.code,
                     "amount": f"{card.initial_amount} {card.currency}",
+                    "amount_gross": card.initial_amount,
+                    "currency": card.currency,
+                    "is_gift": is_gift,
                     "expires_at": (
                         card.expires_at.date().isoformat()
                         if card.expires_at else ""
                     ),
                     "order_id": order.id,
-                    "shop_url": shop_url,
                 },
             )
     except Exception:

@@ -4482,7 +4482,7 @@ class CustomerTrackingTests(TestCase):
         mail = self._emails("order_shipped").get()
         self.assertIn("TRK-S", mail.body_text)
         self.assertIn("GLS", mail.body_text)
-        self.assertIn("dalimis", mail.body_text)
+        self.assertIn("dalį užsakymo", mail.body_text)
 
         res = self._customer_order(oid)
         data = res.json()

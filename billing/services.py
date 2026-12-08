@@ -396,6 +396,7 @@ def send_invoice_email(invoice: Invoice) -> bool:
             "total_gross": (invoice.totals or {}).get("gross", ""),
             "currency": invoice.currency,
             "order_id": invoice.order_id,
+            "is_credit": invoice.kind == Invoice.Kind.CREDIT,
         },
         attachments=[attachment] if attachment else [],
     )

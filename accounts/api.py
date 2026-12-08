@@ -215,6 +215,7 @@ def otp_request(request, payload: OTPRequestIn):
         to_email=email,
         context={"code": code, "ttl_minutes": ttl},
         language_code=language_code,
+        shop=getattr(request, "shop", None),
     )
     if not result.ok:
         if getattr(settings, "DEBUG", False):
