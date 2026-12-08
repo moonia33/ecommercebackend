@@ -1073,6 +1073,10 @@ class Shipment(models.Model):
     label_generated_at = models.DateTimeField(null=True, blank=True)
 
     notes = models.TextField(blank=True, default="")
+    # Tiekėjas siunčia pats (supplier_our_label / supplier_own_carrier).
+    fulfillment_part = models.ForeignKey(
+        FulfillmentPart, null=True, blank=True,
+        on_delete=models.SET_NULL, related_name="shipments")
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, null=True, blank=True,
         on_delete=models.SET_NULL, related_name="created_shipments")
@@ -1106,6 +1110,53 @@ class Shipment(models.Model):
         ])
 
 
+class ShipmentLine(models.Model):
+    """Kurias užsakymo eilutes ir kiek vienetų veža siunta. Siunta be eilučių
+    (įprasta – viskas kartu) veža viską, ko neveža kitos siuntos."""
+
+    shipment = models.ForeignKey(Shipment, on_delete=models.CASCADE, related_name="lines")
+    order_line = models.ForeignKey(
+        OrderLine, on_delete=models.CASCADE, related_name="shipment_lines")
+    qty = models.PositiveIntegerField()
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["shipment", "order_line"],
+                                    name="uniq_shipment_line"),
+        ]
+
+    def __str__(self) -> str:
+        return f"shipment:{self.shipment_id} line:{self.order_line_id} x{self.qty}"
+
+
+def live_outbound_shipments(order: Order) -> list[Shipment]:
+    return list(
+        order.shipments.filter(kind=Shipment.Kind.OUTBOUND)
+        .exclude(status=Shipment.Status.CANCELLED)
+        .prefetch_related("lines")
+    )
+
+
+def unshipped_qty_by_line(order: Order, live: list[Shipment] | None = None) -> dict[int, int] | None:
+    """Neišsiųsti vienetai pagal eilutę. None – yra siunta be eilučių
+    (ji veža viską), t. y. užsakymas siunčiamas kaip vienas siuntinys."""
+    live = live_outbound_shipments(order) if live is None else live
+    if any(not s.lines.all() for s in live):
+        return None
+    shipped: dict[int, int] = {}
+    for s in live:
+        for sl in s.lines.all():
+            shipped[sl.order_line_id] = shipped.get(sl.order_line_id, 0) + int(sl.qty)
+    out: dict[int, int] = {}
+    lines = (order.lines.filter(fulfillment_part__isnull=False)
+             .exclude(fulfillment_part__status=FulfillmentPart.Status.CANCELLED))
+    for ln in lines:
+        left = int(ln.qty) - shipped.get(ln.id, 0)
+        if left > 0:
+            out[ln.id] = left
+    return out
+
+
 # Status progress order used to aggregate an order's delivery_status
 # across multiple outbound shipments.
 _SHIPMENT_PROGRESS = {
@@ -1122,6 +1173,18 @@ def aggregate_delivery_status(order: Order) -> str:
     Any in flight -> the least-advanced in-flight status (split shipments
     surface as the slowest parcel).
     """
+    live = live_outbound_shipments(order)
+    if live and unshipped_qty_by_line(order, live):
+        # Išsiųsta dalis: būsena rodo, ką dar reikia daryti su likusiomis prekėmis.
+        open_ = [s.status for s in live if s.fulfillment_part_id is None
+                 and s.status in {"pending", "packed", "error"}]
+        if open_:
+            return min(open_, key=lambda s: _SHIPMENT_PROGRESS.get(s, 0))
+        waiting = order.fulfillment_status in {
+            Order.FulfillmentStatus.TO_ORDER, Order.FulfillmentStatus.AWAITING_SUPPLIER,
+            Order.FulfillmentStatus.PROBLEM}
+        return (Order.DeliveryStatus.AWAITING_STOCK if waiting
+                else Order.DeliveryStatus.PENDING)
     statuses = list(
         order.shipments.filter(kind=Shipment.Kind.OUTBOUND)
         .values_list("status", flat=True)
