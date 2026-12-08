@@ -14,7 +14,7 @@ from decimal import Decimal
 from urllib.parse import quote
 
 from django.db import transaction
-from django.db.models import Prefetch
+from django.db.models import F, Prefetch
 from django.utils import timezone
 
 from catalog.models import InventoryAdjustment, InventoryItem, Variant, Warehouse
@@ -408,10 +408,14 @@ def sync_part_from_sent_po(part: FulfillmentPart, *, user=None) -> None:
     if part.status != PartStatus.TO_ORDER or part.route not in ff.SUPPLIER_ROUTES:
         return
     po = (PurchaseOrder.objects
-          .filter(status__in=SENT_STATUSES, lines__demands__order_line__fulfillment_part=part)
+          .filter(status__in=SENT_STATUSES, lines__demands__order_line__fulfillment_part=part,
+                  lines__demands__qty__gt=F("lines__demands__qty_received"))
           .order_by("-id").first())
     if po is None or _uncovered_by_sent(part) > 0:
         return
+    if po.expected_date is None and part.expected_date is not None:
+        part.expected_date = None
+        part.save(update_fields=["expected_date"])
     ff.mark_ordered(part, user=user, supplier_reference=po.supplier_reference or po.number,
                     expected_date=po.expected_date, note=f"PO {po.number}")
 
