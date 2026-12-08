@@ -56,8 +56,9 @@ class _Snapshot:
             if s.kind == Shipment.Kind.OUTBOUND and s.status != Shipment.Status.CANCELLED
         ]
         self.part_by_id = {p.id: p for p in self.parts}
+        far = timezone.now() + timedelta(days=36500)
         lineless = sorted((x for x in self.shipments if not list(x.lines.all())),
-                          key=lambda x: (x.status not in DISPATCHED, x.id))
+                          key=lambda x: (x.status not in DISPATCHED, x.dispatched_at or far, x.id))
         self.primary_lineless_id = lineless[0].id if lineless else None
 
     def carried_qty(self, shipment: Shipment) -> dict[int, int]:
