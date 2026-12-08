@@ -185,6 +185,10 @@ def send_return_instructions(ret: ReturnRequest) -> bool:
             "return_number": ret.number,
             "order_id": order.id,
             "lines": lines_text,
+            "return_lines": [
+                {"name": rl.order_line.name or rl.order_line.sku, "qty": rl.qty}
+                for rl in ret.lines.select_related("order_line").all()
+            ],
             "tracking_number": (
                 ret.shipment.tracking_number if ret.shipment_id else ""),
         },

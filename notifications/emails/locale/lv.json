@@ -1,0 +1,107 @@
+{
+  "common": {
+    "view_order": "Skatīt pasūtījumu",
+    "track_order": "Sekot pasūtījumam",
+    "subtotal": "Preces",
+    "shipping": "Piegāde",
+    "free": "Bez maksas",
+    "total": "Kopā",
+    "discount": "Atlaide",
+    "delivery_address": "Piegādes adrese",
+    "pickup_point": "Saņemšanas vieta",
+    "tracking_number": "Sūtījuma numurs",
+    "carrier": "Pārvadātājs",
+    "bank_title": "Maksājuma rekvizīti",
+    "bank_beneficiary": "Saņēmējs",
+    "bank_iban": "Konta nr. (IBAN)",
+    "bank_bic": "BIC/SWIFT",
+    "bank_name": "Banka",
+    "bank_purpose": "Maksājuma mērķis",
+    "bank_purpose_default": "Pasūtījums {{ order_id }}",
+    "bank_amount": "Summa",
+    "signoff": "Ar cieņu,",
+    "team": "Baltijos Žvynas komanda",
+    "questions": "Radušies jautājumi? Vienkārši atbildiet uz šo e-pastu{% if support_email %} vai rakstiet uz {{ support_email }}{% endif %}.",
+    "footer_note": "Jūs saņēmāt šo e-pastu saistībā ar savu pasūtījumu vai kontu {{ site_name }} veikalā."
+  },
+  "auth_otp_code": {
+    "subject": "{{ code }} – pieteikšanās kods",
+    "preheader": "Kods ir derīgs {{ ttl_minutes }} min.",
+    "title": "Pieteikšanās kods",
+    "intro": "Ievadiet šo kodu pieteikšanās logā:",
+    "ttl": "Kods ir derīgs {{ ttl_minutes }} min.",
+    "ignore": "Ja kodu nepieprasījāt, šo e-pastu varat ignorēt – bez koda neviens nevarēs piekļūt jūsu kontam."
+  },
+  "order_paid": {
+    "subject": "Pasūtījums #{{ order_id }} ir apmaksāts",
+    "preheader": "Maksājums saņemts – pasūtījumu jau gatavojam.",
+    "title": "Paldies, maksājums saņemts",
+    "intro": "Esam saņēmuši maksājumu par pasūtījumu #{{ order_id }}.",
+    "next_physical": "Sākam gatavot jūsu pasūtījumu. Kad to nosūtīsim, informēsim atsevišķā e-pastā.",
+    "next_digital": "{% if gift_recipient_email %}Dāvanu kartes kodu nosūtījām saņēmējam {{ gift_recipient_email }}.{% else %}Dāvanu kartes kodu nosūtījām atsevišķā e-pastā.{% endif %}"
+  },
+  "order_shipped": {
+    "subject": "Pasūtījums #{{ order_id }} ir nosūtīts",
+    "preheader": "{% if is_partial %}Daļa pasūtījuma jau ir ceļā.{% else %}Jūsu pasūtījums jau ir ceļā.{% endif %}",
+    "title": "{% if is_partial %}Daļa pasūtījuma ir ceļā{% else %}Pasūtījums ir ceļā{% endif %}",
+    "intro": "{% if is_partial %}Nosūtījām daļu pasūtījuma #{{ order_id }} preču. Pārējās nosūtīsim, tiklīdz tās būs gatavas.{% else %}Nosūtījām pasūtījumu #{{ order_id }}.{% endif %}"
+  },
+  "order_arrived": {
+    "subject": "{% if at_pickup_point %}Pasūtījuma #{{ order_id }} sūtījums gaida saņemšanu{% else %}Pasūtījuma #{{ order_id }} sūtījums ir piegādāts{% endif %}",
+    "preheader": "{% if at_pickup_point %}Sūtījumu jau varat saņemt.{% else %}Sūtījums ir piegādāts.{% endif %}",
+    "title": "{% if at_pickup_point %}Sūtījums jūs gaida{% else %}Sūtījums ir piegādāts{% endif %}",
+    "intro": "{% if at_pickup_point %}Pasūtījuma #{{ order_id }} sūtījums gaida {% if pickup_point_name %}pakomātā „{{ pickup_point_name }}”{% else %}saņemšanas vietā{% endif %}. Saņemšanas kodu atsūtīs pārvadātājs.{% else %}Pasūtījuma #{{ order_id }} sūtījums ir piegādāts. Ceram, ka pirkums jums patiks.{% endif %}"
+  },
+  "order_delayed": {
+    "subject": "Pasūtījums #{{ order_id }} kavējas",
+    "preheader": "Daļa preču ieradīsies vēlāk, nekā plānojām.",
+    "title": "Pasūtījums nedaudz kavējas",
+    "intro": "Atvainojamies – daļa pasūtījuma #{{ order_id }} preču pie mums ieradīsies vēlāk, nekā plānojām.",
+    "eta": "Jaunais paredzamais piegādes datums: {{ eta }}",
+    "next": "Pasūtījumu nosūtīsim, tiklīdz visas preces būs gatavas. Ja vēlaties to mainīt vai atcelt, atbildiet uz šo e-pastu."
+  },
+  "order_surcharge": {
+    "subject": "Papildu maksājums pasūtījumam #{{ order_id }}",
+    "preheader": "Pasūtījumam nepieciešams papildu maksājums.",
+    "title": "Papildu maksājums",
+    "intro": "Pasūtījumam #{{ order_id }} nepieciešams papildu maksājums – {{ amount }}.",
+    "reason": "Iemesls: {{ reason }}",
+    "pay": "Apmaksāt"
+  },
+  "return_instructions": {
+    "subject": "Atgriešana {{ return_number }} apstiprināta (pasūtījums #{{ order_id }})",
+    "preheader": "Kā nosūtīt atgriežamās preces.",
+    "title": "Atgriešana apstiprināta",
+    "intro": "Apstiprinājām atgriešanu {{ return_number }} pasūtījumam #{{ order_id }}. Atgriežamās preces:",
+    "return_tracking": "Atgriešanas sūtījuma numurs",
+    "steps": "Iepakojiet preces tā, lai tās netiktu bojātas transportēšanas laikā, un nosūtiet tās 14 dienu laikā. Saņēmuši preces, pārbaudīsim to stāvokli un atmaksāsim naudu."
+  },
+  "invoice_issued": {
+    "subject": "{% if is_credit %}Kredītrēķins {{ invoice_number }}{% else %}Rēķins {{ invoice_number }}{% endif %}",
+    "preheader": "Rēķins pievienots e-pastam (PDF).",
+    "title": "{% if is_credit %}Kredītrēķins{% else %}Rēķins{% endif %}",
+    "intro": "Pielikumā nosūtām {% if is_credit %}kredītrēķinu{% else %}rēķinu{% endif %} {{ invoice_number }} pasūtījumam #{{ order_id }}.",
+    "number": "Numurs",
+    "date": "Datums",
+    "total": "Summa"
+  },
+  "gift_card_issued": {
+    "subject": "Jūsu dāvanu karte",
+    "preheader": "Dāvanu kartes kods – e-pastā.",
+    "title": "Dāvanu karte",
+    "intro": "Paldies par pirkumu. Dāvanu karte ir gatava – kods zemāk.",
+    "intro_gift": "Jums ir uzdāvināta {{ site_name }} dāvanu karte. Kods zemāk.",
+    "amount": "Vērtība",
+    "expires": "Derīga līdz",
+    "how": "Ievadiet kodu, norēķinoties – karte segs visu pasūtījuma summu vai tās daļu. Neizmantotais atlikums paliek kartē.",
+    "shop": "Iepirkties"
+  },
+  "catalog_back_in_stock": {
+    "subject": "Atkal pieejams: {{ product_name }}",
+    "preheader": "Prece, kurai sekojāt, atkal ir pieejama.",
+    "title": "Atkal pieejams",
+    "intro": "Prece, kurai sekojāt, atkal ir pieejama: {{ product_name }}.",
+    "note": "Daudzums var būt ierobežots.",
+    "view_product": "Skatīt preci"
+  }
+}

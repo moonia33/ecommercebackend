@@ -19,6 +19,7 @@ Ilgalaikei plėtrai paruošta e-commerce platforma su multi-shop, daugiašaliu t
 - Enrichment (tekstas → feature'ai): `docs/enrichment.md`
 - Paieška (Typesense): `docs/search.md`
 - CMS: blogas, Tiptap JSON turinys, ops CRUD API, storefront `/patarimai`: `docs/blog_cms.md`
+- Klientų laiškai (email-as-code, LT/LV/PL/EN, maketas, nustatymai): `docs/customer_emails.md`
 
 ## GitHub naudojimas (komandai)
 

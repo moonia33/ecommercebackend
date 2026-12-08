@@ -359,6 +359,7 @@ def resolve_refund(*, surcharge: Surcharge, user=None) -> Surcharge:
 
 def send_surcharge_email(*, surcharge: Surcharge,
                          language_code: str | None = None) -> bool:
+    from notifications.emails.order import bank_transfer_details
     from notifications.services import send_templated_email
 
     order = surcharge.order
@@ -366,6 +367,13 @@ def send_surcharge_email(*, surcharge: Surcharge,
         "order_id": order.id,
         "surcharge_id": surcharge.id,
         "amount": f"{surcharge.amount_gross} {surcharge.currency}",
+        "amount_gross": surcharge.amount_gross,
+        "currency": surcharge.currency,
+        "bank": (
+            bank_transfer_details(order, amount=surcharge.amount_gross)
+            if surcharge.method == Surcharge.Method.BANK_TRANSFER
+            else None
+        ),
         "reason": surcharge.reason,
         "payment_url": surcharge.payment_url,
         "bank_instructions": (

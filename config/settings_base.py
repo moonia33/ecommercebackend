@@ -187,6 +187,15 @@ EMAIL_HOST_PASSWORD = env("EMAIL_HOST_PASSWORD", default=env(
 DEFAULT_FROM_EMAIL = env("DEFAULT_FROM_EMAIL", default=env(
     "DJANGO_DEFAULT_FROM_EMAIL", default=""))
 
+# Klientų laiškai (notifications/emails): atsakymai keliauja į pagalbą,
+# nuorodos – į kalbos domeną ("lt=https://...,lv=https://...").
+EMAIL_REPLY_TO = env("EMAIL_REPLY_TO", default="")
+EMAIL_SUPPORT_ADDRESS = env("EMAIL_SUPPORT_ADDRESS", default="")
+EMAIL_LOGO_URL = env("EMAIL_LOGO_URL", default="")
+SITE_NAME = env("SITE_NAME", default="")
+STOREFRONT_URL = env("STOREFRONT_URL", default="")
+STOREFRONT_URLS = env.dict("STOREFRONT_URLS", default={})
+
 # OpenAI Images API — kategorijų ikonų/hero generavimas
 # (catalog.management.commands.generate_category_images).
 OPENAI_API_KEY = env("OPENAI_API_KEY", default="")
