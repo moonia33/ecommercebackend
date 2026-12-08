@@ -5,7 +5,7 @@ from __future__ import annotations
 from ninja import Query, Schema
 from ninja.errors import HttpError
 
-from checkout.models import ReturnLine, ReturnRequest
+from checkout.models import ReturnLine, ReturnRequest, Shipment
 from checkout.returns import (
     create_return,
     create_return_shipment,
@@ -20,6 +20,7 @@ from checkout.returns import (
 
 from .shared import (
     _auth,
+    _check_max_length,
     _ensure_shop_context_if_strict,
     _get_order_for_ops,
     _request_shop_id,
@@ -238,6 +239,8 @@ def ops_return_shipment(request, return_id: int, payload: OpsReturnShipmentIn):
     _ensure_shop_context_if_strict(request)
     user = _require_ops_user(request)
     ret = _return_for_ops(request, return_id)
+    _check_max_length(Shipment, carrier_code=payload.carrier_code,
+                      tracking_number=payload.tracking_number)
     try:
         create_return_shipment(
             ret,

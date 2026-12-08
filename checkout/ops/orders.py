@@ -479,6 +479,7 @@ def ops_update_order_supplier(request, order_id: int,
     user = _require_ops_user(request)
     order = _get_order_for_ops(order_id, shop_id=_request_shop_id(request))
 
+    _check_max_length(Order, supplier_reference=payload.supplier_reference)
     changed: list[str] = []
     status = None
     if payload.supplier_reservation_status is not None:
@@ -1321,6 +1322,11 @@ def ops_fulfillment_part_action(request, order_id: int, part_id: int, action: st
     if action not in _PART_ACTIONS:
         raise HttpError(400, f"Invalid action '{action}'")
     order = _get_order_for_ops(order_id, shop_id=_request_shop_id(request))
+    _check_max_length(Shipment, tracking_number=payload.tracking_number,
+                      carrier_code=payload.carrier_code)
+    _check_max_length(FulfillmentPart, supplier_reference=payload.supplier_reference,
+                      problem_reason=(payload.reason or payload.note
+                                      if action == "report-problem" else payload.reason) or None)
     if action == "add-to-cart":
         # Be dalies užrakto: krepšelis rakina sandėlį ir PO (kaip PO paleidimas).
         part = order.fulfillment_parts.select_related("warehouse").filter(id=part_id).first()

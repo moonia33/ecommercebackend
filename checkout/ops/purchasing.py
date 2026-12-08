@@ -372,6 +372,7 @@ def ops_purchase_order_create(request, payload: OpsPOCreateIn):
     wh = Warehouse.objects.filter(id=payload.warehouse_id).first()
     if wh is None:
         raise HttpError(404, "Warehouse not found")
+    _check_max_length(PurchaseOrder, supplier_reference=payload.supplier_reference)
     lines = None
     if payload.lines is not None:
         lines = [pur.LineInput(variant_id=li.variant_id, qty=li.qty, unit_cost_eur=li.unit_cost_eur)
@@ -391,6 +392,7 @@ def ops_purchase_order_detail(request, po_id: int):
 @router.patch("/purchase-orders/{po_id}", response=OpsPOOut, auth=_auth)
 def ops_purchase_order_update(request, po_id: int, payload: OpsPOUpdateIn):
     user = _ops(request)
+    _check_max_length(PurchaseOrder, supplier_reference=payload.supplier_reference)
     po = _get_po(po_id)
     _run(pur.update_purchase_order, po, user=user, supplier_reference=payload.supplier_reference,
          expected_date=payload.expected_date, clear_expected_date=payload.clear_expected_date,
@@ -429,6 +431,8 @@ def ops_purchase_order_action(request, po_id: int, action: str,
     if action not in _PO_ACTIONS:
         raise HttpError(400, f"Unknown action: {action}")
     po = _get_po(po_id)
+    if action == "mark-ordered" and payload:
+        _check_max_length(PurchaseOrder, supplier_reference=payload.supplier_reference)
     if action == "mark-ordered":
         _run(pur.mark_ordered, po, user=user,
              supplier_reference=payload.supplier_reference if payload else None,
