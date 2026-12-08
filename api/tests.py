@@ -4050,6 +4050,8 @@ class OpsFulfillmentPartTests(TestCase):
         self.assertEqual(detail["tracking_number"], "TRK-1")
 
     def test_order_mark_shipped_skips_units_not_received(self):
+        from checkout.models import Shipment
+
         self._auth()
         oid = self._create_order([(self.variant.id, 2), (self.variant_remote.id, 2)]).json()["id"]
         local = self._line_ids(self._detail(oid))["own_stock"]
@@ -4063,6 +4065,10 @@ class OpsFulfillmentPartTests(TestCase):
         self.assertEqual([(ln["order_line_id"], ln["qty"]) for ln in last["lines"]], [(local, 1)])
         self.assertEqual(detail["delivery_status"], "awaiting_stock")
         self.assertEqual(self._queues()["shipped"], 0)
+        Shipment.objects.filter(id=last["id"]).update(status="delivered")
+        res = self.client.post(f"/api/v1/ops/shipments/{oid}/mark-shipped", HTTP_HOST="ops.local")
+        self.assertEqual(res.status_code, 409, res.content[:300])
+        self.assertEqual(Shipment.objects.get(id=last["id"]).status, "delivered")
 
     def test_supplier_label_config_error_is_readable(self):
         from unittest import mock

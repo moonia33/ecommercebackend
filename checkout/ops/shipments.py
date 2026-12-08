@@ -333,6 +333,9 @@ def ops_mark_shipment_shipped(request, order_id: int):
     user = _require_ops_user(request)
     order = _get_order_for_ops(order_id, shop_id=_request_shop_id(request))
     shipment = _get_or_create_primary_shipment(order, user=user)
+    if shipment.lines.exists() and shipment.status not in {
+            Shipment.Status.PENDING, Shipment.Status.PACKED}:
+        raise HttpError(409, "Nėra paruoštų prekių, kurias galima išsiųsti dabar")
     shipment.status = Shipment.Status.PICKED_UP
     shipment.save(update_fields=["status", "updated_at"])
     shipment.apply_to_order_projection()
