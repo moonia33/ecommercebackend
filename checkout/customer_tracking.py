@@ -56,13 +56,19 @@ class _Snapshot:
             if s.kind == Shipment.Kind.OUTBOUND and s.status != Shipment.Status.CANCELLED
         ]
         self.part_by_id = {p.id: p for p in self.parts}
+        lineless = sorted((x for x in self.shipments if not list(x.lines.all())),
+                          key=lambda x: (x.status not in DISPATCHED, x.id))
+        self.primary_lineless_id = lineless[0].id if lineless else None
 
     def carried_qty(self, shipment: Shipment) -> dict[int, int]:
-        """Kiek kiekvienos eilutės vienetų veža siunta. Siunta be eilučių veža
-        viską, ko neveža kitos (su eilutėmis)."""
+        """Kiek kiekvienos eilutės vienetų veža siunta. Siuntos be eilučių
+        (papildomos pakuotės) kartu veža viską, ko neveža siuntos su eilutėmis –
+        likutis priskiriamas vienai iš jų (pirmai išvykusiai)."""
         own = list(shipment.lines.all())
         if own:
             return {sl.order_line_id: int(sl.qty) for sl in own}
+        if shipment.id != self.primary_lineless_id:
+            return {}
         others: dict[int, int] = {}
         for s in self.shipments:
             if s.id == shipment.id:
@@ -257,6 +263,9 @@ def _timeline(snap: _Snapshot, stage: str) -> list[dict]:
 
 def _order_url(order: Order) -> str:
     shop_url = (getattr(settings, "STOREFRONT_URL", "") or "").rstrip("/")
+    domain = (getattr(getattr(order, "shop", None), "primary_domain", "") or "").strip().rstrip("/")
+    if not shop_url and domain:
+        shop_url = domain if "://" in domain else f"https://{domain}"
     return f"{shop_url}/paskyra/uzsakymai/{order.id}"
 
 

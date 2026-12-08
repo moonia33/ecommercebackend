@@ -128,7 +128,7 @@ def forward(apps, schema_editor):
 def backward(apps, schema_editor):
     apps.get_model("django_celery_beat", "PeriodicTask").objects.filter(
         name="checkout.notify_order_delays").delete()
-    apps.get_model("notifications", "EmailTemplate").objects.filter(key__in=list(T)).delete()
+    # Laiškų šablonai paliekami – juos admine galėjo pakeisti.
 
 
 

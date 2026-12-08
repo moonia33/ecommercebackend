@@ -4461,6 +4461,22 @@ class CustomerTrackingTests(TestCase):
         self.assertNotIn(b"Supplier X", res.content)
         self.assertNotIn(b"suppx", res.content)
 
+    def test_extra_parcels_without_lines_do_not_double_count(self):
+        from checkout.customer_tracking import _order_url, build_customer_tracking
+        from checkout.models import Order, Shipment
+
+        self._auth()
+        oid = self._create_order([(self.variant.id, 2)]).json()["id"]
+        order = Order.objects.get(id=oid)
+        for trk in ("P1", "P2"):
+            Shipment.objects.create(order=order, kind=Shipment.Kind.OUTBOUND,
+                                    status=Shipment.Status.IN_TRANSIT, tracking_number=trk)
+        data = build_customer_tracking(Order.objects.get(id=oid), "lt")
+        self.assertEqual(data["progress"]["items_shipped"], 2)
+        self.assertEqual([sum(i["qty"] for i in sh["items"]) for sh in data["shipments"]], [2, 0])
+        self.assertEqual(data["customer_stage"], "shipped")
+        self.assertEqual(_order_url(order), f"https://ops.local/paskyra/uzsakymai/{oid}")
+
     def test_shipped_and_arrival_emails_sent_once(self):
         from checkout.models import Shipment
 
