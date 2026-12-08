@@ -67,12 +67,14 @@ def _subscribe(email: str, *, user=None, source: str = "") -> NewsletterSubscrib
     return sub
 
 
-def _unsubscribe(email: str) -> None:
+def _unsubscribe(email: str) -> bool:
     sub = NewsletterSubscriber.objects.filter(email=email).first()
     if sub is not None and sub.is_active:
         sub.is_active = False
         sub.unsubscribed_at = timezone.now()
         sub.save(update_fields=["is_active", "unsubscribed_at", "updated_at"])
+        return True
+    return False
 
 
 def _plunk_signup(request, email: str, user) -> None:
@@ -100,8 +102,10 @@ def subscribe(request, payload: SubscribeIn):
 @router.post("/unsubscribe", response=StatusOut)
 def unsubscribe(request, payload: SubscribeIn):
     email = _norm_email(payload.email)
-    _unsubscribe(email)
-    _plunk_unsubscribe(request, email)
+    # Viešas endpoint'as be autentifikacijos: į Plunk (bendras su PrestaShop
+    # sąrašas) perduodama tik šioje parduotuvėje prenumeravusio adreso atsisakymas.
+    if _unsubscribe(email):
+        _plunk_unsubscribe(request, email)
     return {"subscribed": False, "email": email}
 
 

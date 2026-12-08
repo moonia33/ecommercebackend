@@ -147,3 +147,9 @@ class PlunkEventTests(TestCase):
         ev = PlunkEvent.objects.get()
         self.assertEqual(ev.status, PlunkEvent.Status.PENDING)
         self.assertIn("down", ev.last_error)
+
+    def test_public_unsubscribe_unknown_email_not_forwarded(self):
+        with self.captureOnCommitCallbacks(execute=True):
+            Client().post("/api/v1/newsletter/unsubscribe", data={"email": "stranger@example.com"},
+                          content_type="application/json", HTTP_HOST="ops.local")
+        self.assertFalse(PlunkEvent.objects.exists())
