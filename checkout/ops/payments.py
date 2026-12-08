@@ -33,20 +33,7 @@ def ops_list_payments(
 
     total_count = qs.count()
     rows = list(qs.order_by("-created_at", "-id")[offset : offset + page_size])
-    out = [
-        OpsPaymentOut(
-            id=int(pi.id),
-            order_id=int(pi.order_id),
-            provider=(pi.provider or ""),
-            status=(pi.status or ""),
-            amount_gross=str(pi.amount_gross),
-            currency=(pi.currency or ""),
-            external_id=(pi.external_id or ""),
-            created_at=_to_iso(pi.created_at),
-            updated_at=_to_iso(pi.updated_at),
-        )
-        for pi in rows
-    ]
+    out = [ops_payment_out(pi) for pi in rows]
     return OpsPaymentListOut(page=page, page_size=page_size, total_count=total_count, results=out)
 
 
@@ -63,17 +50,7 @@ def ops_payment_detail(request, payment_id: int):
     pi = qs.first()
     if pi is None:
         raise HttpError(404, "Payment not found")
-    return OpsPaymentOut(
-        id=int(pi.id),
-        order_id=int(pi.order_id),
-        provider=(pi.provider or ""),
-        status=(pi.status or ""),
-        amount_gross=str(pi.amount_gross),
-        currency=(pi.currency or ""),
-        external_id=(pi.external_id or ""),
-        created_at=_to_iso(pi.created_at),
-        updated_at=_to_iso(pi.updated_at),
-    )
+    return ops_payment_out(pi)
 
 
 @router.post("/payments/{payment_id}/reconcile", response=OpsActionResultOut, auth=_auth)

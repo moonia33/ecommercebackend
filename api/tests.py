@@ -322,6 +322,15 @@ class OpsOrderSearchTests(TestCase):
         self.assertEqual(list_payments.status_code, 200)
         self.assertGreaterEqual(list_payments.json()["total_count"], 1)
 
+        self.payment.raw_response = {"last_webhook": {
+            "paymentProviderName": "Swedbank", "senderIban": "LT123"}}
+        self.payment.save(update_fields=["raw_response"])
+        detail = self.client.get(
+            f"/api/v1/ops/payments/{self.payment.id}", HTTP_HOST="ops.local").json()
+        self.assertEqual(detail["bank_name"], "Swedbank")
+        self.assertEqual(detail["payer_iban"], "LT123")
+        self.assertTrue(detail["provider_label"])
+
         mark_paid = self.client.post(
             f"/api/v1/ops/payments/{self.payment.id}/mark-paid",
             data={"note": "manual paid"},
