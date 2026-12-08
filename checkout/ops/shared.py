@@ -4,6 +4,7 @@ from datetime import date
 from decimal import Decimal
 
 from django.conf import settings
+from django.core.files.base import ContentFile
 from django.contrib.auth import get_user_model
 from django.db import transaction
 from django.db.models import (Count, Exists, F, IntegerField, Max, OuterRef, Prefetch, Q,
@@ -1777,6 +1778,8 @@ def _get_or_create_primary_shipment(order: Order, *, user=None) -> Shipment:
         shipment = ours.filter(status__in=[Shipment.Status.PENDING, Shipment.Status.PACKED]).first()
         if shipment is None and not remaining:
             shipment = ours.first()
+            if shipment is None:
+                raise HttpError(409, "Nėra prekių, kurias galima išsiųsti mūsų siunta")
         if shipment is None:
             shipment = Shipment.objects.create(
                 order=order, kind=Shipment.Kind.OUTBOUND, status=Shipment.Status.PENDING,
@@ -1953,6 +1956,22 @@ def _fork_labelled_shipment(shipment: Shipment, *, user=None) -> Shipment:
 
 
 def _generate_shipment_label(shipment: Shipment, *, user) -> Shipment:
+    if (shipment.label_generated_at and shipment.lines.exists()
+            and shipment.status not in {Shipment.Status.PENDING, Shipment.Status.PACKED}):
+        # Išvykusios siuntos su eilutėmis kopija dvigubintų išsiųstus kiekius.
+        raise HttpError(409, "Siunta jau išvyko – naujos etiketės jai generuoti negalima")
+    from dpd.labels import DpdLabelConfigError
+    from unisend.labels import UnisendLabelConfigError
+
+    try:
+        return _generate_shipment_label_inner(shipment, user=user)
+    except (DpdLabelConfigError, UnisendLabelConfigError) as e:
+        raise HttpError(400, f"Etiketės sugeneruoti nepavyko: {e}")
+    except RuntimeError as e:
+        raise HttpError(502, f"Etiketės sugeneruoti nepavyko: {e}")
+
+
+def _generate_shipment_label_inner(shipment: Shipment, *, user) -> Shipment:
     if shipment.label_generated_at:
         shipment = _fork_labelled_shipment(shipment, user=user)
     order = shipment.order
@@ -1973,16 +1992,19 @@ def _generate_shipment_label(shipment: Shipment, *, user) -> Shipment:
             order.carrier_shipment_id = ""
             order.tracking_number = ""
         # Unisend writes tracking/label to the order — mirror onto the shipment.
-        generate_label_pdf_for_order(order, store_on_order=False)
+        pdf = generate_label_pdf_for_order(order, store_on_order=False)
         if order.tracking_number and not shipment.tracking_number:
             shipment.tracking_number = order.tracking_number
+        if pdf:
+            shipment.shipping_label_pdf.save(
+                f"unisend_label_10x15_shipment_{shipment.id}.pdf", ContentFile(pdf), save=False)
         shipment.carrier_code = order.carrier_code or "unisend"
         shipment.carrier_shipment_id = order.carrier_shipment_id or ""
         shipment.status = "packed"
         shipment.label_generated_at = timezone.now()
         shipment.save(update_fields=[
             "tracking_number", "carrier_code", "carrier_shipment_id",
-            "status", "label_generated_at", "updated_at",
+            "status", "label_generated_at", "shipping_label_pdf", "updated_at",
         ])
         shipment.apply_to_order_projection()
     else:

@@ -685,6 +685,11 @@ def ops_update_order_line(request, order_id: int, line_id: int,
     new_qty = payload.qty if payload.qty is not None else int(line.qty)
     if new_qty < 0:
         raise HttpError(400, "qty must be >= 0")
+    shipped_qty = sum(
+        int(sl.qty) for sl in line.shipment_lines.exclude(
+            shipment__status=Shipment.Status.CANCELLED))
+    if new_qty < shipped_qty:
+        raise HttpError(409, f"Jau išsiųsta {shipped_qty} vnt. – mažiau palikti negalima")
 
     new_unit_net = None
     old_unit_gross = Decimal(line.unit_gross or 0)

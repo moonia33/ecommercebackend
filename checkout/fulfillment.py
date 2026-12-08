@@ -523,11 +523,12 @@ def shippable_qty_by_line(order: Order) -> dict[int, int]:
         return {}
     out: dict[int, int] = {}
     parts = (order.fulfillment_parts.exclude(status__in=[Status.CANCELLED, Status.SHIPPED])
-             .exclude(route__in=DIRECT_ROUTES).prefetch_related("lines"))
+             .exclude(route__in=DIRECT_ROUTES)
+             .prefetch_related("lines", "lines__inventory_allocations"))
     for part in parts:
         for ln in part.lines.all():
-            have = int(ln.qty) if part.route == Route.OWN_STOCK else min(
-                int(ln.qty_received), int(ln.qty))
+            got = _allocated_qty(ln) if part.route == Route.OWN_STOCK else int(ln.qty_received)
+            have = min(got, int(ln.qty))
             shipped = int(ln.qty) - unshipped.get(ln.id, 0)
             left = min(have - shipped, unshipped.get(ln.id, 0))
             if left > 0:
@@ -536,11 +537,8 @@ def shippable_qty_by_line(order: Order) -> dict[int, int]:
 
 
 def remaining_lines_for_shipment(order: Order) -> dict[int, int]:
-    """Visi dar neišsiųsti (ne tiekėjo siunčiami) vienetai – kitai mūsų siuntai."""
-    unshipped = unshipped_qty_by_line(order) or {}
-    direct = set(OrderLine.objects.filter(
-        order=order, fulfillment_part__route__in=DIRECT_ROUTES).values_list("id", flat=True))
-    return {lid: q for lid, q in unshipped.items() if lid not in direct}
+    """Jau turimi, dar neišsiųsti (ne tiekėjo siunčiami) vienetai – kitai mūsų siuntai."""
+    return shippable_qty_by_line(order)
 
 
 @transaction.atomic

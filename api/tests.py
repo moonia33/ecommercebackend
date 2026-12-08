@@ -4037,6 +4037,48 @@ class OpsFulfillmentPartTests(TestCase):
         self.assertEqual(q["shipped"], 1)
         self.assertEqual(q["ready_to_pack"], 0)
 
+    def test_order_mark_shipped_after_supplier_shipped_everything(self):
+        self._auth()
+        oid = self._create_order([(self.variant_remote.id, 1)]).json()["id"]
+        part = self._detail(oid)["fulfillment_parts"][0]
+        self._action(oid, part["id"], "set-route", route="supplier_own_carrier")
+        self._action(oid, part["id"], "mark-shipped", tracking_number="TRK-1")
+        res = self.client.post(f"/api/v1/ops/shipments/{oid}/mark-shipped", HTTP_HOST="ops.local")
+        self.assertEqual(res.status_code, 409, res.content[:300])
+        detail = self._detail(oid)
+        self.assertEqual(len(detail["shipments"]), 1)
+        self.assertEqual(detail["tracking_number"], "TRK-1")
+
+    def test_order_mark_shipped_skips_units_not_received(self):
+        self._auth()
+        oid = self._create_order([(self.variant.id, 2), (self.variant_remote.id, 2)]).json()["id"]
+        local = self._line_ids(self._detail(oid))["own_stock"]
+        sid = self._partial(oid, [(local, 1)]).json()["id"]
+        self.client.patch(f"/api/v1/ops/shipments/{sid}", data={"status": "picked_up"},
+                          content_type="application/json", HTTP_HOST="ops.local")
+        res = self.client.post(f"/api/v1/ops/shipments/{oid}/mark-shipped", HTTP_HOST="ops.local")
+        self.assertEqual(res.status_code, 200, res.content[:300])
+        detail = self._detail(oid)
+        last = max(detail["shipments"], key=lambda s: s["id"])
+        self.assertEqual([(ln["order_line_id"], ln["qty"]) for ln in last["lines"]], [(local, 1)])
+        self.assertEqual(detail["delivery_status"], "awaiting_stock")
+        self.assertEqual(self._queues()["shipped"], 0)
+
+    def test_supplier_label_config_error_is_readable(self):
+        from unittest import mock
+
+        from dpd.labels import DpdLabelConfigError
+
+        self._auth()
+        oid = self._create_order([(self.variant_remote.id, 1)]).json()["id"]
+        part = self._detail(oid)["fulfillment_parts"][0]
+        self._action(oid, part["id"], "set-route", route="supplier_our_label")
+        with mock.patch("dpd.labels.generate_a6_label_pdf_for_order",
+                        side_effect=DpdLabelConfigError("Trūksta konfigūracijos: DPD_SENDER_NAME")):
+            res = self._action(oid, part["id"], "supplier-label")
+        self.assertEqual(res.status_code, 400, res.content[:300])
+        self.assertIn("DPD_SENDER_NAME", res.json()["detail"])
+
     def test_mixed_order_supplier_direct_then_our_parcel(self):
         self._auth()
         oid = self._create_order([(self.variant.id, 1), (self.variant_remote.id, 2)]).json()["id"]
@@ -4113,6 +4155,34 @@ class OpsFulfillmentPartTests(TestCase):
         line = self._detail(oid)["fulfillment_parts"][0]["lines"][0]
         self.assertEqual(line["qty_shippable"], 0)
         self.assertEqual(self._partial(oid, [(line["order_line_id"], 1)]).status_code, 409)
+
+    def test_partial_shipment_limited_to_reserved_stock(self):
+        self._auth()
+        oid = self._create_order([(self.variant.id, 12), (self.variant_remote.id, 1)]).json()["id"]
+        line = self._parts_by_route(self._detail(oid))["own_stock"]["lines"][0]
+        self.assertEqual(line["qty_shippable"], 10)
+        self.assertEqual(self._partial(oid, [(line["order_line_id"], 11)]).status_code, 409)
+
+    def test_dispatched_line_shipment_is_protected(self):
+        from django.utils import timezone
+
+        from checkout.models import Shipment
+
+        self._auth()
+        oid = self._create_order([(self.variant.id, 2), (self.variant_remote.id, 1)]).json()["id"]
+        local = self._line_ids(self._detail(oid))["own_stock"]
+        sid = self._partial(oid, [(local, 1)]).json()["id"]
+        Shipment.objects.filter(id=sid).update(
+            status="picked_up", label_generated_at=timezone.now())
+        res = self.client.patch(f"/api/v1/ops/orders/{oid}/lines/{local}", data={"qty": 0},
+                                content_type="application/json", HTTP_HOST="ops.local")
+        self.assertEqual(res.status_code, 409, res.content[:300])
+        res = self.client.patch(f"/api/v1/ops/orders/{oid}/lines/{local}", data={"qty": 1},
+                                content_type="application/json", HTTP_HOST="ops.local")
+        self.assertEqual(res.status_code, 200, res.content[:300])
+        res = self.client.post(f"/api/v1/ops/shipments/id/{sid}/label", HTTP_HOST="ops.local")
+        self.assertEqual(res.status_code, 409, res.content[:300])
+        self.assertEqual(Shipment.objects.filter(order_id=oid).count(), 1)
 
     def test_supplier_label_creates_part_shipment(self):
         from unittest import mock
