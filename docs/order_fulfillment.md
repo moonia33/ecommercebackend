@@ -154,8 +154,13 @@ dalyje: `shipment_id`, `shipment_tracking_number`, `shipment_label_url`.
   (`reserved` → `ordered`, `failed` → `problem`), jau pakuojami/išsiųsti →
   `in_warehouse` / `shipped`.
 - `checkout 0049` – `ShipmentLine`, `Shipment.fulfillment_part` (BZ-36).
+- `checkout 0050` – kliento sekimas (BZ-37): `Shipment.dispatched_at` / `arrived_at`,
+  `Order.delay_notified_at`, laiškų šablonai `order_shipped`, `order_arrived`,
+  `order_delayed`, periodinė užduotis `checkout.notify_order_delays` (kasdien 9:00).
+  Esamoms išvykusioms siuntoms ir jau pavėluotiems užsakymams žymos užpildomos –
+  laiškai atgaline data nesiunčiami. Aprašas – `docs/frontend_svelte5_api_guide.md`.
 
 ## Toliau (Plane modulis „Užsakymų vykdymas ir tiekėjų užsakymai“)
 
 BZ-34 tiekėjų užsakymai (PO) ir priėmimas skeneriu – `docs/purchase_orders.md`, BZ-35 admin darbo eilės,
-BZ-36 `ShipmentLine` ir dalinis išsiuntimas (žr. aukščiau), BZ-37 kliento sekimas ir laiškai.
+BZ-36 `ShipmentLine` ir dalinis išsiuntimas, BZ-37 kliento sekimas ir laiškai (žr. aukščiau).

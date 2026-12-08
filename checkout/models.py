@@ -280,6 +280,8 @@ class Order(models.Model):
     # finalize_paid_order may legitimately run more than once
     # (webhook + admin save), the email must go out exactly once.
     paid_confirmation_sent_at = models.DateTimeField(null=True, blank=True)
+    # Laiškas „užsakymas vėluoja“ – siunčiamas vieną kartą.
+    delay_notified_at = models.DateTimeField(null=True, blank=True)
 
     # Delivery ETA snapshot (order-level, aggregated)
     delivery_min_date = models.DateField(null=True, blank=True)
@@ -1071,6 +1073,9 @@ class Shipment(models.Model):
         upload_to="shipping_labels/%Y/%m/",
         storage=_private_label_storage, null=True, blank=True)
     label_generated_at = models.DateTimeField(null=True, blank=True)
+    # Kada siunta pirmą kartą išvyko / atvyko (klientui laiškai – po vieną).
+    dispatched_at = models.DateTimeField(null=True, blank=True)
+    arrived_at = models.DateTimeField(null=True, blank=True)
 
     notes = models.TextField(blank=True, default="")
     # Tiekėjas siunčia pats (supplier_our_label / supplier_own_carrier).
@@ -1108,6 +1113,8 @@ class Shipment(models.Model):
             "carrier_code", "carrier_shipment_id",
             "tracking_number", "delivery_status", "updated_at",
         ])
+        from checkout.customer_tracking import schedule_shipment_notifications
+        schedule_shipment_notifications(self)
 
 
 class ShipmentLine(models.Model):
