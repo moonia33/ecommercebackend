@@ -334,17 +334,10 @@ def notify_shipment(shipment_id: int) -> None:
         "pickup_point_name": s.pickup_point_name or order.pickup_point_name or "",
     }
     if first_arrival:
-        locker = s.status == Shipment.Status.AT_PICKUP_POINT
-        if locker or not _is_pickup_order(order):
-            _send(order, "order_arrived", {**ctx, "at_pickup_point": locker})
+        _send(order, "order_arrived",
+              {**ctx, "at_pickup_point": s.status == Shipment.Status.AT_PICKUP_POINT})
     elif first_dispatch:
         _send(order, "order_shipped", ctx)
-
-
-def _is_pickup_order(order: Order) -> bool:
-    method = (order.shipping_method or "").lower()
-    return ("pickup" in method or "locker" in method or order.pickup_locker_id is not None
-            or bool((order.pickup_point_id or "").strip()))
 
 
 def schedule_delay_check(order: Order) -> None:
