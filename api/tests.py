@@ -4178,3 +4178,296 @@ class OpsFulfillmentPartTests(TestCase):
         self.assertEqual(detail["fulfillment_status"], "to_order")
         res = self._action(oid, part["id"], "mark-ordered")
         self.assertEqual(res.status_code, 200, res.content[:300])
+
+
+@override_settings(ALLOWED_HOSTS=["*"], SHOP_CONTEXT_ENABLED=True, SHOP_CONTEXT_STRICT=True)
+class OpsPurchaseOrderTests(TestCase):
+    """Užsakymai tiekėjams: „Reikia užsakyti“, PO, priėmimas ir paskirstymas."""
+
+    setUp = OpsInventoryReservationTests.setUp
+    _auth = OpsInventoryReservationTests._auth
+
+    def _create_order(self, lines, status="paid"):
+        data = {
+            "user_id": self.customer.id,
+            "shipping_method": "dpd_locker",
+            "lines": [{"variant_id": v, "qty": q} for v, q in lines],
+        }
+        if status:
+            data["status"] = status
+        res = self.client.post("/api/v1/ops/orders", data=data,
+                               content_type="application/json", HTTP_HOST="ops.local")
+        self.assertEqual(res.status_code, 200, res.content[:300])
+        return res.json()["id"]
+
+    def _get(self, path, **params):
+        return self.client.get(f"/api/v1/ops{path}", params, HTTP_HOST="ops.local")
+
+    def _post(self, path, **data):
+        return self.client.post(f"/api/v1/ops{path}", data=data,
+                                content_type="application/json", HTTP_HOST="ops.local")
+
+    def _patch(self, path, **data):
+        return self.client.patch(f"/api/v1/ops{path}", data=data,
+                                 content_type="application/json", HTTP_HOST="ops.local")
+
+    def _remote_part(self, oid):
+        detail = self._get(f"/orders/{oid}").json()
+        return next(p for p in detail["fulfillment_parts"] if p["route"] == "via_local"), detail
+
+    def _to_order(self):
+        return self._get("/purchasing/to-order").json()["groups"]
+
+    def _two_orders(self):
+        self.variant_remote.supplier_code = "AB-200"
+        self.variant_remote.trade_pack_qty = 10
+        self.variant_remote.cost_eur = "7.50"
+        self.variant_remote.save()
+        self.remote_wh.supplier_search_url = "https://b2b.example/search?q={code}"
+        self.remote_wh.save()
+        o1 = self._create_order([(self.variant_remote.id, 2)])
+        o2 = self._create_order([(self.variant.id, 1), (self.variant_remote.id, 3)])
+        return o1, o2
+
+    def test_to_order_grouped_by_supplier(self):
+        self._auth()
+        o1, o2 = self._two_orders()
+        self._create_order([(self.variant_remote.id, 4)], status="")  # neapmokėtas
+        groups = self._to_order()
+        self.assertEqual(len(groups), 1)
+        g = groups[0]
+        self.assertEqual(g["warehouse_code"], "suppx")
+        self.assertEqual(g["qty_total"], 5)
+        self.assertEqual(g["copy_text"], "AB-200\t5")
+        item = g["items"][0]
+        self.assertEqual(item["sku"], "V-200")
+        self.assertEqual(item["trade_pack_qty"], 10)
+        self.assertEqual(item["search_url"], "https://b2b.example/search?q=AB-200")
+        self.assertEqual(item["unit_cost_eur"], "7.50")
+        self.assertEqual([o["order_id"] for o in item["orders"]], [o1, o2])
+
+    def test_po_from_demand_receive_allocates_oldest_paid_first(self):
+        from catalog.models import InventoryAdjustment
+        self._auth()
+        o1, o2 = self._two_orders()
+        wh = self.remote_wh.id
+        res = self._post("/purchase-orders", warehouse_id=wh)
+        self.assertEqual(res.status_code, 200, res.content[:300])
+        po = res.json()
+        self.assertEqual(po["status"], "draft")
+        self.assertTrue(po["number"].startswith("PO-"))
+        line = po["lines"][0]
+        self.assertEqual(line["qty_ordered"], 5)  # pagal poreikį, be apvalinimo iki 10
+        self.assertEqual(line["qty_for_orders"], 5)
+        self.assertEqual(sorted(po["order_ids"]), [o1, o2])
+        # Jau įtraukta į PO juodraštį – nebėra „Reikia užsakyti“.
+        self.assertEqual(self._to_order(), [])
+
+        # Kiekis ranka: 12 (2 vnt. atsargoms).
+        res = self._patch(f"/purchase-orders/{po['id']}/lines/{line['id']}", qty=12)
+        self.assertEqual(res.status_code, 200, res.content[:300])
+        self.assertEqual(res.json()["lines"][0]["qty_for_stock"], 7)
+        self.assertEqual(res.json()["copy_text"], "AB-200\t12")
+
+        res = self._post(f"/purchase-orders/{po['id']}/actions/mark-ordered",
+                         supplier_reference="SUP-77", expected_date="2030-01-10")
+        self.assertEqual(res.status_code, 200, res.content[:300])
+        self.assertEqual(res.json()["status"], "ordered")
+        part, detail = self._remote_part(o1)
+        self.assertEqual(part["status"], "ordered")
+        self.assertEqual(part["supplier_reference"], "SUP-77")
+        self.assertEqual(part["expected_date"], "2030-01-10")
+        self.assertEqual(detail["fulfillment_status"], "awaiting_supplier")
+
+        res = self._post(f"/purchase-orders/{po['id']}/receive",
+                         lines=[{"line_id": line["id"], "qty": 4}],
+                         receive_warehouse_id=self.local_wh.id)
+        self.assertEqual(res.status_code, 200, res.content[:300])
+        body = res.json()
+        self.assertEqual(body["purchase_order"]["status"], "partially_received")
+        self.assertEqual([(a["order_id"], a["qty"]) for a in body["allocated"]], [(o1, 2), (o2, 2)])
+        self.assertEqual(body["to_stock"], [])
+        part, detail = self._remote_part(o1)
+        self.assertEqual(part["status"], "in_warehouse")
+        self.assertEqual(detail["fulfillment_status"], "ready")
+        part, detail = self._remote_part(o2)
+        self.assertEqual(part["status"], "partially_received")
+
+        res = self._post(f"/purchase-orders/{po['id']}/receive",
+                         lines=[{"line_id": line["id"], "qty": 8}],
+                         receive_warehouse_id=self.local_wh.id)
+        body = res.json()
+        self.assertEqual(body["purchase_order"]["status"], "received")
+        self.assertEqual([(a["order_id"], a["qty"]) for a in body["allocated"]], [(o2, 1)])
+        self.assertEqual(body["to_stock"], [{"sku": "V-200", "qty": 7, "warehouse_code": "locwh"}])
+        part, detail = self._remote_part(o2)
+        self.assertEqual(part["status"], "in_warehouse")
+        self.assertEqual(detail["fulfillment_status"], "ready")
+        item = InventoryItem.objects.get(variant=self.variant_remote, warehouse=self.local_wh)
+        self.assertEqual(int(item.qty_on_hand), 7)
+        adj = InventoryAdjustment.objects.get(inventory_item=item)
+        self.assertEqual(adj.reason_code, "purchase_receipt")
+        self.assertEqual(adj.comment, po["number"])
+
+    def test_stock_replenishment_po_without_orders(self):
+        self._auth()
+        res = self._post("/purchase-orders", warehouse_id=self.remote_wh.id,
+                         lines=[{"variant_id": self.variant_nostock.id, "qty": 6}])
+        self.assertEqual(res.status_code, 200, res.content[:300])
+        po = res.json()
+        self.assertEqual(po["lines"][0]["qty_for_stock"], 6)
+        res = self._post(f"/purchase-orders/{po['id']}/receive",
+                         lines=[{"line_id": po["lines"][0]["id"], "qty": 6}],
+                         receive_warehouse_id=self.local_wh.id)
+        self.assertEqual(res.status_code, 200, res.content[:300])
+        self.assertEqual(res.json()["purchase_order"]["status"], "received")
+        item = InventoryItem.objects.get(variant=self.variant_nostock, warehouse=self.local_wh)
+        self.assertEqual(int(item.qty_on_hand), 6)
+
+    def test_receive_requires_target_when_several_local_warehouses(self):
+        self._auth()
+        po = self._post("/purchase-orders", warehouse_id=self.remote_wh.id,
+                        lines=[{"variant_id": self.variant_nostock.id, "qty": 1}]).json()
+        res = self._post(f"/purchase-orders/{po['id']}/receive",
+                         lines=[{"line_id": po["lines"][0]["id"], "qty": 1}])
+        self.assertEqual(res.status_code, 409)
+        res = self._post(f"/purchase-orders/{po['id']}/receive",
+                         lines=[{"line_id": po["lines"][0]["id"], "qty": 1}],
+                         receive_warehouse_id=self.remote_wh.id)
+        self.assertEqual(res.status_code, 409)
+        Warehouse.objects.filter(kind="local").exclude(id=self.local_wh.id).update(is_active=False)
+        res = self._post(f"/purchase-orders/{po['id']}/receive",
+                         lines=[{"line_id": po["lines"][0]["id"], "qty": 1}])
+        self.assertEqual(res.status_code, 200, res.content[:300])
+        self.assertEqual(res.json()["to_stock"][0]["warehouse_code"], "locwh")
+
+    def test_scan_ean_and_pack_barcode(self):
+        self._auth()
+        self.variant_remote.barcode = "4770000000017"
+        self.variant_remote.pack_barcode = "4770000000024"
+        self.variant_remote.trade_pack_qty = 10
+        self.variant_remote.save()
+        oid = self._create_order([(self.variant_remote.id, 3)])
+        po = self._post("/purchase-orders", warehouse_id=self.remote_wh.id).json()
+        self._post(f"/purchase-orders/{po['id']}/actions/mark-ordered")
+        res = self._post(f"/purchase-orders/{po['id']}/scan", code="4770000000017",
+                         receive_warehouse_id=self.local_wh.id)
+        self.assertEqual(res.status_code, 200, res.content[:300])
+        self.assertEqual(res.json()["qty"], 1)
+        self.assertEqual(res.json()["allocated"][0]["order_id"], oid)
+        res = self._post(f"/purchase-orders/{po['id']}/scan", code="4770000000024",
+                         receive_warehouse_id=self.local_wh.id)
+        body = res.json()
+        self.assertEqual(body["qty"], 10)
+        self.assertEqual(body["allocated"][0]["qty"], 2)
+        self.assertEqual(body["to_stock"][0]["qty"], 8)
+        self.assertEqual(self._remote_part(oid)[0]["status"], "in_warehouse")
+        res = self._post(f"/purchase-orders/{po['id']}/scan", code="nope")
+        self.assertEqual(res.status_code, 404)
+
+    def test_cancel_po_returns_parts_to_order(self):
+        self._auth()
+        oid = self._create_order([(self.variant_remote.id, 2)])
+        po = self._post("/purchase-orders", warehouse_id=self.remote_wh.id).json()
+        self._post(f"/purchase-orders/{po['id']}/actions/mark-ordered")
+        self.assertEqual(self._remote_part(oid)[0]["status"], "ordered")
+        res = self._post(f"/purchase-orders/{po['id']}/actions/cancel")
+        self.assertEqual(res.status_code, 200, res.content[:300])
+        self.assertEqual(res.json()["status"], "cancelled")
+        self.assertEqual(self._remote_part(oid)[0]["status"], "to_order")
+        self.assertEqual(self._to_order()[0]["qty_total"], 2)
+
+        po = self._post("/purchase-orders", warehouse_id=self.remote_wh.id).json()
+        self._post(f"/purchase-orders/{po['id']}/receive",
+                   lines=[{"line_id": po["lines"][0]["id"], "qty": 1}],
+                   receive_warehouse_id=self.local_wh.id)
+        res = self._post(f"/purchase-orders/{po['id']}/actions/cancel")
+        self.assertEqual(res.status_code, 409)
+
+    def test_reduce_qty_releases_newest_demand(self):
+        self._auth()
+        o1, o2 = self._two_orders()
+        po = self._post("/purchase-orders", warehouse_id=self.remote_wh.id).json()
+        self._post(f"/purchase-orders/{po['id']}/actions/mark-ordered")
+        self.assertEqual(self._remote_part(o2)[0]["status"], "ordered")
+        res = self._patch(f"/purchase-orders/{po['id']}/lines/{po['lines'][0]['id']}", qty=2)
+        self.assertEqual(res.status_code, 200, res.content[:300])
+        self.assertEqual(res.json()["order_ids"], [o1])
+        self.assertEqual(self._remote_part(o1)[0]["status"], "ordered")
+        self.assertEqual(self._remote_part(o2)[0]["status"], "to_order")
+        groups = self._to_order()
+        self.assertEqual(groups[0]["qty_total"], 3)
+        self.assertEqual([o["order_id"] for o in groups[0]["items"][0]["orders"]], [o2])
+
+    def test_overdue_filter_and_validation(self):
+        self._auth()
+        self._create_order([(self.variant_remote.id, 1)])
+        po = self._post("/purchase-orders", warehouse_id=self.remote_wh.id).json()
+        res = self._post(f"/purchase-orders/{po['id']}/actions/mark-ordered",
+                         expected_date="2020-01-01")
+        self.assertTrue(res.json()["is_overdue"])
+        res = self._get("/purchase-orders", overdue="true")
+        self.assertEqual([r["id"] for r in res.json()["results"]], [po["id"]])
+        res = self._get("/purchase-orders", status="open")
+        self.assertEqual(res.json()["total_count"], 1)
+        self.assertEqual(self._post(f"/purchase-orders/{po['id']}/actions/mark-ordered").status_code, 409)
+        self.assertEqual(self._post(f"/purchase-orders/{po['id']}/actions/nope").status_code, 400)
+        # Vietinis sandėlis nėra tiekėjas; tuščias poreikis – nėra ką užsakyti.
+        self.assertEqual(self._post("/purchase-orders", warehouse_id=self.local_wh.id).status_code, 409)
+        self.assertEqual(self._post("/purchase-orders", warehouse_id=self.remote_wh.id).status_code, 409)
+
+    def test_partial_cover_receipt_keeps_rest_to_order(self):
+        self._auth()
+        oid = self._create_order([(self.variant_remote.id, 5)])
+        po = self._post("/purchase-orders", warehouse_id=self.remote_wh.id,
+                        lines=[{"variant_id": self.variant_remote.id, "qty": 3}]).json()
+        self._post(f"/purchase-orders/{po['id']}/actions/mark-ordered")
+        self.assertEqual(self._remote_part(oid)[0]["status"], "to_order")
+        res = self._post(f"/purchase-orders/{po['id']}/receive",
+                         lines=[{"line_id": po["lines"][0]["id"], "qty": 3}],
+                         receive_warehouse_id=self.local_wh.id)
+        self.assertEqual(res.status_code, 200, res.content[:300])
+        self.assertEqual(self._remote_part(oid)[0]["status"], "to_order")
+        self.assertEqual(self._to_order()[0]["qty_total"], 2)
+
+    def test_stock_only_po_edits_do_not_take_customer_demand(self):
+        self._auth()
+        oid = self._create_order([(self.variant_remote.id, 2)])
+        po = self._post("/purchase-orders", warehouse_id=self.remote_wh.id, link_demand=False,
+                        lines=[{"variant_id": self.variant_remote.id, "qty": 1}]).json()
+        line_id = po["lines"][0]["id"]
+        res = self._patch(f"/purchase-orders/{po['id']}/lines/{line_id}", qty=4)
+        self.assertEqual(res.status_code, 200, res.content[:300])
+        self.assertEqual(res.json()["lines"][0]["qty_for_orders"], 0)
+        res = self._post(f"/purchase-orders/{po['id']}/lines",
+                         variant_id=self.variant_nostock.id, qty=2)
+        self.assertEqual(res.status_code, 200, res.content[:300])
+        self.assertEqual(res.json()["order_ids"], [])
+        self.assertEqual(self._to_order()[0]["items"][0]["orders"][0]["order_id"], oid)
+
+    def test_scan_code_shared_by_two_lines_is_rejected(self):
+        self._auth()
+        for v in (self.variant_remote, self.variant_nostock):
+            v.supplier_code = "SAME-1"
+            v.save()
+        po = self._post("/purchase-orders", warehouse_id=self.remote_wh.id, link_demand=False,
+                        lines=[{"variant_id": self.variant_remote.id, "qty": 1},
+                               {"variant_id": self.variant_nostock.id, "qty": 1}]).json()
+        res = self._post(f"/purchase-orders/{po['id']}/scan", code="SAME-1",
+                         receive_warehouse_id=self.local_wh.id)
+        self.assertEqual(res.status_code, 409, res.content[:300])
+        res = self._post(f"/purchase-orders/{po['id']}/scan", code=self.variant_nostock.sku,
+                         receive_warehouse_id=self.local_wh.id)
+        self.assertEqual(res.status_code, 200, res.content[:300])
+
+    def test_receive_on_draft_marks_covered_parts_ordered(self):
+        self._auth()
+        o1, o2 = self._two_orders()
+        po = self._post("/purchase-orders", warehouse_id=self.remote_wh.id).json()
+        res = self._post(f"/purchase-orders/{po['id']}/receive",
+                         lines=[{"line_id": po["lines"][0]["id"], "qty": 2}],
+                         receive_warehouse_id=self.local_wh.id)
+        self.assertEqual(res.status_code, 200, res.content[:300])
+        self.assertEqual(res.json()["purchase_order"]["status"], "partially_received")
+        self.assertEqual(self._remote_part(o1)[0]["status"], "in_warehouse")
+        self.assertEqual(self._remote_part(o2)[0]["status"], "ordered")

@@ -776,6 +776,105 @@ class InventoryAllocation(models.Model):
         return f"order:{self.order_id} line:{self.order_line_id} inv:{self.inventory_item_id} {self.qty} {self.status}"
 
 
+class PurchaseOrder(models.Model):
+    """Užsakymas tiekėjui (PO). Tiekėjas = sandėlis (Warehouse), iš kurio
+    perkama. Eilutės gali būti skirtos klientų užsakymams (PurchaseOrderDemand)
+    arba atsargoms papildyti (likutis be poreikio). Logika: checkout/purchasing.py.
+
+      draft -> ordered -> partially_received -> received
+      draft / ordered (be gautų prekių) -> cancelled
+    """
+
+    class Status(models.TextChoices):
+        DRAFT = "draft", "Draft"
+        ORDERED = "ordered", "Ordered"
+        PARTIALLY_RECEIVED = "partially_received", "Partially received"
+        RECEIVED = "received", "Received"
+        CANCELLED = "cancelled", "Cancelled"
+
+    OPEN_STATUSES = (Status.DRAFT, Status.ORDERED, Status.PARTIALLY_RECEIVED)
+
+    number = models.CharField(max_length=32, blank=True, default="", db_index=True)
+    warehouse = models.ForeignKey(
+        "catalog.Warehouse",
+        on_delete=models.PROTECT,
+        related_name="purchase_orders",
+    )
+    status = models.CharField(max_length=24, choices=Status.choices, default=Status.DRAFT)
+
+    supplier_reference = models.CharField(max_length=120, blank=True, default="")
+    expected_date = models.DateField(null=True, blank=True)
+    notes = models.TextField(blank=True, default="")
+
+    ordered_at = models.DateTimeField(null=True, blank=True)
+    received_at = models.DateTimeField(null=True, blank=True)
+    cancelled_at = models.DateTimeField(null=True, blank=True)
+
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="purchase_orders",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+        indexes = [
+            models.Index(fields=["status", "-created_at"]),
+            models.Index(fields=["warehouse", "status"]),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.number or self.id} wh:{self.warehouse_id} {self.status}"
+
+
+class PurchaseOrderLine(models.Model):
+    purchase_order = models.ForeignKey(
+        PurchaseOrder, on_delete=models.CASCADE, related_name="lines")
+    variant = models.ForeignKey(
+        "catalog.Variant", on_delete=models.PROTECT, related_name="purchase_order_lines")
+
+    # Snapshot sukūrimo metu (tiekėjo kodas gali pasikeisti po importo).
+    sku = models.CharField(max_length=64)
+    name = models.CharField(max_length=255, blank=True, default="")
+    supplier_code = models.CharField(max_length=128, blank=True, default="")
+
+    # Kiekis įvedamas ranka; pagal pakuotę neapvalinama.
+    qty_ordered = models.PositiveIntegerField(default=0)
+    qty_received = models.PositiveIntegerField(default=0)
+    unit_cost_eur = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
+
+    class Meta:
+        ordering = ["id"]
+
+    def __str__(self) -> str:
+        return f"po:{self.purchase_order_id} {self.sku} {self.qty_received}/{self.qty_ordered}"
+
+
+class PurchaseOrderDemand(models.Model):
+    """Kiek PO eilutės vienetų skirta konkrečiai kliento užsakymo eilutei."""
+
+    po_line = models.ForeignKey(
+        PurchaseOrderLine, on_delete=models.CASCADE, related_name="demands")
+    order_line = models.ForeignKey(
+        OrderLine, on_delete=models.CASCADE, related_name="purchase_demands")
+    qty = models.PositiveIntegerField(default=0)
+    qty_received = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        ordering = ["id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["po_line", "order_line"], name="uniq_po_demand_line_order_line"),
+        ]
+
+    def __str__(self) -> str:
+        return f"po_line:{self.po_line_id} order_line:{self.order_line_id} {self.qty_received}/{self.qty}"
+
+
 class PaymentIntent(models.Model):
     class Provider(models.TextChoices):
         BANK_TRANSFER = "bank_transfer", "Bank transfer"

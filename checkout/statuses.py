@@ -201,6 +201,14 @@ STATUS_LABELS: dict[str, dict[str, dict[str, str]]] = {
             "pl": "Anulowano",
         },
     },
+    "purchase_order_status": {
+        "draft": {"lt": "Juodraštis", "en": "Draft", "pl": "Szkic"},
+        "ordered": {"lt": "Užsakyta, laukiama", "en": "Ordered", "pl": "Zamówiono"},
+        "partially_received": {"lt": "Gauta dalis", "en": "Partially received",
+                               "pl": "Częściowo przyjęto"},
+        "received": {"lt": "Gauta", "en": "Received", "pl": "Przyjęto"},
+        "cancelled": {"lt": "Atšaukta", "en": "Cancelled", "pl": "Anulowano"},
+    },
     "fulfillment_route": {
         "own_stock": {
             "lt": "Iš mūsų sandėlio",

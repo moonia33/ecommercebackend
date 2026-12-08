@@ -34,7 +34,8 @@ ALLOWED_TRANSITIONS: dict[str, set[str]] = {
                       Status.PROBLEM, Status.CANCELLED},
     Status.ORDERED: {Status.TO_ORDER, Status.PARTIALLY_RECEIVED, Status.IN_WAREHOUSE,
                      Status.SHIPPED, Status.PROBLEM, Status.CANCELLED},
-    Status.PARTIALLY_RECEIVED: {Status.IN_WAREHOUSE, Status.PROBLEM, Status.CANCELLED},
+    Status.PARTIALLY_RECEIVED: {Status.TO_ORDER, Status.IN_WAREHOUSE, Status.PROBLEM,
+                                Status.CANCELLED},
     Status.IN_WAREHOUSE: {Status.TO_ORDER, Status.PARTIALLY_RECEIVED, Status.PROBLEM,
                           Status.CANCELLED},
     Status.SHIPPED: {Status.PROBLEM},
@@ -511,6 +512,19 @@ def update_details(part: FulfillmentPart, *, user=None, supplier_reference: str 
         raise FulfillmentError("No fields to update")
     part.save(update_fields=[*fields, "updated_at"])
     _record(part.order, name="part_updated", part=part, user=user, payload={"fields": fields})
+    return part
+
+
+def reset_to_order(part: FulfillmentPart, *, user=None, reason: str = "") -> FulfillmentPart:
+    """Outstanding units are no longer on any supplier order (e.g. purchase
+    order cancelled or only partly covered): back to the "to order" queue."""
+    if part.status not in {Status.ORDERED, Status.PARTIALLY_RECEIVED, Status.PROBLEM}:
+        raise FulfillmentError(f"Cannot reset to to_order from status {part.status}")
+    part.ordered_at = None
+    part.problem_reason = ""
+    _set_status(part, Status.TO_ORDER, user=user, event="part_reset",
+                extra_fields=["ordered_at", "problem_reason"], payload={"reason": reason})
+    refresh_order_fulfillment(part.order)
     return part
 
 

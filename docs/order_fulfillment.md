@@ -126,5 +126,5 @@ Statusų lokalizacijos: `checkout/statuses.py` domenai `fulfillment_status`,
 
 ## Toliau (Plane modulis „Užsakymų vykdymas ir tiekėjų užsakymai“)
 
-BZ-34 tiekėjų užsakymai (PO) ir priėmimas skeneriu, BZ-35 admin darbo eilės,
+BZ-34 tiekėjų užsakymai (PO) ir priėmimas skeneriu – `docs/purchase_orders.md`, BZ-35 admin darbo eilės,
 BZ-36 `ShipmentLine` ir dalinis išsiuntimas, BZ-37 kliento sekimas ir laiškai.

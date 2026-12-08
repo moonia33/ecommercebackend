@@ -161,6 +161,7 @@ class InventoryAdjustment(models.Model):
         DAMAGE = "damage", "Damage/write-off"
         RETURN = "return", "Return received"
         SUPPLIER_SYNC = "supplier_sync", "Supplier sync fix"
+        PURCHASE_RECEIPT = "purchase_receipt", "Purchase order receipt"
         OTHER = "other", "Other"
 
     inventory_item = models.ForeignKey(
