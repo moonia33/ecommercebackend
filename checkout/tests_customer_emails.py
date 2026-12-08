@@ -45,7 +45,12 @@ class CustomerPaymentEmailTests(TestCase):
 
     def test_reminder_uses_current_order_total(self):
         o = self._order(age_hours=50)
-        Order.objects.filter(pk=o.pk).update(total_gross=Decimal("62.40"))
+        from checkout.surcharges import reconcile_order_balance
+
+        o.total_gross = Decimal("62.40")
+        o.save(update_fields=["total_gross"])
+        reconcile_order_balance(order=o)
+        self.assertEqual(o.payment_intent.__class__.objects.get(order=o).amount_gross, Decimal("62.40"))
         send_payment_reminders()
         self.assertIn("62,40", self._mails("payment_reminder").get().body_text)
 

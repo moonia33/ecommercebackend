@@ -2,7 +2,8 @@ from __future__ import annotations
 
 from decimal import Decimal
 
-from django.db import transaction
+from django.db import models, transaction
+from django.db.models.functions import Greatest
 from django.utils import timezone
 
 from checkout.models import Order, OrderEvent, PaymentIntent, Surcharge
@@ -77,6 +78,16 @@ def balance_due(*, order: Order) -> Decimal:
 
 
 @transaction.atomic
+def _sync_unpaid_offline_intent(order: Order) -> None:
+    """Nesumokėtas pavedimas/atsiskaitymas atsiimant: laukiama suma seka užsakymo
+    sumą (be dovanų kortelės dalies), kad priminimas ir „pažymėti apmokėtu“ sutaptų."""
+    PaymentIntent.objects.filter(
+        order=order, status=PaymentIntent.Status.PENDING,
+        provider__in=[PaymentIntent.Provider.BANK_TRANSFER, PaymentIntent.Provider.COD],
+    ).update(amount_gross=Greatest(
+        order.total_gross - models.F("gift_card_amount"), Decimal("0")))
+
+
 def reconcile_order_balance(*, order: Order, reason: str = "",
                             user=None) -> Surcharge | None:
     """Maintain a single auto pending balance row for a paid order.
@@ -93,6 +104,7 @@ def reconcile_order_balance(*, order: Order, reason: str = "",
         order=order, status=PaymentIntent.Status.SUCCEEDED
     ).exists()
     if not has_payment:
+        _sync_unpaid_offline_intent(order)
         return None
 
     due = balance_due(order=order)

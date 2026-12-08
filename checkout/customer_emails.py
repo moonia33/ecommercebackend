@@ -46,15 +46,12 @@ def _intent(order: Order):
 
 
 def _bank(order: Order) -> dict:
-    """Mokėti likusią sumą pagal dabartinę užsakymo sumą (ops galėjo ją pakeisti);
-    dalį galėjo padengti dovanų kortelė."""
-    from decimal import Decimal
-
+    """Mokėti likusią sumą: dalį galėjo padengti dovanų kortelė. Ops pakeitus
+    nesumokėto užsakymo sumą, `reconcile_order_balance` atnaujina ir intent'ą."""
     from notifications.emails.order import bank_transfer_details
 
     pi = _intent(order)
-    covered = getattr(pi, "gift_card_amount", None) or Decimal("0")
-    return bank_transfer_details(order, amount=max(order.total_gross - covered, Decimal("0")))
+    return bank_transfer_details(order, amount=getattr(pi, "amount_gross", None))
 
 
 def _claim(model, pk: int, field: str) -> bool:
