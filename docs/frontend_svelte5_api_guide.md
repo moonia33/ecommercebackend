@@ -281,6 +281,32 @@ Būsenų atvaizdavimas:
 - `Order.delivered_at` (ISO datetime) nustatomas kai `delivery_status → delivered` — klientas realiai atsiėmė (kurjeris, paštomato atsiėmimas, parduotuvė). Return window ir sąskaita skaičiuojami nuo šio momento.
 - Paštomato užsakymams (`shipping_method` su `pickup`/`locker`) `delivered` label'as API'e automatiškai rodomas kaip „Atsiimta iš paštomato“ — machine kodas lieka `delivered`.
 
+### Kliento užsakymo sekimas (BZ-37)
+
+`OrderOut` (sąraše ir detalėje) turi klientui skirtus laukus. Tiekėjų pavadinimai nerodomi.
+
+- `customer_stage` + `customer_stage_label`: `accepted` → `paid` → `preparing` /
+  `ordered_from_partner` → `in_warehouse` → `partially_shipped` / `shipped` →
+  `at_pickup_point` → `delivered` (`cancelled`). Etapų label'iai – `checkout/statuses.py` domenas `customer_stage`.
+- `progress`: `items_total`, `items_ready` (jau mūsų sandėlyje arba išsiųsta), `items_shipped`.
+- `timeline`: `[{code, label, done, at}]` – laiko juosta; `ordered_from_partner` ir `in_warehouse`
+  žingsniai būna tik kai yra prekių iš partnerio.
+- `shipments`: `[{id, status, status_label, source, source_label, carrier, tracking_number,
+  pickup_point_name, dispatched_at, items: [{name, qty}]}]` – tik supakuotos / išvykusios siuntos.
+  `source`: `own` („Iš mūsų sandėlio“) arba `partner` („Iš partnerio sandėlio“).
+- `delayed` + `eta_date`: vėluojant – nauja numatoma data (gali būti tuščia).
+
+Laiškai klientui (DB šablonai, `checkout 0050` seed'ina lt/en/pl/lv/et):
+
+| Raktas | Kada | Kontekstas |
+|---|---|---|
+| `order_shipped` | siunta pirmą kartą išvyksta (kiekvienai siuntai) | `tracking_number`, `carrier`, `items`, `is_partial`, `order_url` |
+| `order_arrived` | siunta paštomate (`at_pickup_point = true`) arba pristatyta kurjeriu | `tracking_number`, `pickup_point_name` |
+| `order_delayed` | vieną kartą: partnerio data + `CUSTOMER_DELAY_SHIPPING_DAYS` (2) vėlesnė nei pažadėta arba pažadėta data artėja, o prekių nėra (kasdien 9:00) | `eta_date` |
+
+Kiekvienas laiškas siunčiamas vieną kartą (`Shipment.dispatched_at` / `arrived_at`,
+`Order.delay_notified_at`) ir įrašomas į užsakymo įvykius (`customer_email`).
+
 ## Sąskaitos faktūros
 
 Pereitus `delivery_status → delivered` backend'as automatiškai išrašo sąskaitą (serija per shop'ą: `SF-<metai>-NNNN`), sugeneruoja PDF ir išsiunčia el. paštu. Kredito sąskaitos (`KRF-*`) — grąžinimams.

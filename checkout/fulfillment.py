@@ -377,6 +377,9 @@ def refresh_order_fulfillment(order: Order) -> None:
     if fields:
         order.save(update_fields=[*fields, "updated_at"])
 
+    from checkout.customer_tracking import schedule_delay_check
+    schedule_delay_check(order)
+
 
 # ---------------------------------------------------------------- actions
 
@@ -647,6 +650,9 @@ def update_details(part: FulfillmentPart, *, user=None, supplier_reference: str 
         raise FulfillmentError("No fields to update")
     part.save(update_fields=[*fields, "updated_at"])
     _record(part.order, name="part_updated", part=part, user=user, payload={"fields": fields})
+    if "expected_date" in fields:
+        from checkout.customer_tracking import schedule_delay_check
+        schedule_delay_check(part.order)
     return part
 
 

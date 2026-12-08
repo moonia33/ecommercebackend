@@ -7,6 +7,13 @@ from checkout.statuses import get_status_label, get_status_options
 
 from .shared import *
 
+from checkout.customer_tracking import build_customer_tracking
+
+_ORDER_PREFETCH = (
+    "lines__variant__product", "lines", "fees", "discounts",
+    "lines__inventory_allocations", "fulfillment_parts", "shipments__lines",
+)
+
 
 def _localized_status_labels(o, pi, language_code: str) -> dict[str, str]:
     # Locker pickups show "picked up from locker" instead of plain "delivered".
@@ -65,7 +72,7 @@ def list_orders(request, limit: int = 20):
     orders = (
         order_qs
         .select_related("payment_intent")
-        .prefetch_related("lines__variant__product", "lines", "fees", "discounts")
+        .prefetch_related(*_ORDER_PREFETCH)
         .order_by("-created_at")[:limit]
     )
 
@@ -271,6 +278,7 @@ def list_orders(request, limit: int = 20):
                 fees=fees_out,
                 order_total=order_total,
                 created_at=o.created_at.isoformat(),
+                **build_customer_tracking(o, language_code),
             )
         )
 
@@ -368,7 +376,7 @@ def lookup_order(request, order_token: str = "", order_id: int = 0,
     o = (
         Order.objects.filter(id=order.id)
         .select_related("payment_intent")
-        .prefetch_related("lines__variant__product", "lines", "fees", "discounts")
+        .prefetch_related(*_ORDER_PREFETCH)
         .first()
     )
     return _build_order_detail(o, get_request_language_code(request))
@@ -389,7 +397,7 @@ def get_order(request, order_id: int):
     o = (
         order_qs
         .select_related("payment_intent")
-        .prefetch_related("lines__variant__product", "lines", "fees", "discounts")
+        .prefetch_related(*_ORDER_PREFETCH)
         .first()
     )
     if not o:
@@ -604,4 +612,5 @@ def _build_order_detail(o, language_code: str):
         fees=fees_out,
         order_total=order_total,
         created_at=o.created_at.isoformat(),
+        **build_customer_tracking(o, language_code),
     )

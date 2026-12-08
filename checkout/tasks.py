@@ -19,3 +19,9 @@ def execute_ops_job_task(job_id: int):
         return
 
     _execute_ops_job(job, user=job.actor_user)
+
+
+@shared_task
+def notify_order_delays_task() -> int:
+    from checkout.customer_tracking import notify_delays
+    return notify_delays()

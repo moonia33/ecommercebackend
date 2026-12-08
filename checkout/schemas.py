@@ -236,6 +236,37 @@ class OrderLineOut(Schema):
     returned_qty: int = 0
 
 
+class OrderProgressOut(Schema):
+    items_total: int = 0
+    items_ready: int = 0
+    items_shipped: int = 0
+
+
+class OrderTimelineStepOut(Schema):
+    code: str
+    label: str = ""
+    done: bool = False
+    at: str = ""
+
+
+class CustomerShipmentItemOut(Schema):
+    name: str
+    qty: int
+
+
+class CustomerShipmentOut(Schema):
+    id: int
+    status: str
+    status_label: str = ""
+    source: str = "own"
+    source_label: str = ""
+    carrier: str = ""
+    tracking_number: str = ""
+    pickup_point_name: str = ""
+    dispatched_at: str = ""
+    items: list[CustomerShipmentItemOut] = []
+
+
 class OrderOut(Schema):
     id: int
     status: str
@@ -255,6 +286,15 @@ class OrderOut(Schema):
     tracking_number: str = ""
     delivered_at: str = ""
     invoice_number: str = ""
+
+    # Kliento sekimas (customer_tracking): etapas, progresas, siuntos, vėlavimas.
+    customer_stage: str = ""
+    customer_stage_label: str = ""
+    progress: OrderProgressOut | None = None
+    timeline: list[OrderTimelineStepOut] = []
+    shipments: list[CustomerShipmentOut] = []
+    delayed: bool = False
+    eta_date: str = ""
 
     payment_provider: str = ""
     payment_provider_label: str = ""

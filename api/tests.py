@@ -4402,6 +4402,168 @@ class OpsFulfillmentPartTests(TestCase):
 
 
 @override_settings(ALLOWED_HOSTS=["*"], SHOP_CONTEXT_ENABLED=True, SHOP_CONTEXT_STRICT=True)
+class CustomerTrackingTests(TestCase):
+    """Kliento užsakymo sekimas: etapas, progresas, siuntos ir laiškai."""
+
+    setUp = OpsInventoryReservationTests.setUp
+    _auth = OpsInventoryReservationTests._auth
+    _create_order = OpsFulfillmentPartTests._create_order
+    _action = OpsFulfillmentPartTests._action
+    _detail = OpsFulfillmentPartTests._detail
+    _parts_by_route = OpsFulfillmentPartTests._parts_by_route
+
+    def _customer_order(self, oid):
+        c = Client()
+        c.cookies["access_token"] = issue_access_token(user_id=self.customer.id)
+        res = c.get(f"/api/v1/checkout/orders/{oid}", HTTP_HOST="ops.local")
+        self.assertEqual(res.status_code, 200, res.content[:300])
+        return res
+
+    def _emails(self, key):
+        from notifications.models import OutboundEmail
+        return OutboundEmail.objects.filter(template_key=key, to_email=self.customer.email)
+
+    def test_partner_shipment_progress_and_email(self):
+        self._auth()
+        oid = self._create_order([(self.variant.id, 1), (self.variant_remote.id, 2)]).json()["id"]
+        data = self._customer_order(oid).json()
+        self.assertEqual(data["customer_stage"], "ordered_from_partner")
+        self.assertEqual(data["customer_stage_label"], "Užsakytas iš partnerio")
+        self.assertEqual(data["progress"],
+                         {"items_total": 3, "items_ready": 1, "items_shipped": 0})
+        self.assertEqual([s["code"] for s in data["timeline"]],
+                         ["accepted", "paid", "ordered_from_partner", "in_warehouse",
+                          "shipped", "delivered"])
+        self.assertEqual(data["shipments"], [])
+
+        remote = self._parts_by_route(self._detail(oid))["via_local"]
+        self._action(oid, remote["id"], "set-route", route="supplier_own_carrier")
+        with self.captureOnCommitCallbacks(execute=True):
+            res = self._action(oid, remote["id"], "mark-shipped",
+                               tracking_number="TRK-S", carrier_code="gls")
+        self.assertEqual(res.status_code, 200, res.content[:300])
+        mail = self._emails("order_shipped").get()
+        self.assertIn("TRK-S", mail.body_text)
+        self.assertIn("GLS", mail.body_text)
+        self.assertIn("dalimis", mail.body_text)
+
+        res = self._customer_order(oid)
+        data = res.json()
+        self.assertEqual(data["customer_stage"], "partially_shipped")
+        self.assertEqual(data["progress"],
+                         {"items_total": 3, "items_ready": 3, "items_shipped": 2})
+        [sh] = data["shipments"]
+        self.assertEqual((sh["source"], sh["source_label"]),
+                         ("partner", "Iš partnerio sandėlio"))
+        self.assertEqual((sh["tracking_number"], sh["carrier"]), ("TRK-S", "GLS"))
+        self.assertEqual([i["qty"] for i in sh["items"]], [2])
+        self.assertTrue(sh["dispatched_at"])
+        self.assertNotIn(b"Supplier X", res.content)
+        self.assertNotIn(b"suppx", res.content)
+
+    def test_extra_parcels_without_lines_do_not_double_count(self):
+        from checkout.customer_tracking import _order_url, build_customer_tracking
+        from checkout.models import Order, Shipment
+
+        self._auth()
+        oid = self._create_order([(self.variant.id, 2)]).json()["id"]
+        order = Order.objects.get(id=oid)
+        for trk in ("P1", "P2"):
+            Shipment.objects.create(order=order, kind=Shipment.Kind.OUTBOUND,
+                                    status=Shipment.Status.IN_TRANSIT, tracking_number=trk)
+        data = build_customer_tracking(Order.objects.get(id=oid), "lt")
+        self.assertEqual(data["progress"]["items_shipped"], 2)
+        self.assertEqual([sum(i["qty"] for i in sh["items"]) for sh in data["shipments"]], [2, 0])
+        self.assertEqual(data["customer_stage"], "shipped")
+        self.assertEqual(_order_url(order), f"https://ops.local/paskyra/uzsakymai/{oid}")
+
+    def test_shipped_and_arrival_emails_sent_once(self):
+        from checkout.models import Shipment
+
+        self._auth()
+        oid = self._create_order([(self.variant.id, 2)]).json()["id"]
+        self.assertEqual(self._customer_order(oid).json()["customer_stage"], "preparing")
+        with self.captureOnCommitCallbacks(execute=True):
+            res = self.client.post(f"/api/v1/ops/shipments/{oid}/mark-shipped",
+                                   HTTP_HOST="ops.local")
+        self.assertEqual(res.status_code, 200, res.content[:300])
+        sid = Shipment.objects.get(order_id=oid).id
+        for status in ("in_transit", "at_pickup_point", "delivered"):
+            with self.captureOnCommitCallbacks(execute=True):
+                res = self.client.patch(f"/api/v1/ops/shipments/{sid}", data={"status": status},
+                                        content_type="application/json", HTTP_HOST="ops.local")
+            self.assertEqual(res.status_code, 200, res.content[:300])
+            if status == "at_pickup_point":
+                data = self._customer_order(oid).json()
+                self.assertEqual(data["customer_stage"], "at_pickup_point")
+        self.assertEqual(self._emails("order_shipped").count(), 1)
+        arrived = self._emails("order_arrived").get()
+        self.assertIn("paštomate", arrived.subject)
+        data = self._customer_order(oid).json()
+        self.assertEqual(data["customer_stage"], "delivered")
+        self.assertTrue(all(s["done"] for s in data["timeline"]))
+        self.assertTrue(OrderEvent.objects.filter(order_id=oid, name="customer_email").exists())
+
+    def test_delay_warning_when_partner_eta_misses_promise(self):
+        import datetime
+
+        from django.utils import timezone
+
+        self._auth()
+        oid = self._create_order([(self.variant_remote.id, 1)]).json()["id"]
+        today = timezone.localdate()
+        Order.objects.filter(id=oid).update(delivery_max_date=today + datetime.timedelta(days=3))
+        part = self._detail(oid)["fulfillment_parts"][0]
+        late = (today + datetime.timedelta(days=5)).isoformat()
+        with self.captureOnCommitCallbacks(execute=True):
+            self._action(oid, part["id"], "mark-ordered", expected_date=late)
+        with self.captureOnCommitCallbacks(execute=True):
+            self.client.patch(f"/api/v1/ops/orders/{oid}/fulfillment-parts/{part['id']}",
+                              data={"expected_date": late}, content_type="application/json",
+                              HTTP_HOST="ops.local")
+        mail = self._emails("order_delayed").get()
+        eta = (today + datetime.timedelta(days=7)).isoformat()
+        self.assertIn(eta, mail.body_text)
+        data = self._customer_order(oid).json()
+        self.assertTrue(data["delayed"])
+        self.assertEqual(data["eta_date"], eta)
+
+    def test_no_delay_warning_when_on_time(self):
+        import datetime
+
+        from django.utils import timezone
+
+        self._auth()
+        oid = self._create_order([(self.variant_remote.id, 1)]).json()["id"]
+        today = timezone.localdate()
+        Order.objects.filter(id=oid).update(delivery_max_date=today + datetime.timedelta(days=6))
+        part = self._detail(oid)["fulfillment_parts"][0]
+        with self.captureOnCommitCallbacks(execute=True):
+            self._action(oid, part["id"], "mark-ordered",
+                         expected_date=(today + datetime.timedelta(days=2)).isoformat())
+        self.assertFalse(self._emails("order_delayed").exists())
+        self.assertFalse(self._customer_order(oid).json()["delayed"])
+
+    def test_daily_scan_warns_once_when_goods_still_missing(self):
+        import datetime
+
+        from django.utils import timezone
+
+        from checkout.customer_tracking import notify_delays
+
+        self._auth()
+        oid = self._create_order([(self.variant_remote.id, 1)]).json()["id"]
+        own = self._create_order([(self.variant.id, 1)]).json()["id"]
+        tomorrow = timezone.localdate() + datetime.timedelta(days=1)
+        Order.objects.filter(id__in=[oid, own]).update(delivery_max_date=tomorrow)
+        self.assertEqual(notify_delays(), 1)
+        self.assertEqual(notify_delays(), 0)
+        self.assertEqual(self._emails("order_delayed").count(), 1)
+        self.assertIsNotNone(Order.objects.get(id=oid).delay_notified_at)
+        self.assertIsNone(Order.objects.get(id=own).delay_notified_at)
+
+
+@override_settings(ALLOWED_HOSTS=["*"], SHOP_CONTEXT_ENABLED=True, SHOP_CONTEXT_STRICT=True)
 class OpsPurchaseOrderTests(TestCase):
     """Užsakymai tiekėjams: „Reikia užsakyti“, PO, priėmimas ir paskirstymas."""
 
