@@ -26,7 +26,7 @@ def ops_list_orders(request, filters: OpsOrderSearchIn = Query(...)):
     qs = Order.objects.filter(order_q).select_related("payment_intent", "shop", "user")
     if has_line_filters:
         qs = qs.filter(order_line_q)
-    qs = qs.distinct()
+    qs = qs.distinct().annotate(in_supplier_cart=_in_supplier_cart_q())
 
     if has_line_filters:
         qs = qs.annotate(
@@ -1299,22 +1299,37 @@ def _lock_part_for_ops(order: Order, part_id: int) -> FulfillmentPart:
 
 
 _PART_ACTIONS = {"mark-ordered", "receive", "mark-shipped", "report-problem",
-                 "resolve-problem", "set-route"}
+                 "resolve-problem", "set-route", "add-to-cart"}
 
 
 @router.post("/orders/{order_id}/fulfillment-parts/{part_id}/actions/{action}",
              response=OpsOrderDetailOut, auth=_auth)
 def ops_fulfillment_part_action(request, order_id: int, part_id: int, action: str,
                                 payload: OpsFulfillmentPartActionIn):
-    """Vykdymo dalies veiksmas: mark-ordered | receive | mark-shipped |
-    report-problem | resolve-problem | set-route."""
+    """Vykdymo dalies veiksmas: add-to-cart | mark-ordered | receive |
+    mark-shipped | report-problem | resolve-problem | set-route."""
     from checkout import fulfillment as ff
+    from checkout import purchasing as pur
 
     _ensure_shop_context_if_strict(request)
     user = _require_ops_user(request)
     if action not in _PART_ACTIONS:
         raise HttpError(400, f"Invalid action '{action}'")
     order = _get_order_for_ops(order_id, shop_id=_request_shop_id(request))
+    if action == "add-to-cart":
+        # Be dalies užrakto: krepšelis rakina sandėlį ir PO (kaip PO paleidimas).
+        part = order.fulfillment_parts.select_related("warehouse").filter(id=part_id).first()
+        if part is None:
+            raise HttpError(404, "Fulfillment part not found")
+        if part.route not in ff.SUPPLIER_ROUTES or part.warehouse is None:
+            raise HttpError(409, "Part is not supplied by a supplier")
+        try:
+            pur.add_to_cart(warehouse=part.warehouse,
+                            order_line_ids=list(part.lines.values_list("id", flat=True)),
+                            user=user)
+        except pur.PurchasingError as exc:
+            raise HttpError(409, str(exc))
+        return _serialize_ops_order_detail(_order_detail_qs(order.id))
     try:
         with transaction.atomic():
             part = _lock_part_for_ops(order, part_id)

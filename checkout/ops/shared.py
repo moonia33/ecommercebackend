@@ -6,7 +6,9 @@ from decimal import Decimal
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.db import transaction
-from django.db.models import Count, Exists, F, Max, OuterRef, Prefetch, Q, Sum
+from django.db.models import (Count, Exists, F, IntegerField, Max, OuterRef, Prefetch, Q,
+                              Subquery, Sum, Value)
+from django.db.models.functions import Coalesce
 from django.utils import timezone
 from ninja import Query, Router, Schema
 from ninja.errors import HttpError
@@ -188,6 +190,8 @@ class OpsOrderListItemOut(Schema):
     supplier_reservation_status: str
     supplier_reference: str = ""
     fulfillment_status: str = ""
+    # Tiekėjo prekės įdėtos į krepšelį (PO juodraštį), bet dar nepaleistos.
+    in_supplier_cart: bool = False
     country_code: str
     shipping_method: str
     shipping_country_code: str = ""
@@ -327,6 +331,12 @@ class OpsFulfillmentPartLineOut(Schema):
     qty_received: int = 0
 
 
+class OpsFulfillmentPartPOOut(Schema):
+    id: int
+    number: str = ""
+    status: str
+
+
 class OpsFulfillmentPartOut(Schema):
     id: int
     warehouse_id: int | None = None
@@ -347,6 +357,11 @@ class OpsFulfillmentPartOut(Schema):
     # Tiekėjo paieškos URL šablonas su {code}; FE pakeičia kodu.
     supplier_search_url: str = ""
     next_actions: list[str] = []
+    # Tiekėjo krepšelis / PO: kiek vienetų dar niekur neįtraukta.
+    qty_uncovered: int = 0
+    cart_po_id: int | None = None
+    cart_po_number: str = ""
+    purchase_orders: list[OpsFulfillmentPartPOOut] = []
     lines: list[OpsFulfillmentPartLineOut] = []
 
 
@@ -1126,6 +1141,32 @@ def _build_line_filter(filters: OpsOrderSearchIn, *, prefix: str = "") -> Q:
 ORDER_QUEUES = ("to_order", "awaiting_supplier", "ready_to_pack", "packed", "problem", "shipped")
 
 
+def _uncovered_to_order_lines():
+    """Užsakymo (OuterRef) eilutės „Reikia užsakyti“, kurių dar nėra jokiame PO."""
+    from checkout.models import FulfillmentPart, PurchaseOrder, PurchaseOrderDemand
+
+    covered = (PurchaseOrderDemand.objects
+               .filter(order_line=OuterRef("pk"),
+                       po_line__purchase_order__status__in=PurchaseOrder.OPEN_STATUSES)
+               .values("order_line")
+               .annotate(s=Sum(F("qty") - F("qty_received")))
+               .values("s"))
+    return (OrderLine.objects
+            .filter(order=OuterRef("pk"), fulfillment_part__status=FulfillmentPart.Status.TO_ORDER)
+            .annotate(covered=Coalesce(Subquery(covered, output_field=IntegerField()), Value(0)))
+            .filter(qty__gt=F("qty_received") + F("covered")))
+
+
+def _in_supplier_cart_q() -> Exists:
+    from checkout.models import FulfillmentPart, PurchaseOrder, PurchaseOrderDemand
+
+    return Exists(PurchaseOrderDemand.objects.filter(
+        order_line__order=OuterRef("pk"),
+        order_line__fulfillment_part__status=FulfillmentPart.Status.TO_ORDER,
+        po_line__purchase_order__status=PurchaseOrder.Status.DRAFT,
+    ))
+
+
 def _order_queue_q(queue: str) -> Q:
     """Admin work queues. Only live (paid / COD) orders are worked on."""
     from checkout.models import FulfillmentPart
@@ -1133,10 +1174,13 @@ def _order_queue_q(queue: str) -> Q:
     FS = Order.FulfillmentStatus
     DS = Order.DeliveryStatus
     base = Q(status=Order.Status.PROCESSING)
+    # „Reikia užsakyti“ – tik tai, ko dar niekas neįdėjo į tiekėjo krepšelį / PO.
+    uncovered = Exists(_uncovered_to_order_lines())
     if queue == "to_order":
-        return base & Q(fulfillment_status=FS.TO_ORDER)
+        return base & Q(fulfillment_status=FS.TO_ORDER) & Q(uncovered)
     if queue == "awaiting_supplier":
-        return base & Q(fulfillment_status=FS.AWAITING_SUPPLIER)
+        return base & (Q(fulfillment_status=FS.AWAITING_SUPPLIER)
+                       | (Q(fulfillment_status=FS.TO_ORDER) & ~Q(uncovered)))
     if queue == "ready_to_pack":
         return base & Q(fulfillment_status=FS.READY) & Q(
             delivery_status__in=[DS.PENDING, DS.AWAITING_STOCK, DS.PACKING])
@@ -1156,7 +1200,15 @@ def _order_queue_q(queue: str) -> Q:
 
 
 def _serialize_fulfillment_part(part) -> OpsFulfillmentPartOut:
-    from checkout.fulfillment import is_overdue, next_actions
+    from checkout.fulfillment import SUPPLIER_ROUTES, is_overdue, next_actions
+    from checkout.models import FulfillmentPart
+    from checkout.purchasing import part_coverage
+
+    coverage = None
+    if part.route in SUPPLIER_ROUTES and part.status in {
+            FulfillmentPart.Status.TO_ORDER, FulfillmentPart.Status.ORDERED,
+            FulfillmentPart.Status.PARTIALLY_RECEIVED, FulfillmentPart.Status.PROBLEM}:
+        coverage = part_coverage(part)
 
     wh = part.warehouse if part.warehouse_id else None
     lines = []
@@ -1191,7 +1243,12 @@ def _serialize_fulfillment_part(part) -> OpsFulfillmentPartOut:
         received_at=part.received_at.isoformat() if part.received_at else "",
         shipped_at=part.shipped_at.isoformat() if part.shipped_at else "",
         supplier_search_url=(wh.supplier_search_url if wh else "") or "",
-        next_actions=next_actions(part),
+        next_actions=next_actions(part, coverage=coverage),
+        qty_uncovered=coverage.uncovered if coverage else 0,
+        cart_po_id=coverage.cart.id if coverage and coverage.cart else None,
+        cart_po_number=(coverage.cart.number or "") if coverage and coverage.cart else "",
+        purchase_orders=[OpsFulfillmentPartPOOut(id=po.id, number=po.number or "", status=po.status)
+                         for po in (coverage.purchase_orders if coverage else [])],
         lines=lines,
     )
 
@@ -1379,6 +1436,7 @@ def _serialize_ops_order(order: Order) -> OpsOrderListItemOut:
         fulfillment_mode=(order.fulfillment_mode or ""),
         supplier_reservation_status=(order.supplier_reservation_status or ""),
         fulfillment_status=(order.fulfillment_status or ""),
+        in_supplier_cart=bool(getattr(order, "in_supplier_cart", False)),
         supplier_reference=(order.supplier_reference or ""),
         country_code=(order.country_code or ""),
         shipping_method=(order.shipping_method or ""),

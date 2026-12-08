@@ -14,7 +14,7 @@ from decimal import Decimal
 from urllib.parse import quote
 
 from django.db import transaction
-from django.db.models import Prefetch
+from django.db.models import F, Prefetch
 from django.utils import timezone
 
 from catalog.models import InventoryAdjustment, InventoryItem, Variant, Warehouse
@@ -296,16 +296,125 @@ def create_purchase_order(*, warehouse: Warehouse, lines: list[LineInput] | None
     if missing:
         raise PurchasingError(f"Variant not found: {missing[0]}")
 
+    po = _new_po(warehouse, user=user, supplier_reference=supplier_reference,
+                 expected_date=expected_date, notes=notes)
+    for vid, li in merged.items():
+        _add_line(po, variants[vid], qty=int(li.qty), unit_cost_eur=li.unit_cost_eur,
+                  link_demand=link_demand)
+    return po
+
+
+def _new_po(warehouse: Warehouse, *, user=None, supplier_reference: str = "",
+            expected_date: date | None = None, notes: str = "") -> PurchaseOrder:
     po = PurchaseOrder.objects.create(
         warehouse=warehouse, created_by=user if getattr(user, "is_authenticated", False) else None,
         supplier_reference=(supplier_reference or "").strip()[:120],
         expected_date=expected_date, notes=notes or "")
     po.number = f"PO-{po.created_at:%Y}-{po.id:05d}"
     po.save(update_fields=["number"])
-    for vid, li in merged.items():
-        _add_line(po, variants[vid], qty=int(li.qty), unit_cost_eur=li.unit_cost_eur,
-                  link_demand=link_demand)
     return po
+
+
+# ---------------------------------------------------------------- supplier cart
+#
+# Tiekėjo krepšelis = atviras PO juodraštis su klientų poreikiu. Prekės į jį
+# dedamos per kelias dienas (iš užsakymo kortelės ar „Reikia užsakyti“), o
+# paleidus (mark_ordered) visi susiję klientų užsakymai tampa „Užsakyta“.
+
+def open_cart(warehouse: Warehouse) -> PurchaseOrder | None:
+    return (PurchaseOrder.objects
+            .filter(warehouse=warehouse, status=POStatus.DRAFT, lines__demands__isnull=False)
+            .distinct().order_by("-created_at", "-id").first())
+
+
+@transaction.atomic
+def add_to_cart(*, warehouse: Warehouse, order_line_ids: list[int] | None = None,
+                variant_ids: list[int] | None = None, user=None) -> PurchaseOrder:
+    """Neužsakytus klientų poreikius deda į tiekėjo krepšelį (sukuria, jei nėra)."""
+    if warehouse.effective_fulfillment_route not in ff.SUPPLIER_ROUTES:
+        raise PurchasingError("Warehouse is not a supplier warehouse")
+    # Vienas krepšelis tiekėjui: lygiagretūs dėjimai eina paeiliui.
+    Warehouse.objects.select_for_update().get(id=warehouse.id)
+    qs = _demand_lines_qs().filter(fulfillment_part__warehouse=warehouse, variant__isnull=False)
+    if order_line_ids is not None:
+        qs = qs.filter(id__in=order_line_ids)
+    if variant_ids is not None:
+        qs = qs.filter(variant_id__in=variant_ids)
+    wanted: dict[int, list[tuple[OrderLine, int]]] = defaultdict(list)
+    for line in sorted(qs.select_for_update(of=("self",)), key=_paid_key):
+        qty = outstanding_qty(line)
+        if qty > 0:
+            wanted[line.variant_id].append((line, qty))
+    if not wanted:
+        raise PurchasingError("Nėra ką dėti į krepšelį: prekės jau užsakytos arba "
+                              "užsakymas neapmokėtas.")
+    po = open_cart(warehouse)
+    po = _lock(po) if po is not None else _new_po(warehouse, user=user)
+    variants = {v.id: v for v in Variant.objects.select_related("product").filter(id__in=wanted)}
+    for vid, entries in wanted.items():
+        add = sum(q for _, q in entries)
+        po_line = PurchaseOrderLine.objects.select_for_update().filter(
+            purchase_order=po, variant_id=vid).first()
+        if po_line is None:
+            po_line = _add_line(po, variants[vid], qty=add, unit_cost_eur=None, link_demand=False)
+        else:
+            po_line.qty_ordered = int(po_line.qty_ordered) + add
+            po_line.save(update_fields=["qty_ordered"])
+        for line, qty in entries:
+            demand, created = PurchaseOrderDemand.objects.get_or_create(
+                po_line=po_line, order_line=line, defaults={"qty": qty})
+            if not created:
+                demand.qty = int(demand.qty) + qty
+                demand.save(update_fields=["qty"])
+    po.save(update_fields=["updated_at"])
+    return po
+
+
+@dataclass
+class PartCoverage:
+    uncovered: int
+    cart: PurchaseOrder | None
+    purchase_orders: list[PurchaseOrder]
+    # Neuždengti vienetai, kuriuos galima dėti į krepšelį (yra tiekėjas ir variantas).
+    cartable: int = 0
+
+
+def part_coverage(part: FulfillmentPart) -> PartCoverage:
+    """Kiek dalies vienetų dar neįtraukta į jokį PO ir kuriuose PO ji yra."""
+    demands = (PurchaseOrderDemand.objects
+               .filter(order_line__fulfillment_part=part,
+                       po_line__purchase_order__status__in=COVERING_STATUSES)
+               .select_related("po_line__purchase_order"))
+    covered: dict[int, int] = defaultdict(int)
+    pos: dict[int, PurchaseOrder] = {}
+    for d in demands:
+        covered[d.order_line_id] += _pending(d)
+        pos[d.po_line.purchase_order_id] = d.po_line.purchase_order
+    uncovered = cartable = 0
+    for ln in part.lines.all():
+        left = max(0, int(ln.qty) - int(ln.qty_received) - covered[ln.id])
+        uncovered += left
+        if part.warehouse_id and ln.variant_id:
+            cartable += left
+    ordered = sorted(pos.values(), key=lambda p: p.id)
+    cart = next((p for p in ordered if p.status == POStatus.DRAFT), None)
+    return PartCoverage(uncovered=uncovered, cart=cart, purchase_orders=ordered,
+                        cartable=cartable)
+
+
+def sync_part_from_sent_po(part: FulfillmentPart, *, user=None) -> None:
+    """Dalis „Reikia užsakyti“, kurią visą jau dengia išsiųstas PO (pvz. PO paleistas,
+    kol dalis buvo „Problema“) – pažymima užsakyta pagal tą PO."""
+    if part.status != PartStatus.TO_ORDER or part.route not in ff.SUPPLIER_ROUTES:
+        return
+    po = (PurchaseOrder.objects
+          .filter(status__in=SENT_STATUSES, lines__demands__order_line__fulfillment_part=part,
+                  lines__demands__qty__gt=F("lines__demands__qty_received"))
+          .order_by("-id").first())
+    if po is None or _uncovered_by_sent(part) > 0:
+        return
+    ff.mark_ordered(part, user=user, supplier_reference=po.supplier_reference or po.number,
+                    expected_date=po.expected_date, note=f"PO {po.number}")
 
 
 def _add_line(po: PurchaseOrder, variant: Variant, *, qty: int, unit_cost_eur: Decimal | None,
@@ -407,9 +516,10 @@ def _reset_uncovered(part_ids: list[int], *, po: PurchaseOrder, user=None) -> No
     parts = (FulfillmentPart.objects.select_for_update(of=("self",))
              .select_related("order", "warehouse").filter(id__in=set(part_ids)).order_by("id"))
     for part in parts:
-        if part.status != PartStatus.ORDERED or _uncovered_by_sent(part) == 0:
+        # Ir dalinai gautos: likę vienetai grįžta į „Reikia užsakyti“.
+        if part.status not in {PartStatus.ORDERED, PartStatus.PARTIALLY_RECEIVED}:
             continue
-        if any(int(ln.qty_received) for ln in part.lines.all()):
+        if _uncovered_by_sent(part) == 0:
             continue
         ff.reset_to_order(part, user=user, reason=f"PO {po.number}")
 
