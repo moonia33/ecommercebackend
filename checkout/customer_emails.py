@@ -95,7 +95,7 @@ def send_payment_reminders(*, now=None) -> int:
             continue
         order = Order.objects.select_related("user", "shop").get(pk=oid)
         if _send(order, "payment_reminder", {
-            "deadline": timezone.localtime(order.created_at + timedelta(hours=ttl)).date(),
+            "deadline": order.created_at + timedelta(hours=ttl),
             "bank": _bank(order),
         }):
             sent += 1

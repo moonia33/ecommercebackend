@@ -9,7 +9,7 @@ from decimal import Decimal
 from typing import Callable
 
 from . import blocks as b
-from .formatting import fdate, money
+from .formatting import fdate, fdatetime, money
 from .i18n import Translator
 
 
@@ -286,7 +286,7 @@ def order_received(e: EmailBuild):
 @email("payment_reminder", title="Priminimas apmokėti",
        sample=_order(deadline="2026-12-11", bank=_sample_bank()))
 def payment_reminder(e: EmailBuild):
-    deadline = e.date(e.c.get("deadline")) if e.c.get("deadline") else ""
+    deadline = fdatetime(e.c.get("deadline"), e.lang) if e.c.get("deadline") else ""
     return [
         b.heading(e.t("title")),
         b.paragraph(e.t("intro")),

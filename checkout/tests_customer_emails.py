@@ -40,6 +40,8 @@ class CustomerPaymentEmailTests(TestCase):
         self.assertEqual(mail.language_code, "lv")
         self.assertIn(f"Nr. {due.id}", mail.subject)
         self.assertIn("50,00", mail.body_text)
+        cutoff = timezone.localtime(due.created_at + timedelta(hours=72))
+        self.assertIn(f"{cutoff:%H:%M}", mail.body_text)
 
     def test_reminder_uses_current_order_total(self):
         o = self._order(age_hours=50)
