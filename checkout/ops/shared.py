@@ -49,6 +49,7 @@ from checkout.models import (
     Shipment,
     Surcharge,
 )
+from checkout.statuses import get_status_label
 from checkout.order_state import mark_order_cancelled, mark_order_paid, refresh_refund_status
 from checkout.services import (
     capture_inventory_for_order, finalize_paid_order, release_inventory_for_order)
@@ -543,8 +544,29 @@ class OpsPaymentOut(Schema):
     amount_gross: str
     currency: str
     external_id: str = ""
+    provider_label: str = ""
+    bank_name: str = ""
+    payer_iban: str = ""
     created_at: str
     updated_at: str
+
+
+def ops_payment_out(pi) -> "OpsPaymentOut":
+    hook = (pi.raw_response or {}).get("last_webhook") or {}
+    return OpsPaymentOut(
+        id=int(pi.id),
+        order_id=int(pi.order_id),
+        provider=(pi.provider or ""),
+        status=(pi.status or ""),
+        amount_gross=_to_money_str(pi.amount_gross),
+        currency=(pi.currency or ""),
+        external_id=(pi.external_id or ""),
+        provider_label=get_status_label("payment_provider", pi.provider or "", "lt"),
+        bank_name=str(hook.get("paymentProviderName") or "").strip(),
+        payer_iban=str(hook.get("senderIban") or "").strip(),
+        created_at=_to_iso(pi.created_at),
+        updated_at=_to_iso(pi.updated_at),
+    )
 
 
 class OpsPaymentListOut(Schema):
@@ -1576,17 +1598,7 @@ def _serialize_ops_order_detail(order: Order) -> OpsOrderDetailOut:
     ]
 
     payments = [
-        OpsPaymentOut(
-            id=int(pi.id),
-            order_id=int(pi.order_id),
-            provider=(pi.provider or ""),
-            status=(pi.status or ""),
-            amount_gross=_to_money_str(pi.amount_gross),
-            currency=(pi.currency or ""),
-            external_id=(pi.external_id or ""),
-            created_at=_to_iso(pi.created_at),
-            updated_at=_to_iso(pi.updated_at),
-        )
+        ops_payment_out(pi)
         for pi in PaymentIntent.objects.filter(order_id=order.id).order_by("-created_at", "-id")
     ]
 
