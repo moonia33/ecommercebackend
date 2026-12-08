@@ -124,10 +124,16 @@ def send_return_update(ret: ReturnRequest) -> bool:
            ReturnRequest.Status.REJECTED: "return_rejected"}.get(ret.status)
     if key is None:
         return False
+    lines = list(ret.lines.select_related("order_line").all())
+    # Gauta: rodome tik užregistruotus kiekius; jei ops pažymėjo būseną be eilučių – prašytus.
+    if key == "return_received" and any(rl.received_qty for rl in lines):
+        qty = {rl.pk: rl.received_qty for rl in lines}
+    else:
+        qty = {rl.pk: rl.qty for rl in lines}
     return _send(ret.order, key, {
         "return_number": ret.number,
-        "return_lines": [{"name": rl.order_line.name or rl.order_line.sku, "qty": rl.qty}
-                         for rl in ret.lines.select_related("order_line").all()],
+        "return_lines": [{"name": rl.order_line.name or rl.order_line.sku, "qty": qty[rl.pk]}
+                         for rl in lines if qty[rl.pk] > 0],
     })
 
 
