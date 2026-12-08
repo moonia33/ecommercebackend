@@ -122,7 +122,13 @@ def next_actions(part: FulfillmentPart, coverage=None) -> list[str]:
         if coverage is None:
             from checkout.purchasing import part_coverage
             coverage = part_coverage(part)
-        actions.append("open_cart" if coverage.uncovered == 0 and coverage.cart else "add_to_cart")
+        if coverage.cartable > 0:
+            actions.append("add_to_cart")
+        elif coverage.cart:
+            actions.append("open_cart")
+        else:
+            # Nėra tiekėjo / varianto krepšeliui – užsakoma ranka.
+            actions.append("mark_ordered")
     elif st in {Status.ORDERED, Status.PARTIALLY_RECEIVED}:
         actions.append("mark_shipped" if part.route in DIRECT_ROUTES else "receive")
     elif st == Status.PROBLEM:
@@ -472,6 +478,9 @@ def resolve_problem(part: FulfillmentPart, *, user=None, note: str = "") -> Fulf
     part.problem_reason = ""
     _set_status(part, derive_status(part), user=user, event="part_problem_resolved",
                 extra_fields=["problem_reason"], payload={"note": note})
+    if part.status == Status.TO_ORDER:
+        from checkout.purchasing import sync_part_from_sent_po
+        sync_part_from_sent_po(part, user=user)
     refresh_order_fulfillment(part.order)
     return part
 

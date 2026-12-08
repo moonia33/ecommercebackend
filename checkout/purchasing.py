@@ -375,6 +375,8 @@ class PartCoverage:
     uncovered: int
     cart: PurchaseOrder | None
     purchase_orders: list[PurchaseOrder]
+    # Neuždengti vienetai, kuriuos galima dėti į krepšelį (yra tiekėjas ir variantas).
+    cartable: int = 0
 
 
 def part_coverage(part: FulfillmentPart) -> PartCoverage:
@@ -388,11 +390,30 @@ def part_coverage(part: FulfillmentPart) -> PartCoverage:
     for d in demands:
         covered[d.order_line_id] += _pending(d)
         pos[d.po_line.purchase_order_id] = d.po_line.purchase_order
-    uncovered = sum(max(0, int(ln.qty) - int(ln.qty_received) - covered[ln.id])
-                    for ln in part.lines.all())
+    uncovered = cartable = 0
+    for ln in part.lines.all():
+        left = max(0, int(ln.qty) - int(ln.qty_received) - covered[ln.id])
+        uncovered += left
+        if part.warehouse_id and ln.variant_id:
+            cartable += left
     ordered = sorted(pos.values(), key=lambda p: p.id)
     cart = next((p for p in ordered if p.status == POStatus.DRAFT), None)
-    return PartCoverage(uncovered=uncovered, cart=cart, purchase_orders=ordered)
+    return PartCoverage(uncovered=uncovered, cart=cart, purchase_orders=ordered,
+                        cartable=cartable)
+
+
+def sync_part_from_sent_po(part: FulfillmentPart, *, user=None) -> None:
+    """Dalis „Reikia užsakyti“, kurią visą jau dengia išsiųstas PO (pvz. PO paleistas,
+    kol dalis buvo „Problema“) – pažymima užsakyta pagal tą PO."""
+    if part.status != PartStatus.TO_ORDER or part.route not in ff.SUPPLIER_ROUTES:
+        return
+    po = (PurchaseOrder.objects
+          .filter(status__in=SENT_STATUSES, lines__demands__order_line__fulfillment_part=part)
+          .order_by("-id").first())
+    if po is None or _uncovered_by_sent(part) > 0:
+        return
+    ff.mark_ordered(part, user=user, supplier_reference=po.supplier_reference or po.number,
+                    expected_date=po.expected_date, note=f"PO {po.number}")
 
 
 def _add_line(po: PurchaseOrder, variant: Variant, *, qty: int, unit_cost_eur: Decimal | None,

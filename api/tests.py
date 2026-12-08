@@ -4560,3 +4560,17 @@ class OpsPurchaseOrderTests(TestCase):
         part, _ = self._remote_part(o1)
         self.assertEqual(part["status"], "to_order")
         self.assertIsNotNone(part["cart_po_id"])
+
+    def test_problem_part_resolved_after_cart_release_becomes_ordered(self):
+        self._auth()
+        o1, _ = self._two_orders()
+        part, _ = self._remote_part(o1)
+        cart_id = self._part_action(o1, part["id"], "add-to-cart").json()["fulfillment_parts"][0]["cart_po_id"]
+        self._part_action(o1, part["id"], "report-problem", reason="Tiekėjas vėluoja")
+        self._post(f"/purchase-orders/{cart_id}/actions/mark-ordered", supplier_reference="SUP-1")
+        self.assertEqual(self._remote_part(o1)[0]["status"], "problem")
+        res = self._part_action(o1, part["id"], "resolve-problem")
+        self.assertEqual(res.status_code, 200, res.content[:300])
+        part, _ = self._remote_part(o1)
+        self.assertEqual(part["status"], "ordered")
+        self.assertEqual(part["supplier_reference"], "SUP-1")
