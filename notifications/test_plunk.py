@@ -52,6 +52,7 @@ class PlunkEventTests(TestCase):
         ev = PlunkEvent.objects.get()
         self.assertEqual(ev.event, "order.placed")
         self.assertEqual(ev.dedupe_key, f"order:{o.id}:placed")
+        ev.data = plunk._body(ev)["data"]
         self.assertEqual(ev.data["locale"], "lv")
         self.assertEqual(ev.data["shopCode"], "bz")
         self.assertEqual(ev.data["cartItemsCount"], 0)
@@ -63,6 +64,7 @@ class PlunkEventTests(TestCase):
             mark_order_paid(o)
             mark_order_paid(o)
         paid = PlunkEvent.objects.get(event="order.paid")
+        paid.data = plunk._body(paid)["data"]
         self.assertEqual(paid.data["ordersCount"], 1)
         self.assertEqual(paid.data["lastOrderStatus"], "paid")
         self.assertTrue(paid.data["isCustomer"])
@@ -71,6 +73,23 @@ class PlunkEventTests(TestCase):
             mark_order_cancelled(o, refunded=True)
         self.assertEqual(set(PlunkEvent.objects.values_list("event", flat=True)),
                          {"order.placed", "order.paid", "order.cancelled", "order.refunded"})
+
+    def test_refund_payload_reads_saved_state(self):
+        o = self._order(payment_status=Order.PaymentStatus.PAID)
+        # Įvykis sukuriamas prieš išsaugojimą (kaip be tranzakcijos), duomenys – siunčiant.
+        with self.captureOnCommitCallbacks() as cbs:
+            mark_order_cancelled(o, refunded=True, save=False)
+        for cb in cbs:
+            cb()
+        o.save()
+        ev = PlunkEvent.objects.get(event="order.refunded")
+        with patch.object(plunk, "_request", return_value=_resp(202)) as req:
+            plunk.flush()
+        data = req.call_args.kwargs["json"]["data"]
+        self.assertEqual(data["lastOrderStatus"], "refunded")
+        self.assertEqual(data["ordersCount"], 0)
+        ev.refresh_from_db()
+        self.assertEqual(ev.data["order"]["value"]["id"], o.id)
 
     def test_cart_collapses_pending(self):
         item = SimpleNamespace(variant_id=7, sku="S7", name="Ritė", variant_name="2000", product_slug="rite",

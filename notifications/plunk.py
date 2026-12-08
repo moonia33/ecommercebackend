@@ -269,23 +269,39 @@ def order_payload(order, lang: str) -> dict:
     return out
 
 
-def order_event(order_id: int, event: str) -> bool:
-    """`order.<event>` vieną kartą užsakymui. Duomenys skaitomi commit'o metu."""
-    from checkout.models import Order
-
-    if event not in ORDER_EVENTS:
-        raise ValueError(event)
-    order = Order.objects.select_related("user", "shop").filter(pk=order_id).first()
-    email = (getattr(getattr(order, "user", None), "email", "") or "").strip()
-    if order is None or not email:
-        return False
+def order_data(order, event: str) -> dict:
     lang = order.customer_language
     data = contact(order.user, lang, order.shop)
     data.update(contact_aggregates(order))
     if event == "placed":
         data["cartItemsCount"] = 0
     data["order"] = {"value": order_payload(order, lang), "persistent": False}
-    return enqueue(f"order.{event}", email, data, dedupe_key=f"order:{order.id}:{event}")
+    return data
+
+
+def order_event(order_id: int, event: str) -> bool:
+    """`order.<event>` vieną kartą užsakymui. Duomenys (agregatai, būsena)
+    sudaromi siunčiant, kai būsenos pakeitimas jau tikrai išsaugotas."""
+    from checkout.models import Order
+
+    if event not in ORDER_EVENTS:
+        raise ValueError(event)
+    order = Order.objects.select_related("user").filter(pk=order_id).first()
+    email = (getattr(getattr(order, "user", None), "email", "") or "").strip()
+    if order is None or not email:
+        return False
+    return enqueue(f"order.{event}", email, {"orderId": order.id},
+                   dedupe_key=f"order:{order.id}:{event}")
+
+
+def _resolve_order_data(ev) -> None:
+    from checkout.models import Order
+
+    if not ev.event.startswith("order.") or set(ev.data or {}) != {"orderId"}:
+        return
+    order = Order.objects.select_related("user", "shop").filter(pk=ev.data["orderId"]).first()
+    if order is not None and order.user_id:
+        ev.data = order_data(order, ev.event.split(".", 1)[1])
 
 
 def emit_order(order_id: int, event: str) -> None:
@@ -319,6 +335,7 @@ def _is_subscribed_contact(email: str) -> bool | None:
 
 
 def _body(ev) -> dict:
+    _resolve_order_data(ev)
     body = {"event": ev.event, "email": ev.email, "data": ev.data or {}}
     if ev.subscribed is not None:
         body["subscribed"] = ev.subscribed
@@ -363,7 +380,8 @@ def _deliver(ev) -> None:
     else:
         ev.status, ev.last_error = PlunkEvent.Status.FAILED, f"HTTP {status}: {error}"
         logger.warning("Plunk event %s failed: HTTP %s %s", ev.id, status, error[:200])
-    ev.save(update_fields=["status", "attempts", "next_attempt_at", "last_error", "sent_at", "updated_at"])
+    ev.save(update_fields=["status", "attempts", "next_attempt_at", "last_error", "sent_at", "data",
+                           "updated_at"])
 
 
 def flush(*, limit: int = BATCH) -> int:
