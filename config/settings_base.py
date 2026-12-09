@@ -359,6 +359,12 @@ LPEXPRESS_SHIPPING_NET_EUR = env("LPEXPRESS_SHIPPING_NET_EUR", default="0.00")
 DEFAULT_SHIPPING_TAX_CLASS_CODE = env(
     "DEFAULT_SHIPPING_TAX_CLASS_CODE", default="standard")
 
+# Nuotolinis (remote) sandėlis be savo DeliveryRule: pristatymo terminas
+# darbo dienomis „min,max“.
+DELIVERY_REMOTE_DEFAULT_BUSINESS_DAYS = tuple(
+    int(x) for x in env.list(
+        "DELIVERY_REMOTE_DEFAULT_BUSINESS_DAYS", default=["7", "10"])[:2])
+
 # Checkout consents (defaults are safe for dev; set explicit versions in prod)
 CHECKOUT_TERMS_VERSION = env("CHECKOUT_TERMS_VERSION", default="v1")
 CHECKOUT_PRIVACY_VERSION = env("CHECKOUT_PRIVACY_VERSION", default="v1")
