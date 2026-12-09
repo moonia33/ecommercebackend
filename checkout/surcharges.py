@@ -107,12 +107,17 @@ def _settle_zero_balance(order: Order) -> None:
         ).first()
         if pi is None or Decimal(locked.total_gross or 0) > pi.gift_card_amount:
             return
+        original_provider = pi.provider
+        # Kaip checkout'e visą sumą padengus kortele: surinkta = kortelės nurašymas.
+        if pi.gift_card_amount > 0:
+            pi.provider = PaymentIntent.Provider.GIFT_CARD
+        pi.amount_gross = pi.gift_card_amount
         pi.status = PaymentIntent.Status.SUCCEEDED
-        pi.save(update_fields=["status", "updated_at"])
+        pi.save(update_fields=["provider", "amount_gross", "status", "updated_at"])
         mark_order_paid(locked)
         OrderEvent.objects.create(
             order=locked, kind=OrderEvent.Kind.PAYMENT, name="zero_balance_auto_paid",
-            payload={"payment_id": pi.id, "provider": pi.provider,
+            payload={"payment_id": pi.id, "provider": original_provider,
                      "gift_card_amount": str(pi.gift_card_amount)})
         finalize_paid_order(order_id=locked.pk)
     for f in ("status", "payment_status", "paid_at"):

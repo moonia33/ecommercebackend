@@ -106,6 +106,21 @@ class CustomerPaymentEmailTests(TestCase):
         self.assertEqual(o.payment_status, Order.PaymentStatus.UNPAID)
         self.assertEqual(PaymentIntent.objects.get(order=o).status, PaymentIntent.Status.PENDING)
 
+    def test_zero_balance_then_higher_total_charges_only_difference(self):
+        from checkout.surcharges import reconcile_order_balance
+
+        o = self._order(age_hours=50)
+        PaymentIntent.objects.filter(order=o).update(gift_card_amount=Decimal("20.00"))
+        o.total_gross = Decimal("20.00")
+        o.save(update_fields=["total_gross"])
+        reconcile_order_balance(order=o)
+        o.refresh_from_db()
+        o.total_gross = Decimal("25.00")
+        o.save(update_fields=["total_gross"])
+        charge = reconcile_order_balance(order=o)
+        self.assertEqual(charge.direction, Surcharge.Direction.CHARGE)
+        self.assertEqual(charge.amount_gross, Decimal("5.00"))
+
     def test_expired_bank_transfer_gets_cancel_email_gateway_silent(self):
         from checkout.services import expire_pending_payment_reservations
 
