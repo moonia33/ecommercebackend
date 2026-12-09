@@ -189,7 +189,7 @@ def _build_lines(invoice: Invoice, order: Order) -> list[InvoiceLine]:
     for disc in order.discounts.all():
         d_net = (Decimal(disc.net) * share).quantize(cent)
         d_vat = (Decimal(disc.vat) * share).quantize(cent)
-        d_gross = (Decimal(disc.gross) * share).quantize(cent)
+        d_gross = d_net + d_vat if share != 1 else Decimal(disc.gross)
         if d_gross == 0 and disc.gross:
             continue
         lines.append(InvoiceLine(
