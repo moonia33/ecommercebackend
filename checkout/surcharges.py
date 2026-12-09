@@ -102,10 +102,10 @@ def _settle_zero_balance(order: Order) -> None:
                 or locked.payment_status in Order.PAID_PAYMENT_STATUSES):
             return
         pi = PaymentIntent.objects.select_for_update().filter(
-            order=locked, status=PaymentIntent.Status.PENDING, amount_gross__lte=0,
+            order=locked, status=PaymentIntent.Status.PENDING,
             provider__in=[PaymentIntent.Provider.BANK_TRANSFER, PaymentIntent.Provider.COD],
         ).first()
-        if pi is None:
+        if pi is None or Decimal(locked.total_gross or 0) > pi.gift_card_amount:
             return
         pi.status = PaymentIntent.Status.SUCCEEDED
         pi.save(update_fields=["status", "updated_at"])

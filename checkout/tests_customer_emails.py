@@ -95,6 +95,17 @@ class CustomerPaymentEmailTests(TestCase):
         self.assertEqual(o.status, Order.Status.CANCELLED)
         self.assertEqual(PaymentIntent.objects.get(order=o).status, PaymentIntent.Status.PENDING)
 
+    def test_zero_balance_rechecks_locked_total(self):
+        from checkout.surcharges import _settle_zero_balance
+
+        o = self._order(age_hours=50)
+        PaymentIntent.objects.filter(order=o).update(
+            gift_card_amount=Decimal("20.00"), amount_gross=Decimal("0.00"))
+        _settle_zero_balance(o)
+        o.refresh_from_db()
+        self.assertEqual(o.payment_status, Order.PaymentStatus.UNPAID)
+        self.assertEqual(PaymentIntent.objects.get(order=o).status, PaymentIntent.Status.PENDING)
+
     def test_expired_bank_transfer_gets_cancel_email_gateway_silent(self):
         from checkout.services import expire_pending_payment_reservations
 
