@@ -889,9 +889,11 @@ class OrderAdmin(admin.ModelAdmin):
                 "updated_at",
             ]
         )
-        from checkout.surcharges import sync_unpaid_offline_intent
+        from checkout.surcharges import reconcile_order_balance, sync_unpaid_offline_intent
 
-        sync_unpaid_offline_intent(order)
+        if sync_unpaid_offline_intent(order):
+            # Suma nukrito žemiau dovanų kortelės dalies – perteklius grąžinamas.
+            reconcile_order_balance(order=order, user=request.user)
 
     def save_model(self, request, obj, form, change):
         from checkout.models import PaymentIntent
