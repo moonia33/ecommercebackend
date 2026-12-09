@@ -87,6 +87,36 @@ def sync_unpaid_offline_intent(order: Order) -> None:
         provider__in=[PaymentIntent.Provider.BANK_TRANSFER, PaymentIntent.Provider.COD],
     ).update(amount_gross=Greatest(
         models.Subquery(total) - models.F("gift_card_amount"), Decimal("0")))
+    _settle_zero_balance(order)
+
+
+def _settle_zero_balance(order: Order) -> None:
+    """Redagavus užsakymą nebeliko ką mokėti (pvz. visą sumą dengia dovanų kortelė):
+    užsakymas laikomas apmokėtu, kad negautų 0 € priminimo ir nebūtų atšauktas."""
+    from checkout.order_state import mark_order_paid
+    from checkout.services import finalize_paid_order
+
+    with transaction.atomic():
+        locked = Order.objects.select_for_update().filter(pk=order.pk).first()
+        if (locked is None or locked.status == Order.Status.CANCELLED
+                or locked.payment_status in Order.PAID_PAYMENT_STATUSES):
+            return
+        pi = PaymentIntent.objects.select_for_update().filter(
+            order=locked, status=PaymentIntent.Status.PENDING, amount_gross__lte=0,
+            provider__in=[PaymentIntent.Provider.BANK_TRANSFER, PaymentIntent.Provider.COD],
+        ).first()
+        if pi is None:
+            return
+        pi.status = PaymentIntent.Status.SUCCEEDED
+        pi.save(update_fields=["status", "updated_at"])
+        mark_order_paid(locked)
+        OrderEvent.objects.create(
+            order=locked, kind=OrderEvent.Kind.PAYMENT, name="zero_balance_auto_paid",
+            payload={"payment_id": pi.id, "provider": pi.provider,
+                     "gift_card_amount": str(pi.gift_card_amount)})
+        finalize_paid_order(order_id=locked.pk)
+    for f in ("status", "payment_status", "paid_at"):
+        setattr(order, f, getattr(locked, f))
 
 
 @transaction.atomic
