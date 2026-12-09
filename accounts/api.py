@@ -265,6 +265,7 @@ def otp_verify(request, payload: OTPVerifyIn):
     if created:
         user.set_unusable_password()
         user.save(update_fields=["password"])
+        _plunk_registered(request, user)
 
     access = issue_access_token(user_id=user.id)
     refresh = issue_refresh_token(user_id=user.id)
@@ -283,6 +284,13 @@ def otp_verify(request, payload: OTPVerifyIn):
     return resp
 
 
+def _plunk_registered(request, user) -> None:
+    from notifications import plunk
+
+    plunk.on_commit(plunk.customer_registered, user,
+                    lang=get_request_language_code(request), shop=getattr(request, "shop", None))
+
+
 @router.post("/register", response=StatusOut)
 def register(request, payload: RegisterIn):
     try:
@@ -294,6 +302,7 @@ def register(request, payload: RegisterIn):
         )
     except IntegrityError:
         raise HttpError(400, "User with this email already exists")
+    _plunk_registered(request, user)
 
     access = issue_access_token(user_id=user.id)
     refresh = issue_refresh_token(user_id=user.id)

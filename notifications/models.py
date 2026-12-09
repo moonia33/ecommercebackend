@@ -1,5 +1,8 @@
+import uuid
+
 from django.conf import settings
 from django.db import models
+from django.utils import timezone
 
 
 class NewsletterSubscriber(models.Model):
@@ -76,3 +79,40 @@ class OutboundEmail(models.Model):
 
     def __str__(self) -> str:
         return f"{self.to_email} [{self.status}]"
+
+
+class PlunkEvent(models.Model):
+    """Outbox įvykiams į Plunk (`POST /v1/track`).
+
+    Pirkėjo užklausa tik įrašo eilutę; siunčia Celery užduotis su
+    pakartojimais. `dedupe_key` – įvykis vieną kartą (pvz. `order:5:paid`),
+    `collapse_key` – laukiantis įvykis perrašomas naujausiu (krepšelis).
+    """
+
+    class Status(models.TextChoices):
+        PENDING = "pending", "Laukia"
+        SENDING = "sending", "Siunčiama"
+        SENT = "sent", "Išsiųsta"
+        FAILED = "failed", "Nepavyko"
+
+    uuid = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
+    event = models.CharField(max_length=80)
+    email = models.EmailField()
+    subscribed = models.BooleanField(null=True, blank=True)
+    data = models.JSONField(default=dict, blank=True)
+    dedupe_key = models.CharField(max_length=120, null=True, blank=True, unique=True)
+    collapse_key = models.CharField(max_length=120, blank=True, default="", db_index=True)
+    status = models.CharField(max_length=10, choices=Status.choices, default=Status.PENDING)
+    attempts = models.PositiveSmallIntegerField(default=0)
+    next_attempt_at = models.DateTimeField(default=timezone.now)
+    last_error = models.TextField(blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    sent_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-id"]
+        indexes = [models.Index(fields=["status", "next_attempt_at"])]
+
+    def __str__(self):
+        return f"{self.event} → {self.email} ({self.status})"

@@ -1,6 +1,6 @@
 from django.contrib import admin
 
-from .models import EmailTemplate, OutboundEmail
+from .models import EmailTemplate, OutboundEmail, PlunkEvent
 
 
 @admin.register(EmailTemplate)
@@ -35,4 +35,17 @@ class OutboundEmailAdmin(admin.ModelAdmin):
         return False
 
     def has_change_permission(self, request, obj=None):
+        return False
+
+
+@admin.register(PlunkEvent)
+class PlunkEventAdmin(admin.ModelAdmin):
+    list_display = ("event", "email", "status", "attempts", "created_at", "sent_at")
+    list_filter = ("status", "event")
+    search_fields = ("email", "event", "dedupe_key")
+    ordering = ("-id",)
+    readonly_fields = ("uuid", "event", "email", "subscribed", "data", "dedupe_key", "collapse_key",
+                       "status", "attempts", "next_attempt_at", "last_error", "created_at", "sent_at")
+
+    def has_add_permission(self, request):
         return False
