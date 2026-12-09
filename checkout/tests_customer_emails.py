@@ -54,6 +54,47 @@ class CustomerPaymentEmailTests(TestCase):
         send_payment_reminders()
         self.assertIn("62,40", self._mails("payment_reminder").get().body_text)
 
+    def test_zero_balance_after_edit_marks_order_paid(self):
+        from checkout.models import OrderEvent
+        from checkout.surcharges import reconcile_order_balance
+
+        o = self._order(age_hours=50)
+        PaymentIntent.objects.filter(order=o).update(
+            gift_card_amount=Decimal("20.00"), amount_gross=Decimal("30.00"))
+        o.total_gross = Decimal("20.00")
+        o.save(update_fields=["total_gross"])
+        reconcile_order_balance(order=o)
+        o.refresh_from_db()
+        self.assertEqual(o.payment_status, Order.PaymentStatus.PAID)
+        self.assertNotIn(o.status, (Order.Status.PENDING, Order.Status.CANCELLED))
+        self.assertEqual(PaymentIntent.objects.get(order=o).status, PaymentIntent.Status.SUCCEEDED)
+        self.assertTrue(OrderEvent.objects.filter(order=o, name="zero_balance_auto_paid").exists())
+        self.assertEqual(send_payment_reminders(), 0)
+        self.assertEqual(self._mails("order_paid").count(), 1)
+
+    def test_remaining_balance_keeps_order_pending(self):
+        from checkout.surcharges import reconcile_order_balance
+
+        o = self._order(age_hours=50)
+        PaymentIntent.objects.filter(order=o).update(gift_card_amount=Decimal("20.00"))
+        o.total_gross = Decimal("20.01")
+        o.save(update_fields=["total_gross"])
+        reconcile_order_balance(order=o)
+        o.refresh_from_db()
+        self.assertEqual(o.payment_status, Order.PaymentStatus.UNPAID)
+        self.assertEqual(PaymentIntent.objects.get(order=o).amount_gross, Decimal("0.01"))
+
+    def test_zero_balance_ignores_cancelled_order(self):
+        from checkout.surcharges import reconcile_order_balance
+
+        o = self._order(age_hours=80, status=Order.Status.CANCELLED)
+        o.total_gross = Decimal("0.00")
+        o.save(update_fields=["total_gross"])
+        reconcile_order_balance(order=o)
+        o.refresh_from_db()
+        self.assertEqual(o.status, Order.Status.CANCELLED)
+        self.assertEqual(PaymentIntent.objects.get(order=o).status, PaymentIntent.Status.PENDING)
+
     def test_expired_bank_transfer_gets_cancel_email_gateway_silent(self):
         from checkout.services import expire_pending_payment_reservations
 
