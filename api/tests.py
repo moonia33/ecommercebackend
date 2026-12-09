@@ -315,6 +315,39 @@ class OpsOrderSearchTests(TestCase):
         self.assertIn(payload["status"], ["success", "failed"])
         self.assertTrue(OpsJob.objects.filter(id=payload["id"]).exists())
 
+    def test_ops_refund_inbank_cancels_contract(self):
+        from unittest.mock import patch
+
+        from payments.inbank import InbankError
+        self._set_auth_cookie(self.staff_user)
+        self.payment.provider = PaymentIntent.Provider.INBANK
+        self.payment.status = PaymentIntent.Status.SUCCEEDED
+        self.payment.raw_response = {"contract_uuid": "contract-9"}
+        self.payment.save(update_fields=["provider", "status", "raw_response"])
+        url = f"/api/v1/ops/payments/{self.payment.id}/refund"
+
+        with patch("payments.inbank.cancel_contract",
+                   side_effect=InbankError("boom")):
+            res = self.client.post(url, data={"note": "x"},
+                                   content_type="application/json",
+                                   HTTP_HOST="ops.local")
+        self.assertEqual(res.status_code, 502)
+        self.payment.refresh_from_db()
+        self.assertEqual(self.payment.status, PaymentIntent.Status.SUCCEEDED)
+
+        with patch("payments.inbank.cancel_contract",
+                   return_value={"status": "cancelled"}) as cancel:
+            res = self.client.post(url, data={"note": "x"},
+                                   content_type="application/json",
+                                   HTTP_HOST="ops.local")
+        self.assertEqual(res.status_code, 200)
+        cancel.assert_called_once_with("contract-9")
+        self.payment.refresh_from_db()
+        self.assertEqual(self.payment.status, PaymentIntent.Status.CANCELLED)
+        self.assertEqual(
+            self.payment.raw_response["contract_cancel"]["contract_uuid"],
+            "contract-9")
+
     def test_ops_payments_inventory_and_catalog_endpoints(self):
         self._set_auth_cookie(self.staff_user)
 
