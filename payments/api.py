@@ -193,6 +193,8 @@ def _handle_refund_webhook(decoded: dict) -> None:
             paid_at=timezone.now() if status == Surcharge.Status.RESOLVED else None,
         )
         refresh_refund_status(s.order)
+        from checkout.customer_emails import on_commit, send_refund_issued
+        on_commit(send_refund_issued, s)
         return
 
     with transaction.atomic():
@@ -214,6 +216,8 @@ def _handle_refund_webhook(decoded: dict) -> None:
             update += ["status", "external_id"]
         s.save(update_fields=update)
         refresh_refund_status(s.order)
+        from checkout.customer_emails import on_commit, send_refund_issued
+        on_commit(send_refund_issued, s)
 
     try:
         OrderEvent.objects.create(

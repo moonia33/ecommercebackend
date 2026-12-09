@@ -2,7 +2,8 @@ from __future__ import annotations
 
 from decimal import Decimal
 
-from django.db import transaction
+from django.db import models, transaction
+from django.db.models.functions import Greatest
 from django.utils import timezone
 
 from checkout.models import Order, OrderEvent, PaymentIntent, Surcharge
@@ -76,6 +77,54 @@ def balance_due(*, order: Order) -> Decimal:
         Decimal("0.01"))
 
 
+def sync_unpaid_offline_intent(order: Order) -> bool:
+    """Nesumokėtas pavedimas/atsiskaitymas atsiimant: laukiama suma seka užsakymo
+    sumą (be dovanų kortelės dalies), kad priminimas ir „pažymėti apmokėtu“ sutaptų.
+    Suma imama iš DB UPDATE metu – lygiagretus redagavimas neperrašo naujesnės."""
+    total = Order.objects.filter(pk=order.pk).values("total_gross")[:1]
+    PaymentIntent.objects.filter(
+        order=order, status=PaymentIntent.Status.PENDING,
+        provider__in=[PaymentIntent.Provider.BANK_TRANSFER, PaymentIntent.Provider.COD],
+    ).update(amount_gross=Greatest(
+        models.Subquery(total) - models.F("gift_card_amount"), Decimal("0")))
+    return _settle_zero_balance(order)
+
+
+def _settle_zero_balance(order: Order) -> bool:
+    """Redagavus užsakymą nebeliko ką mokėti (pvz. visą sumą dengia dovanų kortelė):
+    užsakymas laikomas apmokėtu, kad negautų 0 € priminimo ir nebūtų atšauktas."""
+    from checkout.order_state import mark_order_paid
+    from checkout.services import finalize_paid_order
+
+    with transaction.atomic():
+        locked = Order.objects.select_for_update().filter(pk=order.pk).first()
+        if (locked is None or locked.status == Order.Status.CANCELLED
+                or locked.payment_status in Order.PAID_PAYMENT_STATUSES):
+            return False
+        pi = PaymentIntent.objects.select_for_update().filter(
+            order=locked, status=PaymentIntent.Status.PENDING,
+            provider__in=[PaymentIntent.Provider.BANK_TRANSFER, PaymentIntent.Provider.COD],
+        ).first()
+        if pi is None or Decimal(locked.total_gross or 0) > pi.gift_card_amount:
+            return False
+        original_provider = pi.provider
+        # Kaip checkout'e visą sumą padengus kortele: surinkta = kortelės nurašymas.
+        if pi.gift_card_amount > 0:
+            pi.provider = PaymentIntent.Provider.GIFT_CARD
+        pi.amount_gross = pi.gift_card_amount
+        pi.status = PaymentIntent.Status.SUCCEEDED
+        pi.save(update_fields=["provider", "amount_gross", "status", "updated_at"])
+        mark_order_paid(locked)
+        OrderEvent.objects.create(
+            order=locked, kind=OrderEvent.Kind.PAYMENT, name="zero_balance_auto_paid",
+            payload={"payment_id": pi.id, "provider": original_provider,
+                     "gift_card_amount": str(pi.gift_card_amount)})
+        finalize_paid_order(order_id=locked.pk)
+    for f in ("status", "payment_status", "paid_at"):
+        setattr(order, f, getattr(locked, f))
+    return True
+
+
 @transaction.atomic
 def reconcile_order_balance(*, order: Order, reason: str = "",
                             user=None) -> Surcharge | None:
@@ -92,7 +141,7 @@ def reconcile_order_balance(*, order: Order, reason: str = "",
     has_payment = PaymentIntent.objects.filter(
         order=order, status=PaymentIntent.Status.SUCCEEDED
     ).exists()
-    if not has_payment:
+    if not has_payment and not sync_unpaid_offline_intent(order):
         return None
 
     due = balance_due(order=order)
@@ -311,6 +360,8 @@ def mark_surcharge_paid(*, surcharge: Surcharge, user=None) -> Surcharge:
     surcharge.save(update_fields=["status", "paid_at", "updated_at"])
     if surcharge.direction == Surcharge.Direction.REFUND:
         refresh_refund_status(surcharge.order)
+        from checkout.customer_emails import on_commit, send_refund_issued
+        on_commit(send_refund_issued, surcharge)
     OrderEvent.objects.create(
         order=surcharge.order,
         kind=OrderEvent.Kind.PAYMENT,
@@ -347,6 +398,8 @@ def resolve_refund(*, surcharge: Surcharge, user=None) -> Surcharge:
     surcharge.status = Surcharge.Status.RESOLVED
     surcharge.save(update_fields=["status", "updated_at"])
     refresh_refund_status(surcharge.order)
+    from checkout.customer_emails import on_commit, send_refund_issued
+    on_commit(send_refund_issued, surcharge)
     OrderEvent.objects.create(
         order=surcharge.order,
         kind=OrderEvent.Kind.PAYMENT,

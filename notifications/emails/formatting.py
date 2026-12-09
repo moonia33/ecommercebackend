@@ -49,6 +49,14 @@ def _as_date(value) -> date | None:
         return None
 
 
+def fdatetime(value, lang: str = "lt") -> str:
+    """Data ir laikas (vietos laiku), kai reikšmė – datetime; kitaip tik data."""
+    if isinstance(value, datetime):
+        local = timezone.localtime(value) if timezone.is_aware(value) else value
+        return f"{fdate(local, lang)} {local:%H:%M}"
+    return fdate(value, lang)
+
+
 def fdate(value, lang: str = "lt") -> str:
     d = _as_date(value)
     if d is None:
