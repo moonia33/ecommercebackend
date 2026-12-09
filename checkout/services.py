@@ -435,9 +435,9 @@ def finalize_paid_order(*, order_id: int) -> None:
 
     Called from all payment-success paths (Montonio webhook, Inbank
     callback, gift-card full cover, ops mark-paid): captures reserved
-    stock, redeems the coupon usage, issues purchased gift cards, and for
-    digital-only orders anchors DELIVERED so the billing signal issues
-    the invoice right away.
+    stock, redeems the coupon usage, issues purchased gift cards (plus
+    their handover act) and for digital-only orders anchors DELIVERED
+    (no sales invoice is issued for gift-card-only orders).
     """
     from checkout.models import Order
 
@@ -454,6 +454,15 @@ def finalize_paid_order(*, order_id: int) -> None:
         import logging
         logging.getLogger(__name__).exception(
             "gift card issuance failed for order %s", order_id)
+
+    # Dovanų kortelėms – priėmimo–perdavimo aktas (ne sąskaita faktūra).
+    from django.db import transaction as _tx
+    if Order.objects.filter(pk=order_id, issued_gift_cards__isnull=False).exists():
+        def _dispatch_act():
+            from billing.tasks import issue_gift_card_act_task
+            from config.celery import safe_delay
+            safe_delay(issue_gift_card_act_task, order_id)
+        _tx.on_commit(_dispatch_act)
 
     # Visas krepšelis skaitmeninis → nieko nepristatoma; DELIVERED
     # užkerta delivered_at + trigger'ina sąskaitą per billing signal'ą.

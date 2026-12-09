@@ -437,6 +437,37 @@ def download_order_invoice(request, order_id: int):
     )
 
 
+@router.get("/orders/{order_id}/gift-card-act", auth=_auth)
+def download_order_gift_card_act(request, order_id: int):
+    """Gift card handover act PDF for the customer's own order."""
+    _ensure_shop_context_if_strict(request)
+    user = _require_user(request)
+    shop_id = _request_shop_id(request)
+
+    order_qs = Order.objects.filter(user=user, id=order_id)
+    order_qs = order_qs.filter(shop_id=shop_id) if shop_id is not None else order_qs.filter(shop__isnull=True)
+    order = order_qs.first()
+    if order is None:
+        raise HttpError(404, "Order not found")
+
+    from billing.models import GiftCardAct
+    from billing.services import ensure_gift_card_act_pdf
+
+    act = GiftCardAct.objects.filter(order=order).first()
+    if act is None:
+        raise HttpError(404, "Gift card act not issued")
+    if not act.pdf:
+        try:
+            ensure_gift_card_act_pdf(act)
+        except Exception:
+            raise HttpError(409, "PDF unavailable")
+    return FileResponse(
+        act.pdf.open("rb"),
+        content_type="application/pdf",
+        filename=f"{act.number}.pdf",
+    )
+
+
 def _build_order_detail(o, language_code: str):
     from checkout.returns import (
         line_is_returnable, line_return_days, returned_qty_map)
@@ -576,6 +607,11 @@ def _build_order_detail(o, language_code: str):
             status=Invoice.Status.ISSUED).values_list("number", flat=True).first()
         invoice_number = inv or ""
 
+    from billing.models import GiftCardAct
+    gift_card_act_number = (
+        GiftCardAct.objects.filter(order_id=o.id)
+        .values_list("number", flat=True).first() or "")
+
     return OrderOut(
         id=o.id,
         status=o.status,
@@ -595,6 +631,7 @@ def _build_order_detail(o, language_code: str):
         tracking_number=o.tracking_number,
         delivered_at=(o.delivered_at.isoformat() if o.delivered_at else ""),
         invoice_number=invoice_number,
+        gift_card_act_number=gift_card_act_number,
         payment_provider=(pi.provider if pi else ""),
         payment_provider_label=labels["payment_provider_label"],
         payment_status=o.payment_status,

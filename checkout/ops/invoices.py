@@ -359,6 +359,10 @@ def ops_issue_order_invoice(request, order_id: int):
     _require_ops_user(request)
     order = _get_order_for_ops(order_id, shop_id=_request_shop_id(request))
     inv = issue_invoice_for_order(order)
+    if inv is None:
+        raise HttpError(
+            400, "Užsakyme tik dovanų kortelės – sąskaita neišrašoma "
+                 "(išrašomas priėmimo–perdavimo aktas)")
     return _serialize_invoice(inv)
 
 
@@ -444,4 +448,114 @@ def ops_invoice_pdf(request, invoice_id: int):
         inv.pdf.open("rb"),
         content_type="application/pdf",
         filename=f"{inv.number}.pdf",
+    )
+
+
+class OpsGiftCardActOut(Schema):
+    id: int
+    number: str
+    order_id: int
+    issue_date: str
+    currency: str
+    total: str
+    cards_count: int
+    has_pdf: bool
+    emailed_at: str = ""
+    accounting_emailed_at: str = ""
+
+
+def _serialize_gift_card_act(act) -> OpsGiftCardActOut:
+    return OpsGiftCardActOut(
+        id=int(act.id),
+        number=act.number,
+        order_id=int(act.order_id),
+        issue_date=act.issue_date.isoformat(),
+        currency=act.currency,
+        total=str(act.total),
+        cards_count=len(act.items or []),
+        has_pdf=bool(act.pdf),
+        emailed_at=act.emailed_at.isoformat() if act.emailed_at else "",
+        accounting_emailed_at=(
+            act.accounting_emailed_at.isoformat()
+            if act.accounting_emailed_at else ""),
+    )
+
+
+def _gift_card_act_for_ops(request, order_id: int):
+    from billing.models import GiftCardAct
+
+    order = _get_order_for_ops(order_id, shop_id=_request_shop_id(request))
+    act = GiftCardAct.objects.filter(order=order).first()
+    return order, act
+
+
+@router.get("/orders/{order_id}/gift-card-act", response=OpsGiftCardActOut, auth=_auth)
+def ops_get_gift_card_act(request, order_id: int):
+    """Dovanų kortelių priėmimo–perdavimo aktas (404 kol neišrašytas)."""
+    _ensure_shop_context_if_strict(request)
+    _require_ops_user(request)
+    _order, act = _gift_card_act_for_ops(request, order_id)
+    if act is None:
+        raise HttpError(404, "Gift card act not issued")
+    return _serialize_gift_card_act(act)
+
+
+@router.post("/orders/{order_id}/gift-card-act", response=OpsGiftCardActOut, auth=_auth)
+def ops_issue_gift_card_act(request, order_id: int):
+    """Issue the act now (idempotent); 400 when the order issued no cards."""
+    from billing.services import issue_gift_card_act_for_order
+
+    _ensure_shop_context_if_strict(request)
+    _require_ops_user(request)
+    order, act = _gift_card_act_for_ops(request, order_id)
+    if act is None:
+        act = issue_gift_card_act_for_order(order)
+    if act is None:
+        raise HttpError(400, "Užsakymas neišdavė dovanų kortelių")
+    return _serialize_gift_card_act(act)
+
+
+@router.post("/orders/{order_id}/gift-card-act/resend", response=OpsActionResultOut, auth=_auth)
+def ops_resend_gift_card_act(request, order_id: int):
+    """Re-email the act to the buyer and accounting."""
+    from billing.services import ensure_gift_card_act_pdf, send_gift_card_act_emails
+
+    _ensure_shop_context_if_strict(request)
+    _require_ops_user(request)
+    _order, act = _gift_card_act_for_ops(request, order_id)
+    if act is None:
+        raise HttpError(404, "Gift card act not issued")
+    try:
+        ensure_gift_card_act_pdf(act)
+    except Exception:
+        pass
+    sent = send_gift_card_act_emails(act, force=True)
+    ok = sent["buyer"] or sent["accounting"]
+    return OpsActionResultOut(
+        ok=ok,
+        message=(
+            "Act email queued" if ok else "No recipient / send failed"),
+        updated_ids=[act.id] if ok else [],
+        failed_ids=[] if ok else [act.id],
+    )
+
+
+@router.get("/orders/{order_id}/gift-card-act/pdf", auth=_auth)
+def ops_gift_card_act_pdf(request, order_id: int):
+    from billing.services import ensure_gift_card_act_pdf
+
+    _ensure_shop_context_if_strict(request)
+    _require_ops_user(request)
+    _order, act = _gift_card_act_for_ops(request, order_id)
+    if act is None:
+        raise Http404("Gift card act not issued")
+    if not act.pdf:
+        try:
+            ensure_gift_card_act_pdf(act)
+        except Exception:
+            raise HttpError(409, "PDF unavailable")
+    return FileResponse(
+        act.pdf.open("rb"),
+        content_type="application/pdf",
+        filename=f"{act.number}.pdf",
     )

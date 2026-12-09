@@ -11,8 +11,14 @@ from django.utils import timezone
 
 from checkout.models import Order
 
-from .invoice_i18n import invoice_labels
-from .models import Invoice, InvoiceLine, InvoiceSeries, ShopBillingProfile
+from .invoice_i18n import gift_card_act_labels, invoice_labels
+from .models import (
+    GiftCardAct,
+    Invoice,
+    InvoiceLine,
+    InvoiceSeries,
+    ShopBillingProfile,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -60,14 +66,30 @@ def _buyer_snapshot(order: Order) -> dict[str, Any]:
     }
 
 
+_DEFAULT_PREFIX = {
+    InvoiceSeries.Kind.SALES: "SF",
+    InvoiceSeries.Kind.CREDIT: "KRF",
+    InvoiceSeries.Kind.GIFT_CARD_ACT: "PPA",
+}
+
+
+def _series_prefix(profile: ShopBillingProfile | None, kind: str) -> str:
+    if profile:
+        configured = {
+            InvoiceSeries.Kind.SALES: profile.invoice_prefix,
+            InvoiceSeries.Kind.CREDIT: profile.credit_prefix,
+            InvoiceSeries.Kind.GIFT_CARD_ACT: profile.gift_card_act_prefix,
+        }.get(kind, "")
+        if configured:
+            return configured
+    return _DEFAULT_PREFIX.get(kind, "SF")
+
+
 @transaction.atomic
 def _next_invoice_number(shop, kind: str, year: int) -> str:
     """Atomically allocate the next number in the shop/kind/year series."""
     profile = _shop_profile(shop)
-    prefix = (
-        (profile.credit_prefix if kind == Invoice.Kind.CREDIT
-         else profile.invoice_prefix) if profile else ""
-    ) or ("KRF" if kind == Invoice.Kind.CREDIT else "SF")
+    prefix = _series_prefix(profile, kind)
     digits = int(profile.number_digits) if profile and profile.number_digits else 4
 
     series, _ = InvoiceSeries.objects.select_for_update().get_or_create(
@@ -89,9 +111,49 @@ def _invoice_totals(lines: list[InvoiceLine]) -> dict[str, str]:
     return {"net": str(net), "vat": str(vat), "gross": str(gross)}
 
 
+def _is_gift_card_line(ln) -> bool:
+    product = getattr(getattr(ln, "variant", None), "product", None)
+    return bool(getattr(product, "is_gift_card", False))
+
+
+def _invoiceable_order_lines(order: Order) -> list:
+    """Order lines that belong on the sales invoice.
+
+    Dovanų kortelė – mokėjimo priemonė (ne prekė): sąskaitoje jos nėra,
+    jai išrašomas priėmimo–perdavimo aktas (GiftCardAct).
+    """
+    return [
+        ln for ln in order.lines.select_related("variant__product").order_by("id")
+        if not _is_gift_card_line(ln)
+    ]
+
+
+def order_needs_sales_invoice(order: Order) -> bool:
+    """False only when every line is a gift card (nothing to invoice)."""
+    lines = list(order.lines.select_related("variant__product"))
+    return not lines or any(not _is_gift_card_line(ln) for ln in lines)
+
+
+def _discount_share(order: Order, physical: list) -> Decimal:
+    """Share of order-level discounts attributable to invoiced lines.
+
+    Kuponas skaičiuojamas nuo viso prekių krepšelio; jei jame buvo ir
+    dovanų kortelių, sąskaitoje paliekama tik fizinėms prekėms tenkanti
+    nuolaidos dalis (proporcingai bruto sumai).
+    """
+    all_gross = sum((Decimal(ln.total_gross) for ln in order.lines.all()),
+                    Decimal("0.00"))
+    phys_gross = sum((Decimal(ln.total_gross) for ln in physical),
+                     Decimal("0.00"))
+    if all_gross <= 0 or phys_gross >= all_gross:
+        return Decimal("1")
+    return phys_gross / all_gross
+
+
 def _build_lines(invoice: Invoice, order: Order) -> list[InvoiceLine]:
     lines: list[InvoiceLine] = []
-    for i, ln in enumerate(order.lines.all().order_by("id")):
+    physical = _invoiceable_order_lines(order)
+    for i, ln in enumerate(physical):
         lines.append(InvoiceLine(
             invoice=invoice,
             order_line=ln,
@@ -122,27 +184,40 @@ def _build_lines(invoice: Invoice, order: Order) -> list[InvoiceLine]:
             total_gross=fee.gross, sort_order=sort,
         ))
         sort += 1
+    share = _discount_share(order, physical)
+    cent = Decimal("0.01")
     for disc in order.discounts.all():
+        d_net = (Decimal(disc.net) * share).quantize(cent)
+        d_vat = (Decimal(disc.vat) * share).quantize(cent)
+        d_gross = d_net + d_vat if share != 1 else Decimal(disc.gross)
+        if d_gross == 0 and disc.gross:
+            continue
         lines.append(InvoiceLine(
             invoice=invoice,
             line_type=InvoiceLine.LineType.DISCOUNT,
             name=disc.name or "Nuolaida", sku=disc.code or "", qty=1,
-            unit_net=-disc.net, vat_rate=Decimal("0"),
-            total_net=-disc.net, total_vat=-disc.vat,
-            total_gross=-disc.gross, sort_order=sort,
+            unit_net=-d_net, vat_rate=Decimal("0"),
+            total_net=-d_net, total_vat=-d_vat,
+            total_gross=-d_gross, sort_order=sort,
         ))
         sort += 1
     return lines
 
 
 @transaction.atomic
-def issue_invoice_for_order(order: Order) -> Invoice:
-    """Idempotent: returns existing active sales invoice if present."""
+def issue_invoice_for_order(order: Order) -> Invoice | None:
+    """Idempotent: returns existing active sales invoice if present.
+
+    Returns None for gift-card-only orders — they get a GiftCardAct
+    instead of a sales invoice.
+    """
     existing = Invoice.objects.filter(
         order=order, kind=Invoice.Kind.SALES,
         status=Invoice.Status.ISSUED).first()
     if existing:
         return existing
+    if not order_needs_sales_invoice(order):
+        return None
 
     today = timezone.localdate()
     invoice = Invoice(
@@ -403,3 +478,135 @@ def send_invoice_email(invoice: Invoice) -> bool:
         invoice.emailed_at = timezone.now()
         invoice.save(update_fields=["emailed_at"])
     return res.ok
+
+
+# --- Dovanų kortelių priėmimo–perdavimo aktas -----------------------------
+
+def _mask_card_code(code: str) -> str:
+    code = (code or "").strip()
+    return f"•••• {code[-4:]}" if len(code) > 4 else "••••"
+
+
+@transaction.atomic
+def issue_gift_card_act_for_order(order: Order) -> GiftCardAct | None:
+    """Idempotent: one act per order covering every card it issued.
+
+    None when the order issued no gift cards.
+    """
+    existing = GiftCardAct.objects.filter(order=order).first()
+    if existing:
+        return existing
+    cards = list(order.issued_gift_cards.order_by("id"))
+    if not cards:
+        return None
+
+    today = timezone.localdate()
+    items = [
+        {
+            "card_id": c.id,
+            "code_masked": _mask_card_code(c.code),
+            "amount": str(c.initial_amount),
+            "expires_at": c.expires_at.date().isoformat() if c.expires_at else "",
+        }
+        for c in cards
+    ]
+    buyer = _buyer_snapshot(order)
+    recipient = (getattr(order, "gift_recipient_email", "") or "").strip()
+    if recipient:
+        buyer["gift_recipient_email"] = recipient
+    act = GiftCardAct(
+        order=order,
+        shop=order.shop,
+        issue_date=today,
+        currency=cards[0].currency or order.currency or "EUR",
+        language_code=_order_language(order),
+        seller=_seller_snapshot(order),
+        buyer=buyer,
+        items=items,
+        total=sum((Decimal(c.initial_amount) for c in cards), Decimal("0.00")),
+    )
+    act.number = _next_invoice_number(
+        order.shop, InvoiceSeries.Kind.GIFT_CARD_ACT, today.year)
+    act.save()
+    return act
+
+
+def render_gift_card_act_pdf(act: GiftCardAct) -> bytes:
+    from weasyprint import HTML  # noqa: PLC0415
+
+    html = render_to_string("billing/gift_card_act.html", {
+        "act": act,
+        "order": act.order,
+        "items": act.items or [],
+        "seller": act.seller or {},
+        "buyer": act.buyer or {},
+        "t": gift_card_act_labels(act.language_code),
+    })
+    return HTML(string=html).write_pdf()
+
+
+def ensure_gift_card_act_pdf(act: GiftCardAct) -> bool:
+    if act.pdf:
+        return True
+    act.pdf.save(f"{act.number}.pdf",
+                 ContentFile(render_gift_card_act_pdf(act)), save=True)
+    return True
+
+
+def _accounting_email(act: GiftCardAct) -> str:
+    profile = _shop_profile(act.shop)
+    return (getattr(profile, "accounting_email", "") or "").strip()
+
+
+def send_gift_card_act_emails(act: GiftCardAct, *, force: bool = False) -> dict[str, bool]:
+    """Act PDF → buyer (order language) and accounting (LT).
+
+    Each recipient is mailed once (emailed_at / accounting_emailed_at);
+    force=True re-sends (ops resend).
+    """
+    from notifications.services import send_templated_email
+
+    attachment = f"private:{act.pdf.name}" if act.pdf else ""
+    context = {
+        "act_number": act.number,
+        "issue_date": act.issue_date.isoformat(),
+        "total": str(act.total),
+        "currency": act.currency,
+        "order_id": act.order_id,
+        "cards_count": len(act.items or []),
+    }
+    shop = getattr(act.order, "shop", None)
+    result = {"buyer": False, "accounting": False}
+    now = timezone.now()
+
+    buyer_email = (act.buyer or {}).get("email") or ""
+    if buyer_email and (force or act.emailed_at is None):
+        res = send_templated_email(
+            template_key="gift_card_act_issued",
+            to_email=buyer_email,
+            language_code=act.language_code,
+            shop=shop,
+            context=context,
+            attachments=[attachment] if attachment else [],
+        )
+        if res.ok:
+            act.emailed_at = now
+            result["buyer"] = True
+
+    acc_email = _accounting_email(act)
+    if acc_email and (force or act.accounting_emailed_at is None):
+        res = send_templated_email(
+            template_key="gift_card_act_issued",
+            to_email=acc_email,
+            language_code="lt",
+            shop=shop,
+            context=context,
+            attachments=[attachment] if attachment else [],
+        )
+        if res.ok:
+            act.accounting_emailed_at = now
+            result["accounting"] = True
+
+    if result["buyer"] or result["accounting"]:
+        act.save(update_fields=["emailed_at", "accounting_emailed_at"])
+    return result
