@@ -77,7 +77,7 @@ def balance_due(*, order: Order) -> Decimal:
         Decimal("0.01"))
 
 
-def sync_unpaid_offline_intent(order: Order) -> None:
+def sync_unpaid_offline_intent(order: Order) -> bool:
     """Nesumokėtas pavedimas/atsiskaitymas atsiimant: laukiama suma seka užsakymo
     sumą (be dovanų kortelės dalies), kad priminimas ir „pažymėti apmokėtu“ sutaptų.
     Suma imama iš DB UPDATE metu – lygiagretus redagavimas neperrašo naujesnės."""
@@ -87,10 +87,10 @@ def sync_unpaid_offline_intent(order: Order) -> None:
         provider__in=[PaymentIntent.Provider.BANK_TRANSFER, PaymentIntent.Provider.COD],
     ).update(amount_gross=Greatest(
         models.Subquery(total) - models.F("gift_card_amount"), Decimal("0")))
-    _settle_zero_balance(order)
+    return _settle_zero_balance(order)
 
 
-def _settle_zero_balance(order: Order) -> None:
+def _settle_zero_balance(order: Order) -> bool:
     """Redagavus užsakymą nebeliko ką mokėti (pvz. visą sumą dengia dovanų kortelė):
     užsakymas laikomas apmokėtu, kad negautų 0 € priminimo ir nebūtų atšauktas."""
     from checkout.order_state import mark_order_paid
@@ -100,13 +100,13 @@ def _settle_zero_balance(order: Order) -> None:
         locked = Order.objects.select_for_update().filter(pk=order.pk).first()
         if (locked is None or locked.status == Order.Status.CANCELLED
                 or locked.payment_status in Order.PAID_PAYMENT_STATUSES):
-            return
+            return False
         pi = PaymentIntent.objects.select_for_update().filter(
             order=locked, status=PaymentIntent.Status.PENDING,
             provider__in=[PaymentIntent.Provider.BANK_TRANSFER, PaymentIntent.Provider.COD],
         ).first()
         if pi is None or Decimal(locked.total_gross or 0) > pi.gift_card_amount:
-            return
+            return False
         original_provider = pi.provider
         # Kaip checkout'e visą sumą padengus kortele: surinkta = kortelės nurašymas.
         if pi.gift_card_amount > 0:
@@ -122,6 +122,7 @@ def _settle_zero_balance(order: Order) -> None:
         finalize_paid_order(order_id=locked.pk)
     for f in ("status", "payment_status", "paid_at"):
         setattr(order, f, getattr(locked, f))
+    return True
 
 
 @transaction.atomic
@@ -140,8 +141,7 @@ def reconcile_order_balance(*, order: Order, reason: str = "",
     has_payment = PaymentIntent.objects.filter(
         order=order, status=PaymentIntent.Status.SUCCEEDED
     ).exists()
-    if not has_payment:
-        sync_unpaid_offline_intent(order)
+    if not has_payment and not sync_unpaid_offline_intent(order):
         return None
 
     due = balance_due(order=order)

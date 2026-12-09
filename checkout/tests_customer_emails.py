@@ -121,6 +121,19 @@ class CustomerPaymentEmailTests(TestCase):
         self.assertEqual(charge.direction, Surcharge.Direction.CHARGE)
         self.assertEqual(charge.amount_gross, Decimal("5.00"))
 
+    def test_total_below_gift_card_creates_refund(self):
+        from checkout.surcharges import reconcile_order_balance
+
+        o = self._order(age_hours=50)
+        PaymentIntent.objects.filter(order=o).update(gift_card_amount=Decimal("20.00"))
+        o.total_gross = Decimal("15.00")
+        o.save(update_fields=["total_gross"])
+        refund = reconcile_order_balance(order=o)
+        o.refresh_from_db()
+        self.assertEqual(o.payment_status, Order.PaymentStatus.PAID)
+        self.assertEqual(refund.direction, Surcharge.Direction.REFUND)
+        self.assertEqual(refund.amount_gross, Decimal("5.00"))
+
     def test_expired_bank_transfer_gets_cancel_email_gateway_silent(self):
         from checkout.services import expire_pending_payment_reservations
 
