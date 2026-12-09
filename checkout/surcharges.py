@@ -71,8 +71,9 @@ def balance_due(*, order: Order) -> Decimal:
     reduces what the customer owes even though Order.total_gross stays
     immutable.
     """
-    effective_total = (
-        Decimal(order.total_gross or 0) - credited_amount_gross(order=order))
+    # Neigiama suma (pvz. nuolaida didesnė už prekes) negrąžina daugiau, nei surinkta.
+    effective_total = max(
+        Decimal(order.total_gross or 0) - credited_amount_gross(order=order), Decimal("0"))
     return (effective_total - paid_amount_gross(order=order)).quantize(
         Decimal("0.01"))
 
