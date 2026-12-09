@@ -721,6 +721,24 @@ Sales invoices auto-issue when an order reaches `delivered`
 - `POST /ops/invoices/{id}/resend` — re-email; `GET
   /ops/invoices/{id}/pdf` — private-storage PDF (lazy-generated).
 
+Gift cards (`Product.is_gift_card`) are a means of payment, not goods:
+their lines never appear on a sales invoice (order-level discounts are
+scaled to the physical share of items gross), and a gift-card-only order
+gets no sales invoice at all (`POST /ops/orders/{id}/invoice` → 400).
+Instead every order that issued cards gets one **gift card handover act**
+(`GiftCardAct`, series `PPA-<year>-NNNN`, prefix
+`ShopBillingProfile.gift_card_act_prefix`). It is issued by Celery right
+after payment (`finalize_paid_order` → `issue_gift_card_act_task`):
+snapshot (masked card codes, face values, expiry) → private PDF →
+`gift_card_act_issued` email to the buyer (order language) and to
+`ShopBillingProfile.accounting_email` (LT). Each recipient is mailed once.
+
+- `GET /ops/orders/{id}/gift-card-act` — act summary (404 until issued).
+- `POST /ops/orders/{id}/gift-card-act` — issue now (idempotent; 400 when
+  the order issued no cards).
+- `POST /ops/orders/{id}/gift-card-act/resend` — re-email buyer + accounting.
+- `GET /ops/orders/{id}/gift-card-act/pdf` — PDF (lazy-generated).
+
 Whenever `total_gross` changes on an order with a confirmed payment,
 `reconcile_order_balance()` maintains a single pending auto `Surcharge`:
 

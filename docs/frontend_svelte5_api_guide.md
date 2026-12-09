@@ -314,6 +314,9 @@ Pereitus `delivery_status → delivered` backend'as automatiškai išrašo sąsk
 - `OrderOut.delivered_at` — pristatymo/atsiėmimo timestamp.
 - `OrderOut.invoice_number` — išrašytos sąskaitos numeris (`""` kol neišrašyta).
 - `GET /checkout/orders/{id}/invoice` — PDF atsisiuntimas (autentifikuota, tik savo užsakymas). Rodyti download mygtuką kai `invoice_number` netuščias.
+- Dovanų kortelės sąskaitoje nerodomos (tai mokėjimo priemonė). Užsakymas vien iš dovanų kortelių sąskaitos negauna. Vietoj jos po apmokėjimo išrašomas **dovanų kortelių priėmimo–perdavimo aktas** (`PPA-<metai>-NNNN`), jis išsiunčiamas pirkėjui ir buhalterijai.
+- `OrderOut.gift_card_act_number` — akto numeris (`""` kol neišrašytas arba užsakyme nėra kortelių).
+- `GET /checkout/orders/{id}/gift-card-act` — akto PDF (autentifikuota, tik savo užsakymas). Rodyti mygtuką, kai `gift_card_act_number` netuščias.
 
 ## 7. DPD / Unisend pickup sąrašai
 

@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="{{ act.language_code|default:'lt' }}">
+<head>
+<meta charset="utf-8">
+<style>
+  @page { size: A4; margin: 18mm 15mm; }
+  body { font-family: "DejaVu Sans", sans-serif; font-size: 10pt; color: #111; }
+  h1 { font-size: 15pt; margin: 0 0 4mm; }
+  .muted { color: #555; font-size: 9pt; }
+  .parties { width: 100%; margin: 6mm 0; }
+  .parties td { width: 50%; vertical-align: top; }
+  .statement { margin: 4mm 0; line-height: 1.45; }
+  table.lines { width: 100%; border-collapse: collapse; margin-top: 4mm; }
+  .lines th, .lines td { border-bottom: 0.3pt solid #999; padding: 2mm; text-align: left; }
+  .lines td.num, .lines th.num { text-align: right; }
+  .lines .grand td { font-weight: bold; border-top: 0.6pt solid #111; border-bottom: 0; }
+  .signatures { width: 100%; margin-top: 14mm; }
+  .signatures td { width: 50%; vertical-align: top; padding-right: 8mm; }
+  .line { border-top: 0.3pt solid #111; margin-top: 12mm; padding-top: 1mm; }
+  .footer { margin-top: 10mm; font-size: 8.5pt; color: #555; }
+</style>
+</head>
+<body>
+  <h1>{{ t.title }} {{ act.number }}</h1>
+  <div class="muted">{{ t.issued }}: {{ act.issue_date }} · {{ t.order }} #{{ order.id }}</div>
+
+  <table class="parties">
+    <tr>
+      <td>
+        <strong>{{ t.seller }}</strong><br>
+        {{ seller.legal_name }}<br>
+        {% if seller.company_code %}{{ t.company_code }}: {{ seller.company_code }}<br>{% endif %}
+        {% if seller.vat_code %}{{ t.vat_code }}: {{ seller.vat_code }}<br>{% endif %}
+        {% if seller.address_line1 %}{{ seller.address_line1 }}, {% endif %}
+        {{ seller.postal_code }} {{ seller.city }}{% if seller.country_code %}, {{ seller.country_code }}{% endif %}<br>
+        {% if seller.email %}{{ seller.email }}{% endif %}
+      </td>
+      <td>
+        <strong>{{ t.buyer }}</strong><br>
+        {{ buyer.full_name }}{% if buyer.company %}<br>{{ buyer.company }}{% endif %}<br>
+        {% if buyer.address_line1 %}{{ buyer.address_line1 }}, {% endif %}
+        {{ buyer.postal_code }} {{ buyer.city }}{% if buyer.country_code %}, {{ buyer.country_code }}{% endif %}<br>
+        {% if buyer.phone %}{{ t.phone }} {{ buyer.phone }}<br>{% endif %}
+        {% if buyer.email %}{{ buyer.email }}<br>{% endif %}
+        {% if buyer.gift_recipient_email %}{{ t.recipient }}: {{ buyer.gift_recipient_email }}{% endif %}
+      </td>
+    </tr>
+  </table>
+
+  <div class="statement">
+    {{ t.statement }}
+    {% if t.statement_tr %}<br><span class="muted">{{ t.statement_tr }}</span>{% endif %}
+  </div>
+
+  <table class="lines">
+    <thead>
+      <tr>
+        <th>#</th><th>{{ t.card }} · {{ t.code }}</th>
+        <th>{{ t.expires }}</th><th class="num">{{ t.value }}</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for it in items %}
+      <tr>
+        <td>{{ forloop.counter }}</td>
+        <td>{{ it.code_masked }}</td>
+        <td>{{ it.expires_at }}</td>
+        <td class="num">{{ it.amount }} {{ act.currency }}</td>
+      </tr>
+      {% endfor %}
+      <tr class="grand"><td colspan="3">{{ t.total }}</td><td class="num">{{ act.total }} {{ act.currency }}</td></tr>
+    </tbody>
+  </table>
+
+  <div class="footer">
+    {{ t.delivery }}{% if t.delivery_tr %} / {{ t.delivery_tr }}{% endif %}
+  </div>
+
+  <table class="signatures">
+    <tr>
+      <td><div class="line">{{ t.seller }}: {{ seller.legal_name }}</div></td>
+      <td><div class="line">{{ t.buyer }}: {{ buyer.full_name }}</div></td>
+    </tr>
+  </table>
+  {% if seller.footer %}<div class="footer">{{ seller.footer|linebreaksbr }}</div>{% endif %}
+</body>
+</html>

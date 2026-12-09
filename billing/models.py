@@ -31,6 +31,11 @@ class ShopBillingProfile(models.Model):
     invoice_prefix = models.CharField(max_length=16, blank=True, default="SF")
     credit_prefix = models.CharField(max_length=16, blank=True, default="KRF")
     number_digits = models.PositiveSmallIntegerField(default=4)
+    # Dovanų kortelių priėmimo–perdavimo aktai (ne PVM sąskaita).
+    gift_card_act_prefix = models.CharField(
+        max_length=16, blank=True, default="PPA")
+    # Buhalterijos adresas: gauna dovanų kortelių aktų kopijas.
+    accounting_email = models.EmailField(blank=True, default="")
 
     # PDF: Django template name; empty -> billing/invoice.html default.
     pdf_template = models.CharField(max_length=200, blank=True, default="")
@@ -52,6 +57,7 @@ class InvoiceSeries(models.Model):
     class Kind(models.TextChoices):
         SALES = "sales", "Sales invoice"
         CREDIT = "credit", "Credit invoice"
+        GIFT_CARD_ACT = "gift_card_act", "Gift card handover act"
 
     shop = models.ForeignKey(
         "api.Shop", on_delete=models.CASCADE, related_name="invoice_series")
@@ -183,3 +189,51 @@ class InvoiceLine(models.Model):
 
     def __str__(self) -> str:
         return f"{self.name} x{self.qty}"
+
+
+def gift_card_act_pdf_upload_to(instance: "GiftCardAct", filename: str) -> str:
+    y = instance.issue_date.year if instance.issue_date else 0
+    return f"gift_card_acts/{y}/{instance.number or 'act'}.pdf"
+
+
+class GiftCardAct(models.Model):
+    """Dovanų kortelių priėmimo–perdavimo aktas (vienas per užsakymą).
+
+    Dovanų kortelė yra mokėjimo priemonė, ne prekė, todėl sąskaita
+    faktūra jai neišrašoma — pirkėjas ir buhalterija gauna šį aktą.
+    Nekeičiamas snapshot'as kaip ir Invoice; kortelių kodai maskuojami.
+    """
+
+    number = models.CharField(max_length=40, unique=True)
+    order = models.OneToOneField(
+        "checkout.Order", on_delete=models.PROTECT,
+        related_name="gift_card_act")
+    shop = models.ForeignKey(
+        "api.Shop", null=True, blank=True,
+        on_delete=models.PROTECT, related_name="gift_card_acts")
+
+    issue_date = models.DateField()
+    currency = models.CharField(max_length=3, default="EUR")
+    language_code = models.CharField(max_length=8, blank=True, default="")
+
+    seller = models.JSONField(default=dict, blank=True)
+    buyer = models.JSONField(default=dict, blank=True)
+    # [{card_id, code_masked, amount, expires_at}]
+    items = models.JSONField(default=list, blank=True)
+    total = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+
+    pdf = models.FileField(upload_to=gift_card_act_pdf_upload_to,
+                           storage=private_file_storage,
+                           blank=True, default="")
+    emailed_at = models.DateTimeField(null=True, blank=True)
+    accounting_emailed_at = models.DateTimeField(null=True, blank=True)
+
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-issue_date", "-id"]
+        verbose_name = "Gift card handover act"
+        verbose_name_plural = "Gift card handover acts"
+
+    def __str__(self) -> str:
+        return self.number

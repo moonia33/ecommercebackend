@@ -60,3 +60,106 @@ def invoice_labels(language_code: str | None) -> dict[str, str]:
     if not other or lang == "lt":
         return dict(lt)
     return {k: v if v == other[k] else f"{v} / {other[k]}" for k, v in lt.items()}
+
+
+GIFT_CARD_ACT_LABELS: dict[str, dict[str, str]] = {
+    "lt": {
+        "title": "DOVANŲ KORTELIŲ PRIĖMIMO–PERDAVIMO AKTAS",
+        "issued": "Data", "order": "Užsakymas", "seller": "Perdavė",
+        "buyer": "Priėmė", "company_code": "Įmonės kodas",
+        "vat_code": "PVM kodas", "phone": "Tel.",
+        "recipient": "Kortelės gavėjo el. paštas",
+        "card": "Dovanų kortelė", "code": "Kodas", "value": "Nominali vertė",
+        "expires": "Galioja iki", "total": "Iš viso",
+        "statement": (
+            "Pardavėjas perdavė, o pirkėjas priėmė toliau nurodytas "
+            "elektronines dovanų korteles. Dovanų kortelė yra mokėjimo "
+            "priemonė, todėl PVM sąskaita faktūra už ją neišrašoma; "
+            "PVM sąskaita faktūra išrašoma už prekes, kurias perkant "
+            "kortele atsiskaitoma."
+        ),
+        "delivery": "Kortelės perduotos elektroniniu paštu po apmokėjimo.",
+    },
+    "en": {
+        "title": "GIFT CARD HANDOVER CERTIFICATE",
+        "issued": "Date", "order": "Order", "seller": "Handed over by",
+        "buyer": "Received by", "company_code": "Company code",
+        "vat_code": "VAT number", "phone": "Tel.",
+        "recipient": "Card recipient email",
+        "card": "Gift card", "code": "Code", "value": "Face value",
+        "expires": "Valid until", "total": "Total",
+        "statement": (
+            "The seller handed over and the buyer received the electronic "
+            "gift cards listed below. A gift card is a means of payment, so "
+            "no VAT invoice is issued for it; the VAT invoice is issued for "
+            "the goods paid for with the card."
+        ),
+        "delivery": "Cards were delivered by email after payment.",
+    },
+    "pl": {
+        "title": "PROTOKÓŁ PRZEKAZANIA KART PODARUNKOWYCH",
+        "issued": "Data", "order": "Zamówienie", "seller": "Przekazał",
+        "buyer": "Przyjął", "company_code": "Kod firmy",
+        "vat_code": "NIP UE", "phone": "Tel.",
+        "recipient": "E-mail odbiorcy karty",
+        "card": "Karta podarunkowa", "code": "Kod", "value": "Wartość nominalna",
+        "expires": "Ważna do", "total": "Razem",
+        "statement": (
+            "Sprzedawca przekazał, a kupujący przyjął wymienione poniżej "
+            "elektroniczne karty podarunkowe. Karta podarunkowa jest środkiem "
+            "płatniczym, dlatego faktura VAT nie jest dla niej wystawiana; "
+            "faktura VAT jest wystawiana za towary opłacone kartą."
+        ),
+        "delivery": "Karty przekazano e-mailem po opłaceniu.",
+    },
+    "lv": {
+        "title": "DĀVANU KARŠU PIEŅEMŠANAS–NODOŠANAS AKTS",
+        "issued": "Datums", "order": "Pasūtījums", "seller": "Nodeva",
+        "buyer": "Pieņēma", "company_code": "Reģ. nr.",
+        "vat_code": "PVN nr.", "phone": "Tālr.",
+        "recipient": "Kartes saņēmēja e-pasts",
+        "card": "Dāvanu karte", "code": "Kods", "value": "Nominālvērtība",
+        "expires": "Derīga līdz", "total": "Kopā",
+        "statement": (
+            "Pārdevējs nodeva un pircējs pieņēma tālāk norādītās elektroniskās "
+            "dāvanu kartes. Dāvanu karte ir maksāšanas līdzeklis, tāpēc PVN "
+            "rēķins par to netiek izrakstīts; PVN rēķins tiek izrakstīts par "
+            "precēm, kas apmaksātas ar karti."
+        ),
+        "delivery": "Kartes nosūtītas pa e-pastu pēc apmaksas.",
+    },
+    "et": {
+        "title": "KINKEKAARTIDE ÜLEANDMIS-VASTUVÕTMISAKT",
+        "issued": "Kuupäev", "order": "Tellimus", "seller": "Üle andis",
+        "buyer": "Vastu võttis", "company_code": "Registrikood",
+        "vat_code": "KMKR nr", "phone": "Tel.",
+        "recipient": "Kaardi saaja e-post",
+        "card": "Kinkekaart", "code": "Kood", "value": "Nimiväärtus",
+        "expires": "Kehtib kuni", "total": "Kokku",
+        "statement": (
+            "Müüja andis üle ja ostja võttis vastu allpool loetletud "
+            "elektroonilised kinkekaardid. Kinkekaart on maksevahend, mistõttu "
+            "selle eest käibemaksuarvet ei väljastata; arve väljastatakse "
+            "kaardiga tasutud kaupade eest."
+        ),
+        "delivery": "Kaardid saadeti e-postiga pärast tasumist.",
+    },
+}
+
+
+def gift_card_act_labels(language_code: str | None) -> dict[str, str]:
+    """LT aktas – tik LT; kitomis kalbomis antraštės dvikalbės „LT / XX“,
+    paaiškinimas – LT ir vertimas atskiroje eilutėje."""
+    lang = (language_code or "lt").split("-")[0].lower()
+    lt = GIFT_CARD_ACT_LABELS["lt"]
+    other = GIFT_CARD_ACT_LABELS.get(lang)
+    if not other or lang == "lt":
+        return dict(lt)
+    out = {}
+    for k, v in lt.items():
+        if k in ("statement", "delivery"):
+            out[k] = v
+            out[f"{k}_tr"] = other[k]
+        else:
+            out[k] = v if v == other[k] else f"{v} / {other[k]}"
+    return out
