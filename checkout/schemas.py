@@ -286,6 +286,7 @@ class OrderOut(Schema):
     tracking_number: str = ""
     delivered_at: str = ""
     invoice_number: str = ""
+    gift_card_act_number: str = ""
 
     # Kliento sekimas (customer_tracking): etapas, progresas, siuntos, vėlavimas.
     customer_stage: str = ""

@@ -319,3 +319,145 @@ class InvoiceLabelsTests(SimpleTestCase):
         self.assertEqual(invoice_labels("pl")["buyer"], "Pirkėjas / Nabywca")
         self.assertEqual(invoice_labels("en-GB")["invoice"], "SĄSKAITA FAKTŪRA / INVOICE")
         self.assertEqual(invoice_labels("en")["phone"], "Tel.")
+
+
+class GiftCardInvoiceTests(InvoiceBase):
+    """Dovanų kortelė – ne sąskaitoje; jai išrašomas priėmimo–perdavimo aktas."""
+
+    def setUp(self):
+        super().setUp()
+        from catalog.models import Product, TaxClass, Variant
+        tax, _ = TaxClass.objects.get_or_create(
+            code="standard", defaults={"name": "Standard"})
+        product = Product.objects.create(
+            sku="GC-50", name="Dovanų kortelė", slug="dovanu-kortele-inv",
+            tax_class=tax, is_active=True, is_gift_card=True)
+        self.gc_variant = Variant.objects.create(
+            product=product, sku="GC-50-V", name="50 €",
+            price_eur="41.32", is_active=True)
+
+    def _add_gc_line(self, order, qty=1):
+        return OrderLine.objects.create(
+            order=order, variant=self.gc_variant, sku="GC-50-V",
+            name="Dovanų kortelė 50 €", unit_net=Decimal("41.32"),
+            vat_rate=Decimal("0.21"), qty=qty,
+            total_net=Decimal("41.32") * qty, total_vat=Decimal("8.68") * qty,
+            total_gross=Decimal("50.00") * qty, unit_vat=Decimal("8.68"),
+            unit_gross=Decimal("50.00"))
+
+    def _issue_cards(self, order):
+        from giftcards.services import issue_cards_for_paid_order
+        return issue_cards_for_paid_order(order=order)
+
+    def test_mixed_order_invoice_excludes_gift_card_lines(self):
+        self._add_gc_line(self.order, qty=2)
+        inv = issue_invoice_for_order(self.order)
+        names = [ln.name for ln in inv.lines.all()]
+        self.assertEqual(names, ["Product 1", "Pristatymas"])
+        self.assertEqual(inv.totals["gross"], "15.73")
+
+    def test_gift_card_only_order_gets_no_invoice(self):
+        order = Order.objects.create(
+            user=self.user, shop=self.shop, status=Order.Status.PROCESSING,
+            payment_status=Order.PaymentStatus.PAID, currency="EUR",
+            country_code="LT")
+        self._add_gc_line(order)
+        self.assertIsNone(issue_invoice_for_order(order))
+        self.assertFalse(Invoice.objects.filter(order=order).exists())
+
+    def test_invoice_task_skips_gift_card_only_order(self):
+        from billing.tasks import issue_invoice_task
+        order = Order.objects.create(
+            user=self.user, shop=self.shop, status=Order.Status.PROCESSING,
+            payment_status=Order.PaymentStatus.PAID, currency="EUR",
+            country_code="LT")
+        self._add_gc_line(order)
+        self.assertIsNone(issue_invoice_task.apply(args=[order.id]).get())
+        self.assertFalse(Invoice.objects.filter(order=order).exists())
+
+    def test_discount_scaled_to_physical_share(self):
+        from checkout.models import OrderDiscount
+        self._add_gc_line(self.order)  # 50.00 gross vs product 12.10
+        OrderDiscount.objects.create(
+            order=self.order, kind=OrderDiscount.Kind.COUPON, code="X",
+            name="Kuponas", net=Decimal("10.00"), vat=Decimal("2.10"),
+            gross=Decimal("12.10"))
+        inv = issue_invoice_for_order(self.order)
+        disc = inv.lines.get(line_type="discount")
+        # 12.10 × 12.10 / 62.10 = 2.36
+        self.assertEqual(disc.total_gross, Decimal("-2.36"))
+
+    def test_gift_card_act_issued_once_with_masked_codes(self):
+        from billing.services import issue_gift_card_act_for_order
+        self._add_gc_line(self.order, qty=2)
+        cards = self._issue_cards(self.order)
+        act = issue_gift_card_act_for_order(self.order)
+        year = timezone.localdate().year
+        self.assertEqual(act.number, f"PPA-{year}-0001")
+        self.assertEqual(act.total, Decimal("100.00"))
+        self.assertEqual(len(act.items), 2)
+        for item, card in zip(act.items, cards):
+            self.assertNotIn(card.code, item["code_masked"])
+            self.assertTrue(item["code_masked"].endswith(card.code[-4:]))
+        self.assertEqual(
+            issue_gift_card_act_for_order(self.order).id, act.id)
+
+    def test_no_act_without_cards(self):
+        from billing.services import issue_gift_card_act_for_order
+        self.assertIsNone(issue_gift_card_act_for_order(self.order))
+
+    def test_act_emailed_to_buyer_and_accounting_once(self):
+        from billing.services import (
+            issue_gift_card_act_for_order,
+            send_gift_card_act_emails,
+        )
+        profile = self.shop.billing_profile
+        profile.accounting_email = "buhalterija@example.com"
+        profile.save()
+        self._add_gc_line(self.order)
+        self._issue_cards(self.order)
+        act = issue_gift_card_act_for_order(self.order)
+        act.pdf.name = f"gift_card_acts/2026/{act.number}.pdf"
+        act.save(update_fields=["pdf"])
+
+        res = send_gift_card_act_emails(act)
+        self.assertEqual(res, {"buyer": True, "accounting": True})
+        sent = OutboundEmail.objects.filter(template_key="gift_card_act_issued")
+        self.assertEqual(
+            sorted(sent.values_list("to_email", flat=True)),
+            ["buhalterija@example.com", "buyer@example.com"])
+        self.assertEqual(
+            sent.first().attachments, [f"private:{act.pdf.name}"])
+
+        # Antras kvietimas (pvz. Celery retry) nesiunčia dar kartą.
+        res = send_gift_card_act_emails(act)
+        self.assertEqual(res, {"buyer": False, "accounting": False})
+        self.assertEqual(sent.count(), 2)
+
+    def test_act_templates_seeded(self):
+        for lang in ("lt", "en", "pl", "lv", "et"):
+            self.assertTrue(
+                EmailTemplate.objects.filter(
+                    key="gift_card_act_issued", language_code=lang).exists(),
+                lang)
+
+    def test_finalize_paid_order_queues_act_task(self):
+        from checkout.services import finalize_paid_order
+        self._add_gc_line(self.order)
+        with patch("config.celery.safe_delay") as mock_delay:
+            with self.captureOnCommitCallbacks(execute=True):
+                finalize_paid_order(order_id=self.order.id)
+        tasks = [c.args[0].name for c in mock_delay.call_args_list]
+        self.assertIn("billing.tasks.issue_gift_card_act_task", tasks)
+
+
+class GiftCardActLabelsTests(SimpleTestCase):
+    def test_lt_only_and_bilingual(self):
+        from billing.invoice_i18n import gift_card_act_labels
+        lt = gift_card_act_labels("lt")
+        self.assertEqual(
+            lt["title"], "DOVANŲ KORTELIŲ PRIĖMIMO–PERDAVIMO AKTAS")
+        self.assertNotIn("statement_tr", lt)
+        en = gift_card_act_labels("en")
+        self.assertIn(" / GIFT CARD HANDOVER CERTIFICATE", en["title"])
+        self.assertTrue(en["statement_tr"].startswith("The seller"))
