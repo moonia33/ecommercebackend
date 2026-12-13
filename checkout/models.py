@@ -267,6 +267,20 @@ class Order(models.Model):
 
     shipping_method = models.CharField(max_length=50, default="unisend_pickup")
 
+    class ShippingPreference(models.TextChoices):
+        TOGETHER = "together", "Together (latest ETA)"
+        SPLIT = "split", "Split (separate parcels)"
+
+    # BZ-43: pirkėjo pasirinkimas, kai prekės iš skirtingų sandėlių grupių.
+    shipping_preference = models.CharField(
+        max_length=10, choices=ShippingPreference.choices,
+        default=ShippingPreference.TOGETHER)
+    # Kiek siuntų apmokestinta pilna kaina (split – 2, viršijus nemokamo
+    # pristatymo ribą – viena mažiau). recalculate_totals: kaina × šis skaičius.
+    shipping_charged_parcels = models.PositiveSmallIntegerField(default=1)
+    # Checkout momentinė nuotrauka: [{key, line_ids, delivery_window, shipping}].
+    shipping_groups = models.JSONField(default=list, blank=True)
+
     # Delivery / carrier
     delivery_status = models.CharField(
         max_length=32, choices=DeliveryStatus.choices, default=DeliveryStatus.PENDING
@@ -428,7 +442,7 @@ class Order(models.Model):
                     shipping_method=self.shipping_method,
                     country_code=self.country_code,
                     allow_legacy=True,
-                )
+                ) * int(self.shipping_charged_parcels)
             except ValueError:
                 shipping_net = Decimal("0.00")
 

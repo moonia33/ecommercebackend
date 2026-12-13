@@ -197,6 +197,7 @@ class OpsOrderListItemOut(Schema):
     country_code: str
     shipping_method: str
     shipping_country_code: str = ""
+    shipping_preference: str = "together"
     delivery_min_date: str = ""
     delivery_max_date: str = ""
     created_at: str
@@ -721,6 +722,8 @@ class OpsOrderDetailOut(OpsOrderListItemOut):
     surcharges: list[OpsSurchargeOut] = []
     discounts: list[OpsOrderDiscountOut] = []
     fulfillment_parts: list[OpsFulfillmentPartOut] = []
+    # BZ-43 checkout nuotrauka: [{key, line_ids, delivery_window, shipping}].
+    shipping_groups: list[dict] = []
 
 
 class OpsCustomerPhoneOut(Schema):
@@ -1521,6 +1524,7 @@ def _serialize_ops_order(order: Order) -> OpsOrderListItemOut:
         country_code=(order.country_code or ""),
         shipping_method=(order.shipping_method or ""),
         shipping_country_code=(order.shipping_country_code or ""),
+        shipping_preference=(getattr(order, "shipping_preference", "") or "together"),
         delivery_min_date=_to_iso(order.delivery_min_date),
         delivery_max_date=_to_iso(order.delivery_max_date),
         created_at=_to_iso(order.created_at),
@@ -1648,6 +1652,7 @@ def _serialize_ops_order_detail(order: Order) -> OpsOrderDetailOut:
         customer_stats=_customer_order_stats(order.user_id, shop_id=shop_id),
         shipments=[_serialize_shipment(s) for s in order.shipments.all()],
         fulfillment_parts=[_serialize_fulfillment_part(p) for p in order.fulfillment_parts.all()],
+        shipping_groups=[g for g in (order.shipping_groups or []) if isinstance(g, dict)],
         discounts=[
             OpsOrderDiscountOut(
                 id=int(d.id),

@@ -48,11 +48,13 @@ from checkout.schemas import (
     PaymentMethodOut,
     PaymentOptionOut,
     FeeOut,
+    ShippingGroupOut,
     ShippingMethodOut,
 )
 from checkout.services import (
     calculate_fee_money,
     calculate_fees,
+    get_free_shipping_threshold,
     get_shipping_net,
     get_shipping_tax_class,
     is_reverse_charge,

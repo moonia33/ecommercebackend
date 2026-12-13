@@ -65,6 +65,22 @@ def get_shipping_net(*, shipping_method: str, country_code: str, allow_legacy: b
     raise ValueError("Unsupported shipping_method")
 
 
+def get_free_shipping_threshold(*, shipping_method: str, country_code: str) -> Decimal | None:
+    from shipping.models import ShippingRate
+
+    raw = (
+        ShippingRate.objects.filter(
+            method__code=(shipping_method or "").strip(),
+            method__is_active=True,
+            is_active=True,
+            country_code=(country_code or "").strip().upper(),
+        )
+        .values_list("free_over_gross_eur", flat=True)
+        .first()
+    )
+    return Decimal(raw) if raw is not None else None
+
+
 def get_shipping_tax_class() -> TaxClass | None:
     # MVP: use standard tax class for shipping VAT.
     code = getattr(settings, "DEFAULT_SHIPPING_TAX_CLASS_CODE", "standard")
