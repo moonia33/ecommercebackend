@@ -36,7 +36,7 @@ def line_delivered_at(order, order_line: OrderLine):
         carried = [sl.order_line_id for sl in sh.lines.all()]
         if carried and order_line.id not in carried:
             continue
-        at = sh.arrived_at or sh.updated_at
+        at = sh.delivered_at or sh.arrived_at or sh.updated_at
         if latest is None or at > latest:
             latest = at
     return latest or order.delivered_at

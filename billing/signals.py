@@ -58,6 +58,10 @@ def shipment_delivery_pre_save(sender, instance: Shipment, **kwargs):
     instance._prev_status = (
         Shipment.objects.filter(pk=instance.pk).values_list("status", flat=True).first()
         if instance.pk else None)
+    if (instance.status == Shipment.Status.DELIVERED
+            and instance._prev_status != Shipment.Status.DELIVERED
+            and instance.delivered_at is None):
+        instance.delivered_at = timezone.now()
 
 
 @receiver(post_save, sender=Shipment)
