@@ -5346,3 +5346,12 @@ class SplitShippingTests(CheckoutProviderConfirmTests):
         self.assertEqual(recompute_charged_parcels(order), 1)
         order.shipping_method = "dpd_courier"
         self.assertEqual(recompute_charged_parcels(order), 0)
+
+    def test_replaced_split_item_keeps_parcel_charge(self):
+        order = Order.objects.get(id=self._confirm_split().json()["order_id"])
+        old = order.lines.get(sku="SKU-R")
+        OrderLine.objects.create(
+            order=order, sku="SKU-R2", name="Replacement", variant=self.remote_variant,
+            offer=self.remote_offer, unit_net=old.unit_net, vat_rate=old.vat_rate, qty=1)
+        self._remove_line_and_recalc(order, "SKU-R")
+        self.assertEqual(order.shipping_net, Decimal("10.00"))
