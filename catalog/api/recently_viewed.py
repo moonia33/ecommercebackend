@@ -164,6 +164,7 @@ def recently_viewed(
             customer_group_id=None,
             allow_additional_promotions=allow_additional_promotions,
             is_discounted_offer=is_discounted_offer,
+            is_gift_card=bool(p.is_gift_card),
         )
 
         compare_at_price = None

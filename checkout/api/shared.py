@@ -596,6 +596,7 @@ def _cart_item_money(
         is_discounted_offer=is_discounted_offer,
         rules=promo_rules,
         shop_id=shop_id,
+        is_gift_card=bool(product.is_gift_card),
     )
 
     unit = money_from_net(currency="EUR", unit_net=unit_net,

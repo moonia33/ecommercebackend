@@ -1447,6 +1447,7 @@ class OpsInventoryReservationTests(TestCase):
         self.assertEqual(m["warehouse_kind"], "local")
         self.assertEqual(m["allocated_qty"], 3)
         self.assertEqual(m["unallocated_qty"], 0)
+        self.assertFalse(m["is_gift_card"])
 
         order = Order.objects.get(id=out["id"])
         self.assertEqual(order.supplier_reservation_status, "not_needed")
@@ -1749,6 +1750,22 @@ class OpsLineEditDiscountTests(TestCase):
         self.assertEqual(out["discounts"][0]["gross"], "2.42")
         order = Order.objects.get(id=oid)
         self.assertEqual(order.total_gross, D("24.20") + D("2.42") - D("2.42"))
+
+    def test_no_ops_discount_on_gift_card_lines(self):
+        from promotions.models import Coupon
+        self._auth()
+        oid = self._create_order(qty=2)
+        self.variant.product.is_gift_card = True
+        self.variant.product.save(update_fields=["is_gift_card"])
+        Coupon.objects.create(code="gcx", percent_off=10, is_active=True)
+        for data in ({"kind": "percent", "value": "10"},
+                     {"kind": "amount", "value": "5.00"},
+                     {"kind": "coupon", "code": "gcx"}):
+            res = self.client.post(
+                f"/api/v1/ops/orders/{oid}/discount", data=data,
+                content_type="application/json", HTTP_HOST="ops.local")
+            self.assertEqual(res.status_code, 400, (data, res.content[:300]))
+        self.assertFalse(Order.objects.get(id=oid).discounts.exists())
 
     def test_amount_discount_capped_at_items(self):
         from decimal import Decimal as D
@@ -3065,6 +3082,33 @@ class GiftCardPurchaseTests(CheckoutProviderConfirmTests):
         self.assertTrue(out["is_digital"])
         self.assertEqual(out["shipping_total"]["gross"], "0.00")
         self.assertTrue(all(i["is_gift_card"] for i in out["items"]))
+
+    def test_no_discounts_on_gift_cards(self):
+        """Nei kuponai, nei akcijos dovanų kortelėms netaikomi."""
+        from promotions.models import Coupon, PromoRule
+        self._digital_cart()
+        PromoRule.objects.create(name="Visoms -50%", percent_off=50, is_active=True)
+        Coupon.objects.create(code="gc10", percent_off=10, is_active=True)
+
+        res = self.client.post(
+            "/api/v1/checkout/preview",
+            data={"payment_method": "bank_transfer"},
+            content_type="application/json", HTTP_HOST="ops.local")
+        self.assertEqual(res.status_code, 200, res.content[:400])
+        self.assertEqual(res.json()["items"][0]["unit_price"]["gross"], "50.00")
+
+        res = self.client.post(
+            "/api/v1/checkout/preview",
+            data={"payment_method": "bank_transfer", "coupon_code": "gc10"},
+            content_type="application/json", HTTP_HOST="ops.local")
+        self.assertEqual(res.status_code, 400, res.content[:400])
+
+        Coupon.objects.create(code="gcship", free_shipping=True, is_active=True)
+        res = self.client.post(
+            "/api/v1/checkout/preview",
+            data={"payment_method": "bank_transfer", "coupon_code": "gcship"},
+            content_type="application/json", HTTP_HOST="ops.local")
+        self.assertEqual(res.status_code, 400, res.content[:400])
 
     def test_digital_confirm_issues_cards_on_paid(self):
         self._digital_cart()

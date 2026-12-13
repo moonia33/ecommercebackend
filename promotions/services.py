@@ -384,9 +384,10 @@ def apply_promo_to_unit_net(
     product_group_id=_MISSING,
     feature_value_ids=_MISSING,
     cat_tree: dict | None = None,
+    is_gift_card: bool = False,
 ):
     base_unit_net = Decimal(base_unit_net)
-    if base_unit_net <= 0:
+    if base_unit_net <= 0 or is_gift_card:
         return base_unit_net, None
 
     if is_discounted_offer and not bool(allow_additional_promotions):

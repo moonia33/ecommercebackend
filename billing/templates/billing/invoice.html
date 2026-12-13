@@ -25,7 +25,7 @@
   <h1>{{ t.invoice }} {{ invoice.number }}</h1>
   {% endif %}
   <div class="muted">
-    {{ t.issued }}: {{ invoice.issue_date }}{% if invoice.credit_of %} · {{ t.related }}: {{ invoice.credit_of.number }}{% endif %}
+    {{ t.issued }}: {{ invoice.issue_date|date:"Y-m-d" }}{% if invoice.credit_of %} · {{ t.related }}: {{ invoice.credit_of.number }}{% endif %}
     · {{ t.order }} #{{ order.id }}
   </div>
 

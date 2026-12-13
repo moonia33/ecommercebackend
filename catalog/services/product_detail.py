@@ -236,6 +236,7 @@ def build_product_detail_payload(
             allow_additional_promotions=bool(getattr(pricing_offer, "allow_additional_promotions", False)) if pricing_offer else False,
             is_discounted_offer=is_discounted_offer,
             rules=promo_rules,
+            is_gift_card=bool(product.is_gift_card),
         )
 
         prior_net = (price_rows.get(v.id) or (None, None))[1]
