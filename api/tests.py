@@ -5310,3 +5310,21 @@ class SplitShippingTests(CheckoutProviderConfirmTests):
         shipment = _get_or_create_primary_shipment(order)
         carried = {sl.order_line.sku: sl.qty for sl in shipment.lines.select_related("order_line")}
         self.assertEqual(carried, {"SKU-C": 1})
+
+    def _remove_line_and_recalc(self, order, sku):
+        order.lines.filter(sku=sku).delete()
+        order.recalculate_totals()
+        return order
+
+    def test_removed_split_group_no_longer_charged(self):
+        order = Order.objects.get(id=self._confirm_split().json()["order_id"])
+        self._remove_line_and_recalc(order, "SKU-R")
+        self.assertEqual(order.shipping_net, Decimal("5.00"))
+
+    def test_removed_paid_group_keeps_free_parcel(self):
+        self.rate.free_over_gross_eur = Decimal("30.00")
+        self.rate.save()
+        order = Order.objects.get(id=self._confirm_split().json()["order_id"])
+        self.assertEqual(order.shipping_net, Decimal("5.00"))
+        self._remove_line_and_recalc(order, "SKU-R")
+        self.assertEqual(order.shipping_net, Decimal("0.00"))

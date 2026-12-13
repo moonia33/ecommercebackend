@@ -405,6 +405,7 @@ class Order(models.Model):
 
     def recalculate_totals(self) -> None:
         from checkout.services import get_shipping_net, get_shipping_tax_class, get_vat_rate_for, money_from_net
+        from checkout.shipping_split import billable_parcels
 
         currency = self.currency or "EUR"
 
@@ -442,7 +443,7 @@ class Order(models.Model):
                     shipping_method=self.shipping_method,
                     country_code=self.country_code,
                     allow_legacy=True,
-                ) * int(self.shipping_charged_parcels)
+                ) * billable_parcels(self)
             except ValueError:
                 shipping_net = Decimal("0.00")
 

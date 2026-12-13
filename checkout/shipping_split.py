@@ -128,3 +128,44 @@ def charged_parcels(
     if free_over_gross is not None and Decimal(free_over_gross) > 0 and Decimal(physical_gross) >= Decimal(free_over_gross):
         parcels -= 1
     return max(0, parcels)
+
+
+def _snapshot_groups(order) -> list[dict]:
+    return [g for g in (order.shipping_groups or []) if isinstance(g, dict) and g.get("key")]
+
+
+def billable_parcels(order) -> int:
+    """recalculate_totals(): kiek siuntų apmokestinti dabar.
+
+    Split užsakyme, kai ops pašalina visas vienos grupės prekes, ta siunta
+    nebeegzistuoja – jos kaina nebeskaičiuojama. Nemokamų siuntų skaičius
+    (checkout'e pasiekta riba) išlaikomas.
+    """
+    stored = int(order.shipping_charged_parcels)
+    groups = _snapshot_groups(order)
+    if order.shipping_preference != PREF_SPLIT or not groups:
+        return stored
+    ids = set(order.lines.values_list("id", flat=True))
+    live = sum(
+        1 for g in groups if ids & {int(i) for i in (g.get("line_ids") or [])})
+    free = max(0, len(groups) - stored)
+    return max(0, live - free)
+
+
+def recompute_charged_parcels(order) -> int:
+    """Apmokestintų siuntų skaičius pagal dabartinį pristatymo būdą
+    (pvz. ops pakeitus vežėją – kito būdo nemokamo pristatymo riba)."""
+    from checkout.services import get_free_shipping_threshold
+
+    physical = [
+        ln for ln in order.lines.select_related("variant__product")
+        if not getattr(getattr(ln.variant, "product", None), "is_gift_card", False)
+    ]
+    groups = _snapshot_groups(order)
+    return charged_parcels(
+        preference=order.shipping_preference,
+        groups_count=(len(groups) if groups else (1 if physical else 0)),
+        physical_gross=sum((Decimal(ln.total_gross or 0) for ln in physical), Decimal("0.00")),
+        free_over_gross=get_free_shipping_threshold(
+            shipping_method=order.shipping_method, country_code=order.country_code),
+    )
