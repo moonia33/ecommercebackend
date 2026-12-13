@@ -6,6 +6,7 @@ from datetime import date, datetime, time, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from django.conf import settings
 from django.core.cache import cache
 from django.db import transaction
 from django.db.models import Case, IntegerField, Q, Value, When
@@ -60,6 +61,11 @@ def _bump_holidays_version() -> None:
         cache.set(_HOLIDAYS_VERSION_KEY, time_module.time_ns(), None)
 
 
+@receiver([post_save, post_delete], sender="catalog.Warehouse")
+def _invalidate_warehouse_kind_cache(sender, instance, **kwargs):
+    cache.delete(f"shipping:wh_kind:{instance.pk}")
+
+
 @receiver([post_save, post_delete], sender=Holiday)
 def _invalidate_holidays_cache(sender, instance: Holiday, **kwargs) -> None:
     transaction.on_commit(_bump_holidays_version)
@@ -97,10 +103,39 @@ def _next_weekday_time(*, now: datetime, weekday: int, at_time: time) -> datetim
     return candidate
 
 
+REMOTE_DEFAULT_RULE_CODE = "remote-default"
+_WAREHOUSE_CACHE_TTL_S = 300
+
+
+def _warehouse_kind_code(warehouse_id: int | None) -> tuple[str, str] | None:
+    if warehouse_id is None:
+        return None
+    key = f"shipping:wh_kind:{int(warehouse_id)}"
+    hit = cache.get(key)
+    if hit is not None:
+        return tuple(hit) if hit else None
+    from catalog.models import Warehouse
+
+    row = (
+        Warehouse.objects.filter(pk=warehouse_id)
+        .values_list("kind", "code")
+        .first()
+    )
+    cache.set(key, list(row) if row else [], _WAREHOUSE_CACHE_TTL_S)
+    return tuple(row) if row else None
+
+
+def remote_default_business_days() -> tuple[int, int]:
+    lo, hi = getattr(settings, "DELIVERY_REMOTE_DEFAULT_BUSINESS_DAYS", (7, 10))
+    lo, hi = max(0, int(lo)), max(0, int(hi))
+    return (min(lo, hi), max(lo, hi))
+
+
 def _select_delivery_rule(
     *,
     channel: str,
     warehouse_id: int | None,
+    warehouse_is_remote: bool = False,
     product_id: int | None,
     brand_id: int | None,
     category_id: int | None,
@@ -120,6 +155,16 @@ def _select_delivery_rule(
     # Targeting: rule may specify any subset; if specified, it must match
     if warehouse_id is not None:
         qs = qs.filter(Q(warehouse__isnull=True) | Q(warehouse_id=warehouse_id))
+    if warehouse_is_remote:
+        # A fully untargeted rule (e.g. local-standard) describes our own
+        # stock; supplier stock without its own rule gets the remote default.
+        qs = qs.exclude(
+            warehouse__isnull=True,
+            product__isnull=True,
+            brand__isnull=True,
+            category__isnull=True,
+            product_group__isnull=True,
+        )
     if product_id is not None:
         qs = qs.filter(Q(product__isnull=True) | Q(product_id=product_id))
     if brand_id is not None:
@@ -172,9 +217,13 @@ def estimate_delivery_window(
     country_code = (country_code or "LT").strip().upper()
     channel = (channel or "normal").strip().lower()
 
+    wh = _warehouse_kind_code(warehouse_id)
+    warehouse_is_remote = bool(wh and wh[0] == "remote")
+
     rule = _select_delivery_rule(
         channel=channel,
         warehouse_id=warehouse_id,
+        warehouse_is_remote=warehouse_is_remote,
         product_id=product_id,
         brand_id=brand_id,
         category_id=category_id,
@@ -183,7 +232,18 @@ def estimate_delivery_window(
     )
 
     if not rule:
-        return None
+        if not warehouse_is_remote:
+            return None
+        lo, hi = remote_default_business_days()
+        today = now_dt.date()
+        return DeliveryWindow(
+            min_date=add_business_days(start=today, days=lo, country_code=country_code),
+            max_date=add_business_days(start=today, days=hi, country_code=country_code),
+            kind="estimated",
+            rule_code=REMOTE_DEFAULT_RULE_CODE,
+            source=REMOTE_DEFAULT_RULE_CODE,
+            milestones=None,
+        )
 
     milestones: dict[str, Any] = {}
 

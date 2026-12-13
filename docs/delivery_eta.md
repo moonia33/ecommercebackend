@@ -150,6 +150,10 @@ Output (normalizuotas):
 }
 ```
 
+### Nuotolinis sandėlis be taisyklės
+
+Jei `Warehouse.kind=remote` ir neturi savo `DeliveryRule`, jam netaikomos visiškai netaikytos (be `warehouse`/`product`/`brand`/`category`/`product_group`) taisyklės, pvz. `local-standard`, nes jos skirtos mūsų pačių likučiui. Tada taikomas numatytasis terminas `DELIVERY_REMOTE_DEFAULT_BUSINESS_DAYS` (env `min,max`, numatyta `7,10` darbo dienų nuo šiandien). Atsakyme `rule_code` ir `source` = `remote-default`. Tiekėjo terminą nustačius, sukuriama `DeliveryRule` su `warehouse=<tiekėjas>`, ir ji pakeičia numatytąjį terminą.
+
 ### Business days
 
 Reikalingos helper funkcijos:
