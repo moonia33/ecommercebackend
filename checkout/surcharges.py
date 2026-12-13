@@ -71,8 +71,9 @@ def balance_due(*, order: Order) -> Decimal:
     reduces what the customer owes even though Order.total_gross stays
     immutable.
     """
+    # Neigiama suma (pvz. nuolaida didesnė už prekes) negrąžina daugiau, nei surinkta.
     effective_total = (
-        Decimal(order.total_gross or 0) - credited_amount_gross(order=order))
+        max(Decimal(order.total_gross or 0), Decimal("0")) - credited_amount_gross(order=order))
     return (effective_total - paid_amount_gross(order=order)).quantize(
         Decimal("0.01"))
 
@@ -88,6 +89,16 @@ def sync_unpaid_offline_intent(order: Order) -> bool:
     ).update(amount_gross=Greatest(
         models.Subquery(total) - models.F("gift_card_amount"), Decimal("0")))
     return _settle_zero_balance(order)
+
+
+def reconcile_after_admin_edit(order: Order, *, user=None) -> None:
+    """Django admin redagavimas: nesumokėtas likutis seka sumą; jei apmokėta suma
+    nebesutampa (perteklius ar jau laukiantis automatinis įrašas) – suderinama."""
+    settled = sync_unpaid_offline_intent(order)
+    has_pending_auto = order.surcharges.filter(
+        source=Surcharge.Source.AUTO, status=Surcharge.Status.PENDING).exists()
+    if settled or has_pending_auto:
+        reconcile_order_balance(order=order, user=user)
 
 
 def _settle_zero_balance(order: Order) -> bool:

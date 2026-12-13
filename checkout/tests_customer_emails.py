@@ -134,6 +134,37 @@ class CustomerPaymentEmailTests(TestCase):
         self.assertEqual(refund.direction, Surcharge.Direction.REFUND)
         self.assertEqual(refund.amount_gross, Decimal("5.00"))
 
+    def test_negative_total_refunds_at_most_collected(self):
+        from checkout.surcharges import reconcile_order_balance
+
+        o = self._order(age_hours=50)
+        PaymentIntent.objects.filter(order=o).update(gift_card_amount=Decimal("20.00"))
+        o.total_gross = Decimal("-5.00")
+        o.save(update_fields=["total_gross"])
+        refund = reconcile_order_balance(order=o)
+        self.assertEqual(refund.amount_gross, Decimal("20.00"))
+
+        o2 = self._order(age_hours=50)
+        o2.total_gross = Decimal("-5.00")
+        o2.save(update_fields=["total_gross"])
+        self.assertIsNone(reconcile_order_balance(order=o2))
+
+    def test_admin_edit_cancels_stale_refund(self):
+        from checkout.surcharges import reconcile_after_admin_edit
+
+        o = self._order(age_hours=50)
+        PaymentIntent.objects.filter(order=o).update(gift_card_amount=Decimal("20.00"))
+        o.total_gross = Decimal("15.00")
+        o.save(update_fields=["total_gross"])
+        reconcile_after_admin_edit(o)
+        refund = o.surcharges.get(direction=Surcharge.Direction.REFUND)
+        self.assertEqual(refund.amount_gross, Decimal("5.00"))
+        o.total_gross = Decimal("20.00")
+        o.save(update_fields=["total_gross"])
+        reconcile_after_admin_edit(o)
+        refund.refresh_from_db()
+        self.assertEqual(refund.status, Surcharge.Status.CANCELLED)
+
     def test_expired_bank_transfer_gets_cancel_email_gateway_silent(self):
         from checkout.services import expire_pending_payment_reservations
 
