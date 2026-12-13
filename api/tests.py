@@ -347,6 +347,9 @@ class OpsOrderSearchTests(TestCase):
         self.assertEqual(
             self.payment.raw_response["contract_cancel"]["contract_uuid"],
             "contract-9")
+        detail = self.client.get(
+            f"/api/v1/ops/payments/{self.payment.id}", HTTP_HOST="ops.local").json()
+        self.assertEqual(detail["contract_uuid"], "contract-9")
 
     def test_ops_payments_inventory_and_catalog_endpoints(self):
         self._set_auth_cookie(self.staff_user)
