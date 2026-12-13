@@ -299,11 +299,12 @@ def _inbank_options(pay_method) -> list[PaymentOptionOut]:
     for p in products:
         if not isinstance(p, dict):
             continue
-        code = str(p.get("productCode") or p.get("code") or "").strip()
+        lim = inbank_svc.product_limits(p)
+        code = lim["code"]
         if not code:
             continue
         title = str(
-            p.get("name") or p.get("displayName") or p.get("description")
+            p.get("display_name") or p.get("displayName")
             or "Išsimokėtinai")
         payload = {
             "payment_method": str(pay_method.code),
@@ -311,19 +312,16 @@ def _inbank_options(pay_method) -> list[PaymentOptionOut]:
             "calculator_url": "/api/v1/payments/inbank/calculation",
         }
         # Suma/periodo ribos FE'ui (kalkuliatorius + validacija)
-        for k_src, k_dst in (
-            ("minAmount", "min_amount"), ("maxAmount", "max_amount"),
-            ("minPeriod", "min_period"), ("maxPeriod", "max_period"),
-            ("allowedPeriods", "allowed_periods"),
-        ):
-            if p.get(k_src) is not None:
-                payload[k_dst] = p[k_src]
+        for k in ("min_amount", "max_amount", "min_period", "max_period",
+                  "allowed_periods", "default_period"):
+            if lim.get(k) not in (None, []):
+                payload[k] = lim[k]
         out.append(PaymentOptionOut(
             id=f"inbank:{code}",
             kind="method",
             title=title,
             provider="inbank",
-            logo_url=str(p.get("logoUrl") or ""),
+            logo_url=str(p.get("logo_url") or p.get("logoUrl") or ""),
             payload=payload,
         ))
     return out
