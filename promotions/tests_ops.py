@@ -161,6 +161,41 @@ class OpsPromotionsApiTests(TestCase):
         self.assertIsNone(rule.brand_id)
         self.assertEqual(r.json()["groups"], [])
 
+    def test_patch_keeps_other_discount_and_legacy_shipping(self):
+        from promotions.models import PromoRuleConditionGroup
+        from shipping.models import ShippingMethod
+
+        m = ShippingMethod.objects.create(code="omniva", name="Omniva")
+        c = Coupon.objects.create(code="ship5", amount_off_net_eur="5.00", free_shipping=True,
+                                  free_shipping_methods_json=["omniva"])
+        out = self.client.get(f"{BASE}/coupons/{c.id}").json()
+        self.assertEqual(out["free_shipping_method_ids"], [m.id])
+        r = self._send("patch", f"{BASE}/coupons/{c.id}",
+                       {"percent_off": None, "free_shipping_method_ids": out["free_shipping_method_ids"]})
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual(r.json()["amount_off_net_eur"], "5.00")
+        c.refresh_from_db()
+        self.assertTrue(c.is_free_shipping_for(shipping_method="omniva"))
+        self.assertFalse(c.is_free_shipping_for(shipping_method="dpd"))
+        r = self._send("patch", f"{BASE}/coupons/{c.id}", {"percent_off": 10})
+        self.assertEqual((r.json()["percent_off"], r.json()["amount_off_net_eur"]), (10, None))
+
+        brand = Brand.objects.create(name="Korda", slug="korda")
+        rule = PromoRule.objects.create(name="Mix", amount_off_net_eur="3.00")
+        g1 = PromoRuleConditionGroup.objects.create(promo_rule=rule, sort_order=0)
+        PromoRuleCondition.objects.create(group=g1, kind="brand", brand=brand)
+        PromoRuleConditionGroup.objects.create(promo_rule=rule, sort_order=1)
+        out = self.client.get(f"{BASE}/rules/{rule.id}").json()
+        self.assertEqual(out["groups"], [])  # tuščia grupė = visos prekės
+        r = self._send("patch", f"{BASE}/rules/{rule.id}", {"percent_off": None})
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual(r.json()["amount_off_net_eur"], "3.00")
+
+    def test_delete_coupon_locks_row(self):
+        c = Coupon.objects.create(code="del", percent_off=5)
+        self.assertEqual(self.client.delete(f"{BASE}/coupons/{c.id}").status_code, 204)
+        self.assertEqual(self.client.delete(f"{BASE}/coupons/{c.id}").status_code, 404)
+
     def test_lookups(self):
         CustomerGroup.objects.create(code="b2b", name="B2B")
         out = self.client.get(f"{BASE}/lookups").json()

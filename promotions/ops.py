@@ -87,6 +87,22 @@ def _discount(percent_off, amount_off) -> tuple[int | None, Decimal | None]:
     return None, None
 
 
+def _discount_patch(obj, payload, sent: set[str]):
+    """PATCH: keičiamas tik atsiųstas laukas; nauja reikšmė išvalo kitą nuolaidos tipą."""
+    if obj.pk is None:
+        return _discount(payload.percent_off, payload.amount_off_net_eur)
+    pct, amt = obj.percent_off, obj.amount_off_net_eur
+    if "percent_off" in sent:
+        pct = payload.percent_off
+        if pct is not None and "amount_off_net_eur" not in sent:
+            amt = None
+    if "amount_off_net_eur" in sent:
+        amt = payload.amount_off_net_eur
+        if amt not in (None, "") and "percent_off" not in sent:
+            pct = None
+    return _discount(pct, amt)
+
+
 def _period(start_at, end_at):
     if start_at and end_at and end_at <= start_at:
         raise HttpError(400, "Pabaiga turi būti vėliau nei pradžia.")
@@ -205,6 +221,17 @@ class OpsCouponIn(Schema):
     end_at: datetime | None = None
 
 
+def _free_shipping_ids(c: Coupon) -> list[int]:
+    ids = [int(m.id) for m in c.free_shipping_methods.all()]
+    if ids or not c.free_shipping_methods_json:
+        return ids
+    from shipping.models import ShippingMethod
+
+    # Senas JSON kodų sąrašas rodomas kaip ID — išsaugojus jis perkeliamas į M2M.
+    return sorted(ShippingMethod.objects.filter(code__in=list(c.free_shipping_methods_json))
+                  .values_list("id", flat=True))
+
+
 def _coupon_out(c: Coupon, cls=OpsCouponOut, **extra):
     status = _status(c)
     return cls(
@@ -218,7 +245,7 @@ def _coupon_out(c: Coupon, cls=OpsCouponOut, **extra):
         amount_off_net_eur=_money(c.amount_off_net_eur),
         apply_on_discounted_items=bool(c.apply_on_discounted_items),
         free_shipping=bool(c.free_shipping),
-        free_shipping_method_ids=[int(m.id) for m in c.free_shipping_methods.all()],
+        free_shipping_method_ids=_free_shipping_ids(c),
         usage_limit_total=c.usage_limit_total,
         usage_limit_per_user=c.usage_limit_per_user,
         times_redeemed=int(c.times_redeemed),
@@ -282,7 +309,7 @@ def _apply_coupon(c: Coupon, payload: OpsCouponIn, sent: set[str]) -> None:
         if f in sent:
             setattr(c, f, bool(getattr(payload, f)))
     if sent & {"percent_off", "amount_off_net_eur"} or c.pk is None:
-        c.percent_off, c.amount_off_net_eur = _discount(payload.percent_off, payload.amount_off_net_eur)
+        c.percent_off, c.amount_off_net_eur = _discount_patch(c, payload, sent)
     for f in ("usage_limit_total", "usage_limit_per_user"):
         if f in sent:
             v = getattr(payload, f)
@@ -355,10 +382,14 @@ def ops_coupon_update(request, coupon_id: int, payload: OpsCouponIn):
 @router.delete("/promotions/coupons/{coupon_id}", response={204: None}, auth=_auth)
 def ops_coupon_delete(request, coupon_id: int):
     _guard(request)
-    c = _get_coupon(coupon_id)
-    if int(c.times_redeemed) > 0 or CouponRedemption.objects.filter(coupon=c).exists():
-        raise HttpError(409, "Kuponas jau panaudotas užsakymuose — jį galima tik išjungti.")
-    c.delete()
+    with transaction.atomic():
+        # Ta pati eilutės rakinimo tvarka kaip reserve_coupon_for_order.
+        c = Coupon.objects.select_for_update().filter(id=int(coupon_id)).first()
+        if c is None:
+            raise HttpError(404, "Kuponas nerastas")
+        if int(c.times_redeemed) > 0 or CouponRedemption.objects.filter(coupon=c).exists():
+            raise HttpError(409, "Kuponas jau panaudotas užsakymuose — jį galima tik išjungti.")
+        c.delete()
     return 204, None
 
 
@@ -455,12 +486,15 @@ def _condition_out(kind: str, obj) -> OpsPromoConditionOut:
 
 def _rule_groups(rule: PromoRule) -> list[OpsPromoGroupOut]:
     groups = []
-    for g in rule.condition_groups.all():
+    db_groups = list(rule.condition_groups.all())
+    for g in db_groups:
         conds = [_condition_out(c.kind, getattr(c, PromoRuleCondition._KIND_FIELD.get(c.kind, ""), None))
                  for c in g.conditions.all() if c.kind in PromoRuleCondition._KIND_FIELD]
-        if conds:
-            groups.append(OpsPromoGroupOut(conditions=conds))
-    if not groups and rule.scope != PromoRule.Scope.ALL:
+        if not conds:
+            # Tuščia grupė variklyje (OR) atitinka visas prekes.
+            return []
+        groups.append(OpsPromoGroupOut(conditions=conds))
+    if not db_groups and rule.scope != PromoRule.Scope.ALL:
         obj = getattr(rule, rule.scope, None)
         if obj is not None:
             groups.append(OpsPromoGroupOut(conditions=[_condition_out(rule.scope, obj)]))
@@ -553,7 +587,7 @@ def _apply_rule(r: PromoRule, payload: OpsPromoRuleIn, sent: set[str]) -> None:
     if "priority" in sent:
         r.priority = int(payload.priority or 0)
     if sent & {"percent_off", "amount_off_net_eur"} or r.pk is None:
-        r.percent_off, r.amount_off_net_eur = _discount(payload.percent_off, payload.amount_off_net_eur)
+        r.percent_off, r.amount_off_net_eur = _discount_patch(r, payload, sent)
         if r.percent_off is None and r.amount_off_net_eur is None:
             raise HttpError(400, "Nurodykite nuolaidą: % arba sumą.")
     if sent & {"start_at", "end_at"}:
