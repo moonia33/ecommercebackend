@@ -822,9 +822,14 @@ def ops_add_order_discount(request, order_id: int, payload: OpsOrderDiscountIn):
     with transaction.atomic():
         locked = Order.objects.select_for_update().get(id=order.id)
         locked.recalculate_totals()
-        items_net = Decimal(locked.items_net or 0)
-        items_vat = Decimal(locked.items_vat or 0)
-        items_gross = Decimal(locked.items_gross or 0)
+        # Dovanų kortelėms jokios nuolaidos netaikomos.
+        lines = [
+            ln for ln in locked.lines.select_related("offer", "variant__product").all()
+            if not getattr(getattr(ln.variant, "product", None), "is_gift_card", False)
+        ]
+        items_net = sum((Decimal(ln.total_net or 0) for ln in lines), Decimal("0.00"))
+        items_vat = sum((Decimal(ln.total_vat or 0) for ln in lines), Decimal("0.00"))
+        items_gross = sum((Decimal(ln.total_gross or 0) for ln in lines), Decimal("0.00"))
         eff_rate = (items_vat / items_net) if items_net > 0 else Decimal("0")
         existing_net = sum(
             (Decimal(d.net) for d in locked.discounts.all()), Decimal("0.00"))
@@ -843,7 +848,7 @@ def ops_add_order_discount(request, order_id: int, payload: OpsOrderDiscountIn):
                 raise HttpError(400, "Kuponas neegzistuoja arba nebegalioja")
 
             eligible_net = Decimal("0.00")
-            for ln in locked.lines.select_related("offer").all():
+            for ln in lines:
                 if ln.offer_id and getattr(ln.offer, "never_discount", False):
                     continue
                 eligible_net += Decimal(ln.total_net or 0)

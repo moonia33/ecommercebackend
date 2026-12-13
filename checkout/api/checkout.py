@@ -302,6 +302,8 @@ def checkout_preview(request, payload: CheckoutPreviewIn):
 
             if it.offer and bool(getattr(it.offer, "never_discount", False)):
                 continue
+            if getattr(getattr(it.variant, "product", None), "is_gift_card", False):
+                continue
 
             is_discounted_offer = bool(
                 it.offer_id

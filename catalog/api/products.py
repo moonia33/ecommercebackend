@@ -502,6 +502,7 @@ def product_suggest(
                 is_discounted_offer=discounted_offer,
                 rules=promo_rules,
                 shop_id=shop_id,
+                is_gift_card=bool(p.is_gift_card),
             )
             rate = _rate(p)
             price = _money_out(currency="EUR", unit_net=Decimal(sale_net), vat_rate=rate)

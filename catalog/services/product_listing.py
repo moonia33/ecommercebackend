@@ -211,6 +211,7 @@ def serialize_products_listing(
             if "feature_value_ids" in promo_ctx
             else _MISSING,
             cat_tree=promo_ctx["cat_tree"],
+            is_gift_card=bool(p.is_gift_card),
         )
 
         prior_net = priors.get(p.id)
