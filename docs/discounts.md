@@ -126,3 +126,24 @@ Tai leidžia:
 
 - rodyti useriui realią naudą
 - invoice generavimui aiškiai žinoti, kokia nuolaida buvo pritaikyta ir nuo ko skaičiuota
+
+## Ops API (admin „Nuolaidos“)
+
+Modulis `promotions/ops.py`, tik staff (`_guard`), visos sumos **be PVM**. Klaidos – 400/409 su lietuvišku `detail`.
+
+| Metodas | Kelias | Paskirtis |
+|---|---|---|
+| GET | `/api/v1/ops/promotions/lookups` | parduotuvės, kanalai, klientų grupės, pristatymo būdai |
+| GET | `/api/v1/ops/promotions/coupons?q=&status=&page=` | kuponų sąrašas |
+| GET/PATCH/DELETE | `/api/v1/ops/promotions/coupons/{id}` | kortelė su `redemptions[]`, dalinis atnaujinimas, trynimas |
+| POST | `/api/v1/ops/promotions/coupons` | naujas kuponas |
+| GET | `/api/v1/ops/promotions/rules?q=&status=&page=` | akcijų sąrašas |
+| GET/PATCH/DELETE | `/api/v1/ops/promotions/rules/{id}` | akcijos kortelė, dalinis atnaujinimas, trynimas |
+| POST | `/api/v1/ops/promotions/rules` | nauja akcija |
+
+- `status`: `active` „Galioja“, `scheduled` „Suplanuota“, `expired` „Pasibaigė“, `disabled` „Išjungta“, `used_up` „Išnaudota“ (tik kuponams).
+- Nuolaida: arba `percent_off` (1–100), arba `amount_off_net_eur`, ne abu. Kuponui leidžiama be nuolaidos, jei `free_shipping=true`.
+- Kupono `code` normalizuojamas (`slugify`, mažosios raidės), unikalus. Panaudoto kupono kodo keisti ir trinti negalima (409) – tik išjungti.
+- `free_shipping_method_ids` tuščias = nemokamas visiems būdams; nustačius sąrašą, senas `free_shipping_methods_json` išvalomas.
+- Akcijos `groups[]` pakeičia visas sąlygas: tarp grupių OR, grupės viduje AND. Sąlyga `{kind, target_id}`, `kind` ∈ `category`, `brand`, `product`, `variant`, `product_group`, `feature_value`. Tuščias `groups` = visoms prekėms. Išsaugojus `groups`, senas `scope` laukas nustatomas į `all`.
+- PATCH keičia tik perduotus laukus. Po akcijos pakeitimo išvalomas katalogo sąrašų kešas.
