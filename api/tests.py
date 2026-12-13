@@ -5355,3 +5355,10 @@ class SplitShippingTests(CheckoutProviderConfirmTests):
             offer=self.remote_offer, unit_net=old.unit_net, vat_rate=old.vat_rate, qty=1)
         self._remove_line_and_recalc(order, "SKU-R")
         self.assertEqual(order.shipping_net, Decimal("10.00"))
+
+    def test_warehouse_reclassification_keeps_parcel_charge(self):
+        from catalog.models import Warehouse
+        order = Order.objects.get(id=self._confirm_split().json()["order_id"])
+        Warehouse.objects.filter(code="sup_wh").update(kind="local")
+        order.recalculate_totals()
+        self.assertEqual(order.shipping_net, Decimal("10.00"))

@@ -145,13 +145,18 @@ def billable_parcels(order) -> int:
     groups = _snapshot_groups(order)
     if order.shipping_preference != PREF_SPLIT or not groups:
         return stored
-    # Grupės pagal dabartines eilutes (ops gali prekę pakeisti kita iš to
-    # paties sandėlio – siunta lieka reikalinga).
-    live = min(len(groups), len({
-        warehouse_group(_item_warehouse_id(ln))
-        for ln in order.lines.select_related("offer", "variant__product")
+    # Grupės – pagal checkout'o nuotrauką (nepriklauso nuo vėlesnių sandėlių
+    # pakeitimų). Po checkout'o pridėtos eilutės (pvz. prekės pakeitimas) –
+    # nežinia, kuria siunta keliaus, todėl paliekama checkout'o kaina.
+    snap_ids = {int(i) for g in groups for i in (g.get("line_ids") or [])}
+    ids = {
+        ln.id for ln in order.lines.select_related("variant__product")
         if not getattr(getattr(ln.variant, "product", None), "is_gift_card", False)
-    }))
+    }
+    if ids - snap_ids:
+        return stored
+    live = sum(
+        1 for g in groups if ids & {int(i) for i in (g.get("line_ids") or [])})
     free = max(0, len(groups) - stored)
     return max(0, live - free)
 
