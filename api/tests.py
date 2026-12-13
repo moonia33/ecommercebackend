@@ -1447,6 +1447,7 @@ class OpsInventoryReservationTests(TestCase):
         self.assertEqual(m["warehouse_kind"], "local")
         self.assertEqual(m["allocated_qty"], 3)
         self.assertEqual(m["unallocated_qty"], 0)
+        self.assertFalse(m["is_gift_card"])
 
         order = Order.objects.get(id=out["id"])
         self.assertEqual(order.supplier_reservation_status, "not_needed")

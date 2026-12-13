@@ -179,6 +179,7 @@ class OpsOrderMatchLineOut(Schema):
     unit_vat: str = "0"
     unit_gross: str = "0"
     line_total_gross: str = "0"
+    is_gift_card: bool = False
 
 
 class OpsOrderListItemOut(Schema):
@@ -1487,6 +1488,7 @@ def _serialize_ops_order(order: Order) -> OpsOrderListItemOut:
                 unit_vat=_to_money_str(getattr(line, "unit_vat", None)),
                 unit_gross=_to_money_str(getattr(line, "unit_gross", None)),
                 line_total_gross=_to_money_str(getattr(line, "total_gross", None)),
+                is_gift_card=bool(getattr(product, "is_gift_card", False)),
             )
         )
 
