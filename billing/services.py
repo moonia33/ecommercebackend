@@ -341,9 +341,12 @@ def _build_shipment_lines(invoice: Invoice, order: Order, shipment) -> list[Invo
         ship = left
     else:
         ids = {x.order_line_id for x in lines}
+        billed = set(done)
         g_net = g_vat = g_gross = Decimal("0.00")
         for g in order.shipping_groups or []:
-            if not isinstance(g, dict) or not ids & set(g.get("line_ids") or []):
+            g_ids = set(g.get("line_ids") or []) if isinstance(g, dict) else set()
+            # Grupės kaina – tik pirmoje jos prekes vežančioje sąskaitoje.
+            if not ids & g_ids or billed & g_ids:
                 continue
             money = g.get("shipping") or {}
             g_net += Decimal(str(money.get("net") or 0))
