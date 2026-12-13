@@ -219,12 +219,25 @@ Idempotency:
 
 ### Inbank lizingo skaičiuoklė
 
-`GET /api/v1/payments/inbank/calculation?amount=<gross>&period=<mėn>`
+`GET /api/v1/payments/inbank/calculation?amount=<gross>[&period=<mėn>]`
 
-(autentišku klientui). Grąžina `monthly_payment`, `interest_rate_annual`,
-`credit_cost_rate_annual`, `total_cost`, `down_payment_minimum_amount` —
-"nuo X €/mėn" widget'ui. Backend proxy: Inbank API key lieka serveryje.
-`payment-options` inbank opcijoje turi `payload.calculator_url`.
+**Vieša** (be prisijungimo) – naudojama PDP („nuo X €/mėn“) ir checkout'e.
+Atsakymai cache'inami 6 h pagal (suma, terminas), limitas 120 užklausų / 10 min
+vienam IP (429). `period` neprivalomas: numatytas – produkto `default_period`
+(24); netinkamas terminas pritraukiamas prie artimiausio leidžiamo.
+Suma už Inbank ribų (dabar 100–10 000 €) → **422** – FE tada bloko nerodo.
+
+Atsakymas: `monthly_payment`, `period`, `interest_rate_annual`,
+`credit_cost_rate_annual`, `total_cost`, `total_cost_of_credit`,
+`down_payment_minimum_amount`, `min_amount`, `max_amount`, `allowed_periods`,
+`representative_example` { `amount`, `period`, `interest_rate_annual_pct`,
+`apr_pct` (BVKKMN), `contract_fee`, `admin_fee_monthly`, `admin_fee_pct`,
+`total_repayable`, `monthly_payment`, `currency` } – reprezentatyvus pavyzdys
+vartojimo kredito reklamai (procentai jau ×100).
+
+`payment-options` inbank opcijoje: `payload.calculator_url`,
+`inbank_product_code`, `min_amount`, `max_amount`, `allowed_periods`,
+`min_period`, `max_period`, `default_period`.
 
 Montonio flow'as:
 
@@ -238,8 +251,8 @@ Inbank flow'as (identiškas struktūrai):
 
 1. `checkout/confirm` su `payment_method="inbank"` → `redirect_url` yra Inbank e-POS nuoroda (`payment_provider="inbank"`, `payment_status="redirected"`).
 2. FE redirect'ina klientą — jis užpildo lizingo paraišką Inbank aplinkoje.
-3. Klientas grįžta į `INBANK_RETURN_URL` (FE route) arba `INBANK_CANCEL_URL` atšaukimo atveju — **netikėti** naršyklės rezultato.
-4. Backend'as gauna server-to-server callback'ą (`INBANK_CALLBACK_URL` → `/api/v1/payments/inbank/callback`, HMAC-SHA512 patvirtintas). `completed` → `status="paid"`; `declined`/`failed`/`expired` → `failed`; `cancelled` → `cancelled`.
+3. Inbank grąžina klientą į BE `INBANK_RETURN_URL` = `/api/v1/payments/inbank/return` (atšaukus – `/inbank/cancel`). BE patikrina HMAC ir 302 nukreipia į `INBANK_STOREFRONT_RETURN_URL?session_uuid=<uuid>` (atšaukus `&cancelled=1`); FE užsakymą randa per `GET /checkout/orders/lookup?session_uuid=` — **netikėti** naršyklės rezultato.
+4. Backend'as gauna server-to-server callback'ą (`INBANK_CALLBACK_URL` → `/api/v1/payments/inbank/callback`, HMAC-SHA512 patvirtintas). Prieš `completed` BE dar kartą nuskaito sesiją iš Inbank (būsena ir suma turi sutapti) ir išsaugo `credit_contract_uuid`. `completed` → `status="paid"`; `declined`/`failed`/`expired` → `failed`; `cancelled` → `cancelled`. Ops grąžinimas (`POST /ops/payments/{id}/refund`) Inbank mokėjimui pirmiausia atšaukia kredito sutartį (`contracts/{uuid}/cancel`); nepavykus – 502, užsakymas nekeičiamas.
 5. FE poll'ina `GET /checkout/orders/{order_id}` kol `status === "paid"` — kreditavimas gali užtrukti ilgiau nei Montonio.
 
 ## 6. Užsakymai
