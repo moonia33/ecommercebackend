@@ -23,6 +23,25 @@ def _default_return_days() -> int:
     return int(getattr(settings, "DEFAULT_RETURN_DAYS", 14))
 
 
+def line_delivered_at(order, order_line: OrderLine):
+    """Kada klientas gavo eilutės prekę – nuo to skaičiuojamas grąžinimo
+    terminas. Siunčiant atskirai (BZ-43) – vėliausia įteikta siunta, kuri
+    veža šią eilutę; kitaip – užsakymo delivered_at."""
+    if order.shipping_preference != order.ShippingPreference.SPLIT:
+        return order.delivered_at
+    latest = None
+    for sh in (order.shipments.filter(kind=Shipment.Kind.OUTBOUND,
+                                      status=Shipment.Status.DELIVERED)
+               .prefetch_related("lines")):
+        carried = [sl.order_line_id for sl in sh.lines.all()]
+        if carried and order_line.id not in carried:
+            continue
+        at = sh.arrived_at or sh.updated_at
+        if latest is None or at > latest:
+            latest = at
+    return latest or order.delivered_at
+
+
 def line_return_days(order_line: OrderLine) -> int:
     """Effective return window for a line (product override or default)."""
     product = getattr(getattr(order_line, "variant", None), "product", None)
@@ -85,7 +104,6 @@ def create_return(
     ret.save(update_fields=["number"])
 
     already = returned_qty_map(order)
-    delivered_at = order.delivered_at
     today = timezone.localdate()
 
     if not lines:
@@ -103,6 +121,7 @@ def create_return(
             raise ValueError(
                 f"'{ol.name}': return qty would exceed ordered "
                 f"({already.get(ol.id, 0) + qty} > {ol.qty})")
+        delivered_at = line_delivered_at(order, ol)
         if delivered_at and not allow_expired:
             deadline = (delivered_at.date()
                         if hasattr(delivered_at, "date") else delivered_at)
@@ -297,30 +316,37 @@ def credit_return(
                           ReturnRequest.Status.COMPLETED}:
         raise ValueError("Goods must be received before crediting")
 
-    invoice = Invoice.objects.filter(
+    invoices = list(Invoice.objects.filter(
         order=ret.order, kind=Invoice.Kind.SALES,
-        status=Invoice.Status.ISSUED).first()
-    if invoice is None:
+        status=Invoice.Status.ISSUED).order_by("issue_date", "id"))
+    if not invoices:
         raise ValueError("Issue the sales invoice before crediting a return")
 
-    inv_lines = {
-        ln.order_line_id: ln
-        for ln in InvoiceLine.objects.filter(
-            invoice=invoice, order_line__isnull=False)
-    }
+    # Siunčiant atskirai eilutė gali būti keliose sąskaitose (po siuntą) –
+    # kredituojama ta sąskaita, kurioje prekė įtraukta ir dar nekredituota.
+    inv_lines: dict[int, list] = {}
+    for ln in InvoiceLine.objects.filter(
+            invoice__in=invoices, order_line__isnull=False).order_by(
+            "invoice__issue_date", "invoice_id", "id"):
+        inv_lines.setdefault(ln.order_line_id, []).append(ln)
+    credited: dict[int, int] = {}
+    for cl in InvoiceLine.objects.filter(
+            invoice__credit_of__in=invoices, invoice__status=Invoice.Status.ISSUED,
+            credited_line__isnull=False):
+        credited[cl.credited_line_id] = credited.get(cl.credited_line_id, 0) + int(cl.qty)
 
-    credit_lines = []
+    by_invoice: dict[int, list[dict]] = {}
     pending: list[tuple[ReturnLine, int]] = []
     for rl in ret.lines.select_related("order_line").all():
         qty = int(rl.received_qty) - int(rl.credited_qty)
         if qty <= 0:
             continue
-        il = inv_lines.get(rl.order_line_id)
-        if il is None:
+        cands = inv_lines.get(rl.order_line_id)
+        if not cands:
             # Legacy invoices predate the order_line FK — fall back to an
             # unambiguous name match and persist it for future credits.
             matches = [
-                cand for cand in invoice.lines.all()
+                cand for inv in invoices for cand in inv.lines.all()
                 if cand.order_line_id is None
                 and cand.name == rl.order_line.name
             ]
@@ -331,22 +357,50 @@ def credit_return(
                 il = matches[0]
                 il.order_line = rl.order_line
                 il.save(update_fields=["order_line"])
-        if il is None:
+                cands = [il]
+        if not cands:
             raise ValueError(
                 f"'{rl.order_line.name}': no invoice line to credit")
-        credit_lines.append({"invoice_line_id": il.id, "qty": qty})
+        left = qty
+        for il in cands:
+            room = int(il.qty) - credited.get(il.id, 0)
+            take = min(room, left)
+            if take <= 0:
+                continue
+            by_invoice.setdefault(il.invoice_id, []).append(
+                {"invoice_line_id": il.id, "qty": take})
+            credited[il.id] = credited.get(il.id, 0) + take
+            left -= take
+            if not left:
+                break
+        if left:
+            raise ValueError(
+                f"'{rl.order_line.name}': no invoice line to credit")
         pending.append((rl, qty))
-    if not credit_lines and discount_gross is None:
-        raise ValueError("Nothing received left to credit")
+    if not by_invoice:
+        if discount_gross is None:
+            raise ValueError("Nothing received left to credit")
+        if len(invoices) > 1:
+            raise ValueError(
+                "Order has several invoices – credit the discount via the invoice")
+        by_invoice = {invoices[0].id: []}
+    if discount_gross is not None and len(by_invoice) > 1:
+        raise ValueError(
+            "Return spans several invoices – credit the discount via the invoice")
 
-    credit = issue_credit_invoice(
-        invoice, lines=credit_lines, discount_gross=discount_gross)
+    by_id = {inv.id: inv for inv in invoices}
+    credits = [
+        issue_credit_invoice(by_id[inv_id], lines=cl, discount_gross=discount_gross)
+        for inv_id, cl in by_invoice.items()
+    ]
+    credit = credits[-1]
 
     # The credit reduces what the customer owes — reconcile creates the
     # pending refund row (settled via Montonio or manually).
     from checkout.surcharges import reconcile_order_balance
     reconcile_order_balance(
-        order=ret.order, reason=f"Kreditinė {credit.number} (RMA {ret.number})",
+        order=ret.order,
+        reason=f"Kreditinė {', '.join(c.number for c in credits)} (RMA {ret.number})",
         user=user)
 
     for rl, qty in pending:
@@ -360,5 +414,6 @@ def credit_return(
         set_return_status(ret, ReturnRequest.Status.COMPLETED, user=user)
 
     if send_email:
-        send_invoice_email(credit)
+        for c in credits:
+            send_invoice_email(c)
     return credit

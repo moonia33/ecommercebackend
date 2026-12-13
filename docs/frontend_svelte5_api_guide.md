@@ -351,7 +351,11 @@ Pereitus `delivery_status → delivered` backend'as automatiškai išrašo sąsk
 
 - `OrderOut.delivered_at` — pristatymo/atsiėmimo timestamp.
 - `OrderOut.invoice_number` — išrašytos sąskaitos numeris (`""` kol neišrašyta).
-- `GET /checkout/orders/{id}/invoice` — PDF atsisiuntimas (autentifikuota, tik savo užsakymas). Rodyti download mygtuką kai `invoice_number` netuščias.
+- `OrderOut.invoices: [{id, number, issue_date, shipment_id}]` — visos išrašytos
+  pardavimo sąskaitos. Siunčiant atskirai (`shipping_preference=split`) sąskaita
+  išrašoma kiekvienai siuntai, kai ji įteikiama (`shipment_id`), todėl jų gali
+  būti kelios; grąžinimo terminas skaičiuojamas nuo tos siuntos įteikimo.
+- `GET /checkout/orders/{id}/invoice?invoice_id=` — PDF atsisiuntimas (autentifikuota, tik savo užsakymas). Be `invoice_id` – naujausia. Rodyti po mygtuką kiekvienai `invoices` sąskaitai.
 - Dovanų kortelės sąskaitoje nerodomos (tai mokėjimo priemonė). Užsakymas vien iš dovanų kortelių sąskaitos negauna. Vietoj jos po apmokėjimo išrašomas **dovanų kortelių priėmimo–perdavimo aktas** (`PPA-<metai>-NNNN`), jis išsiunčiamas pirkėjui ir buhalterijai.
 - `OrderOut.gift_card_act_number` — akto numeris (`""` kol neišrašytas arba užsakyme nėra kortelių).
 - `GET /checkout/orders/{id}/gift-card-act` — akto PDF (autentifikuota, tik savo užsakymas). Rodyti mygtuką, kai `gift_card_act_number` netuščias.

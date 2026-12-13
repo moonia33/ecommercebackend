@@ -1455,11 +1455,13 @@ def _serialize_ops_order(order: Order) -> OpsOrderListItemOut:
             suppliers.append(warehouse_code)
 
         deadline = ""
-        if order.delivered_at:
+        from checkout.returns import line_delivered_at
+        delivered_at = line_delivered_at(order, line)
+        if delivered_at:
             from datetime import timedelta
-            d = (order.delivered_at.date()
-                 if hasattr(order.delivered_at, "date")
-                 else order.delivered_at)
+            d = (delivered_at.date()
+                 if hasattr(delivered_at, "date")
+                 else delivered_at)
             deadline = (d + timedelta(days=line_return_days(line))).isoformat()
 
         matched_lines.append(
