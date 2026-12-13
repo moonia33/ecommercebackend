@@ -3102,6 +3102,13 @@ class GiftCardPurchaseTests(CheckoutProviderConfirmTests):
             content_type="application/json", HTTP_HOST="ops.local")
         self.assertEqual(res.status_code, 400, res.content[:400])
 
+        Coupon.objects.create(code="gcship", free_shipping=True, is_active=True)
+        res = self.client.post(
+            "/api/v1/checkout/preview",
+            data={"payment_method": "bank_transfer", "coupon_code": "gcship"},
+            content_type="application/json", HTTP_HOST="ops.local")
+        self.assertEqual(res.status_code, 400, res.content[:400])
+
     def test_digital_confirm_issues_cards_on_paid(self):
         self._digital_cart()
         res = self._confirm_digital("bank_transfer")

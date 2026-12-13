@@ -49,6 +49,7 @@ Svarbu:
 Papildomai:
 
 - Jei `InventoryItem.never_discount=True`, kuponas niekada netaikomas tai eilutei.
+- **Dovanų kortelės** (`Product.is_gift_card`) – jokių nuolaidų: nei akcijų, nei kuponų, nei rankinių ops nuolaidų. Kuponas su vien nemokamu pristatymu dovanų kortelių užsakymui atmetamas. Sąskaitoje visa nuolaida tenka prekėms.
 
 ### Usage limitai
 

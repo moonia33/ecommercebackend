@@ -334,7 +334,7 @@ def checkout_preview(request, payload: CheckoutPreviewIn):
             discount_vat = (discount_net * eff_rate).quantize(Decimal("0.01"))
             discount_gross = (discount_net + discount_vat).quantize(Decimal("0.01"))
 
-        if discount_net <= 0 and not coupon.is_free_shipping_for(shipping_method=shipping_method):
+        if discount_net <= 0 and (is_digital or not coupon.is_free_shipping_for(shipping_method=shipping_method)):
             raise HttpError(400, "Coupon is not applicable to cart items")
 
     if is_digital:

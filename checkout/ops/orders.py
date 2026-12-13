@@ -857,7 +857,7 @@ def ops_add_order_discount(request, order_id: int, payload: OpsOrderDiscountIn):
             net = min(net, max(Decimal("0.00"), eligible_net - existing_net))
             free_ship = coupon.is_free_shipping_for(
                 shipping_method=locked.shipping_method)
-            if net <= 0 and not free_ship:
+            if net <= 0 and not (free_ship and Decimal(locked.shipping_gross or 0) > 0):
                 raise HttpError(400, "Kuponas netaikomas šioms prekėms")
             vat = (net * eff_rate).quantize(Decimal("0.01"))
             disc = OrderDiscount.objects.create(
