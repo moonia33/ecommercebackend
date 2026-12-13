@@ -1,0 +1,107 @@
+{
+  "common": {
+    "view_order": "Zobacz zamówienie",
+    "track_order": "Śledź zamówienie",
+    "subtotal": "Produkty",
+    "shipping": "Dostawa",
+    "free": "Gratis",
+    "total": "Razem",
+    "discount": "Rabat",
+    "delivery_address": "Adres dostawy",
+    "pickup_point": "Punkt odbioru",
+    "tracking_number": "Numer przesyłki",
+    "carrier": "Przewoźnik",
+    "bank_title": "Dane do przelewu",
+    "bank_beneficiary": "Odbiorca",
+    "bank_iban": "Numer konta (IBAN)",
+    "bank_bic": "BIC/SWIFT",
+    "bank_name": "Bank",
+    "bank_purpose": "Tytuł przelewu",
+    "bank_purpose_default": "Zamówienie {{ order_id }}",
+    "bank_amount": "Kwota",
+    "signoff": "Pozdrawiamy,",
+    "team": "Zespół Baltijos Žvynas",
+    "questions": "Masz pytania? Po prostu odpowiedz na tę wiadomość{% if support_email %} lub napisz na {{ support_email }}{% endif %}.",
+    "footer_note": "Otrzymujesz tę wiadomość w związku z zamówieniem lub kontem w sklepie {{ site_name }}."
+  },
+  "auth_otp_code": {
+    "subject": "{{ code }} – kod logowania",
+    "preheader": "Kod jest ważny przez {{ ttl_minutes }} min.",
+    "title": "Kod logowania",
+    "intro": "Wpisz ten kod w oknie logowania:",
+    "ttl": "Kod jest ważny przez {{ ttl_minutes }} min.",
+    "ignore": "Jeśli to nie Ty prosisz o kod, zignoruj tę wiadomość – bez kodu nikt nie zaloguje się na Twoje konto."
+  },
+  "order_paid": {
+    "subject": "Zamówienie #{{ order_id }} opłacone",
+    "preheader": "Płatność otrzymana – już przygotowujemy zamówienie.",
+    "title": "Dziękujemy, płatność otrzymana",
+    "intro": "Otrzymaliśmy płatność za zamówienie #{{ order_id }}.",
+    "next_physical": "Zaczynamy przygotowywać zamówienie. Gdy je wyślemy, damy znać w osobnej wiadomości.",
+    "next_digital": "{% if gift_recipient_email %}Kod karty podarunkowej wysłaliśmy do odbiorcy {{ gift_recipient_email }}.{% else %}Kod karty podarunkowej wysłaliśmy w osobnej wiadomości.{% endif %}"
+  },
+  "order_shipped": {
+    "subject": "Zamówienie #{{ order_id }} wysłane",
+    "preheader": "{% if is_partial %}Część zamówienia jest już w drodze.{% else %}Twoje zamówienie jest już w drodze.{% endif %}",
+    "title": "{% if is_partial %}Część zamówienia w drodze{% else %}Zamówienie w drodze{% endif %}",
+    "intro": "{% if is_partial %}Wysłaliśmy część produktów z zamówienia #{{ order_id }}. Pozostałe wyślemy, gdy tylko będą gotowe.{% else %}Wysłaliśmy zamówienie #{{ order_id }}.{% endif %}"
+  },
+  "order_arrived": {
+    "subject": "{% if at_pickup_point %}Przesyłka z zamówienia #{{ order_id }} czeka na odbiór{% else %}Przesyłka z zamówienia #{{ order_id }} dostarczona{% endif %}",
+    "preheader": "{% if at_pickup_point %}Przesyłkę można już odebrać.{% else %}Przesyłka została dostarczona.{% endif %}",
+    "title": "{% if at_pickup_point %}Przesyłka czeka na Ciebie{% else %}Przesyłka dostarczona{% endif %}",
+    "intro": "{% if at_pickup_point %}Przesyłka z zamówienia #{{ order_id }} czeka {% if pickup_point_name %}w automacie paczkowym „{{ pickup_point_name }}”{% else %}w punkcie odbioru{% endif %}. Kod odbioru prześle przewoźnik.{% else %}Przesyłka z zamówienia #{{ order_id }} została dostarczona. Mamy nadzieję, że zakupy przypadną Ci do gustu.{% endif %}"
+  },
+  "order_delayed": {
+    "subject": "Zamówienie #{{ order_id }} jest opóźnione",
+    "preheader": "Część produktów dotrze później, niż planowaliśmy.",
+    "title": "Zamówienie jest nieco opóźnione",
+    "intro": "Przepraszamy – część produktów z zamówienia #{{ order_id }} dotrze do nas później, niż planowaliśmy.",
+    "eta": "Nowy przewidywany termin dostawy: {{ eta }}",
+    "next": "Wyślemy zamówienie, gdy tylko wszystkie produkty będą gotowe. Jeśli chcesz je zmienić lub anulować, odpowiedz na tę wiadomość."
+  },
+  "order_surcharge": {
+    "subject": "Dopłata do zamówienia #{{ order_id }}",
+    "preheader": "Zamówienie wymaga dopłaty.",
+    "title": "Dopłata do zamówienia",
+    "intro": "Zamówienie #{{ order_id }} wymaga dopłaty w wysokości {{ amount }}.",
+    "reason": "Powód: {{ reason }}",
+    "pay": "Zapłać"
+  },
+  "return_instructions": {
+    "subject": "Zwrot {{ return_number }} zaakceptowany (zamówienie #{{ order_id }})",
+    "preheader": "Jak odesłać zwracane produkty.",
+    "title": "Zwrot zaakceptowany",
+    "intro": "Zaakceptowaliśmy zwrot {{ return_number }} do zamówienia #{{ order_id }}. Zwracane produkty:",
+    "return_tracking": "Numer przesyłki zwrotnej",
+    "steps": "Zapakuj produkty tak, aby nie uległy uszkodzeniu w transporcie, i odeślij je w ciągu 14 dni. Po ich otrzymaniu sprawdzimy stan produktów i zwrócimy pieniądze."
+  },
+  "invoice_issued": {
+    "subject": "{% if is_credit %}Faktura korygująca {{ invoice_number }}{% else %}Faktura {{ invoice_number }}{% endif %}",
+    "preheader": "Faktura w załączniku (PDF).",
+    "title": "{% if is_credit %}Faktura korygująca{% else %}Faktura{% endif %}",
+    "intro": "W załączniku przesyłamy {% if is_credit %}fakturę korygującą{% else %}fakturę{% endif %} {{ invoice_number }} do zamówienia #{{ order_id }}.",
+    "number": "Numer",
+    "date": "Data",
+    "total": "Kwota"
+  },
+  "gift_card_issued": {
+    "subject": "Twoja karta podarunkowa",
+    "preheader": "Kod karty podarunkowej – w wiadomości.",
+    "title": "Karta podarunkowa",
+    "intro": "Dziękujemy za zakup. Karta podarunkowa jest gotowa – kod poniżej.",
+    "intro_gift": "Otrzymujesz kartę podarunkową {{ site_name }}. Kod poniżej.",
+    "amount": "Wartość",
+    "expires": "Ważna do",
+    "how": "Wpisz kod podczas płatności – karta pokryje całą kwotę zamówienia lub jej część. Niewykorzystane saldo pozostaje na karcie.",
+    "shop": "Przejdź do sklepu"
+  },
+  "catalog_back_in_stock": {
+    "subject": "Znów dostępne: {{ product_name }}",
+    "preheader": "Obserwowany produkt jest znów dostępny.",
+    "title": "Znów dostępne",
+    "intro": "Obserwowany produkt jest znów dostępny: {{ product_name }}.",
+    "note": "Liczba sztuk może być ograniczona.",
+    "view_product": "Zobacz produkt"
+  }
+}

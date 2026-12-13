@@ -263,11 +263,10 @@ def _timeline(snap: _Snapshot, stage: str) -> list[dict]:
 # ---------------------------------------------------------------- laiškai
 
 def _order_url(order: Order) -> str:
-    shop_url = (getattr(settings, "STOREFRONT_URL", "") or "").rstrip("/")
-    domain = (getattr(getattr(order, "shop", None), "primary_domain", "") or "").strip().rstrip("/")
-    if not shop_url and domain:
-        shop_url = domain if "://" in domain else f"https://{domain}"
-    return f"{shop_url}/paskyra/uzsakymai/{order.id}"
+    from notifications.emails.urls import storefront_url
+
+    return storefront_url(f"/paskyra/uzsakymai/{order.id}", order.customer_language,
+                          getattr(order, "shop", None))
 
 
 def _send(order: Order, template_key: str, context: dict) -> None:
@@ -282,7 +281,8 @@ def _send(order: Order, template_key: str, context: dict) -> None:
             to_email=to_email,
             language_code=order.customer_language,
             shop=getattr(order, "shop", None),
-            context={"order_id": order.id, "order_url": _order_url(order), **context},
+            context={"order": order, "summary": None, "order_url": _order_url(order),
+                     **context},
         )
         OrderEvent.objects.create(
             order=order, kind=OrderEvent.Kind.NOTE, name="customer_email",
@@ -331,6 +331,8 @@ def notify_shipment(shipment_id: int) -> None:
         "tracking_number": s.tracking_number or "",
         "carrier": _carrier_name(s.carrier_code),
         "items": items,
+        "shipment_items": [{"name": names[lid], "qty": qty}
+                           for lid, qty in snap.carried_qty(current).items() if lid in names],
         "is_partial": not snap.fully_dispatched(),
         "pickup_point_name": s.pickup_point_name or order.pickup_point_name or "",
     }

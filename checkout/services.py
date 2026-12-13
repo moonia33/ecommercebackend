@@ -489,23 +489,20 @@ def _send_paid_confirmation(*, order, is_digital: bool) -> None:
     if not claimed:
         return
     try:
-        from django.conf import settings as _settings
         from notifications.services import send_templated_email
 
-        shop_url = (getattr(_settings, "STOREFRONT_URL", "") or "").rstrip("/")
         send_templated_email(
             template_key="order_paid",
             to_email=to_email,
             language_code=order.customer_language,
             shop=getattr(order, "shop", None),
             context={
-                "order_id": order.id,
+                "order": order,
                 "total_gross": order.total_gross,
                 "currency": order.currency,
                 "is_digital": is_digital,
                 "gift_recipient_email": getattr(
                     order, "gift_recipient_email", "") or "",
-                "order_url": f"{shop_url}/uzsakymas?order={order.id}",
             },
         )
     except Exception:

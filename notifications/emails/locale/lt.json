@@ -1,0 +1,107 @@
+{
+  "common": {
+    "view_order": "Peržiūrėti užsakymą",
+    "track_order": "Sekti užsakymą",
+    "subtotal": "Prekės",
+    "shipping": "Pristatymas",
+    "free": "Nemokamai",
+    "total": "Iš viso",
+    "discount": "Nuolaida",
+    "delivery_address": "Pristatymo adresas",
+    "pickup_point": "Atsiėmimo vieta",
+    "tracking_number": "Siuntos numeris",
+    "carrier": "Vežėjas",
+    "bank_title": "Mokėjimo rekvizitai",
+    "bank_beneficiary": "Gavėjas",
+    "bank_iban": "Sąskaitos nr. (IBAN)",
+    "bank_bic": "BIC/SWIFT",
+    "bank_name": "Bankas",
+    "bank_purpose": "Mokėjimo paskirtis",
+    "bank_purpose_default": "Užsakymas {{ order_id }}",
+    "bank_amount": "Suma",
+    "signoff": "Linkėjimai,",
+    "team": "Baltijos Žvyno komanda",
+    "questions": "Turite klausimų? Tiesiog atsakykite į šį laišką{% if support_email %} arba rašykite {{ support_email }}{% endif %}.",
+    "footer_note": "Šį laišką gavote dėl savo užsakymo ar paskyros {{ site_name }} parduotuvėje."
+  },
+  "auth_otp_code": {
+    "subject": "{{ code }} – prisijungimo kodas",
+    "preheader": "Kodas galioja {{ ttl_minutes }} min.",
+    "title": "Prisijungimo kodas",
+    "intro": "Įveskite šį kodą prisijungimo lange:",
+    "ttl": "Kodas galioja {{ ttl_minutes }} min.",
+    "ignore": "Jei kodo neprašėte, šį laišką galite ignoruoti – be kodo prie paskyros niekas neprisijungs."
+  },
+  "order_paid": {
+    "subject": "Užsakymas #{{ order_id }} apmokėtas",
+    "preheader": "Apmokėjimą gavome – užsakymą jau ruošiame.",
+    "title": "Ačiū, apmokėjimą gavome",
+    "intro": "Gavome apmokėjimą už užsakymą #{{ order_id }}.",
+    "next_physical": "Užsakymą pradedame ruošti. Kai jį išsiųsime, parašysime atskirai.",
+    "next_digital": "{% if gift_recipient_email %}Dovanų kortelės kodą išsiuntėme gavėjui {{ gift_recipient_email }}.{% else %}Dovanų kortelės kodą išsiuntėme atskiru laišku.{% endif %}"
+  },
+  "order_shipped": {
+    "subject": "Užsakymas #{{ order_id }} išsiųstas",
+    "preheader": "{% if is_partial %}Dalis užsakymo jau pakeliui.{% else %}Jūsų užsakymas jau pakeliui.{% endif %}",
+    "title": "{% if is_partial %}Dalis užsakymo pakeliui{% else %}Užsakymas pakeliui{% endif %}",
+    "intro": "{% if is_partial %}Išsiuntėme dalį užsakymo #{{ order_id }} prekių. Likusias išsiųsime, kai tik jos bus paruoštos.{% else %}Išsiuntėme užsakymą #{{ order_id }}.{% endif %}"
+  },
+  "order_arrived": {
+    "subject": "{% if at_pickup_point %}Užsakymo #{{ order_id }} siunta laukia paštomate{% else %}Užsakymo #{{ order_id }} siunta pristatyta{% endif %}",
+    "preheader": "{% if at_pickup_point %}Siuntą jau galite atsiimti.{% else %}Siunta pristatyta.{% endif %}",
+    "title": "{% if at_pickup_point %}Siunta laukia Jūsų{% else %}Siunta pristatyta{% endif %}",
+    "intro": "{% if at_pickup_point %}Užsakymo #{{ order_id }} siunta laukia {% if pickup_point_name %}paštomate „{{ pickup_point_name }}“{% else %}atsiėmimo vietoje{% endif %}. Atsiėmimo kodą atsiųs vežėjas.{% else %}Užsakymo #{{ order_id }} siunta pristatyta. Tikimės, kad pirkiniai patiks.{% endif %}"
+  },
+  "order_delayed": {
+    "subject": "Užsakymas #{{ order_id }} vėluoja",
+    "preheader": "Dalis prekių atkeliaus vėliau, nei planavome.",
+    "title": "Užsakymas šiek tiek vėluoja",
+    "intro": "Atsiprašome – dalis užsakymo #{{ order_id }} prekių pas mus atkeliaus vėliau, nei planavome.",
+    "eta": "Naujas numatomas pristatymas: {{ eta }}",
+    "next": "Užsakymą išsiųsime, kai tik visos prekės bus paruoštos. Jei norite jį pakeisti ar atšaukti, atsakykite į šį laišką."
+  },
+  "order_surcharge": {
+    "subject": "Papildomas mokėjimas užsakymui #{{ order_id }}",
+    "preheader": "Užsakymui reikalingas papildomas mokėjimas.",
+    "title": "Papildomas mokėjimas",
+    "intro": "Užsakymui #{{ order_id }} reikalingas papildomas mokėjimas – {{ amount }}.",
+    "reason": "Priežastis: {{ reason }}",
+    "pay": "Apmokėti"
+  },
+  "return_instructions": {
+    "subject": "Grąžinimas {{ return_number }} patvirtintas (užsakymas #{{ order_id }})",
+    "preheader": "Kaip išsiųsti grąžinamas prekes.",
+    "title": "Grąžinimas patvirtintas",
+    "intro": "Patvirtinome grąžinimą {{ return_number }} užsakymui #{{ order_id }}. Grąžinamos prekės:",
+    "return_tracking": "Grąžinimo siuntos numeris",
+    "steps": "Prekes supakuokite taip, kad jos nebūtų pažeistos transportuojant, ir išsiųskite per 14 dienų. Gavę prekes patikrinsime jų būklę ir grąžinsime pinigus."
+  },
+  "invoice_issued": {
+    "subject": "{% if is_credit %}Kreditinė sąskaita faktūra {{ invoice_number }}{% else %}Sąskaita faktūra {{ invoice_number }}{% endif %}",
+    "preheader": "Sąskaita pridėta prie laiško (PDF).",
+    "title": "{% if is_credit %}Kreditinė sąskaita faktūra{% else %}Sąskaita faktūra{% endif %}",
+    "intro": "Prie laiško pridedame {% if is_credit %}kreditinę sąskaitą faktūrą{% else %}sąskaitą faktūrą{% endif %} {{ invoice_number }} užsakymui #{{ order_id }}.",
+    "number": "Numeris",
+    "date": "Data",
+    "total": "Suma"
+  },
+  "gift_card_issued": {
+    "subject": "Jūsų dovanų kortelė",
+    "preheader": "Dovanų kortelės kodas – laiške.",
+    "title": "Dovanų kortelė",
+    "intro": "Ačiū už pirkinį. Dovanų kortelė paruošta – kodas žemiau.",
+    "intro_gift": "Jums padovanota {{ site_name }} dovanų kortelė. Kodas žemiau.",
+    "amount": "Vertė",
+    "expires": "Galioja iki",
+    "how": "Kodą įveskite atsiskaitymo metu – kortelė padengs visą užsakymo sumą arba jos dalį. Nepanaudotas likutis lieka kortelėje.",
+    "shop": "Apsipirkti"
+  },
+  "catalog_back_in_stock": {
+    "subject": "{{ product_name }} vėl prekyboje",
+    "preheader": "Prekė, kurią stebėjote, vėl prekyboje.",
+    "title": "Vėl prekyboje",
+    "intro": "Prekė, kurią stebėjote, vėl prekyboje: {{ product_name }}.",
+    "note": "Kiekis gali būti ribotas.",
+    "view_product": "Peržiūrėti prekę"
+  }
+}

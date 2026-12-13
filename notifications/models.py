@@ -56,6 +56,7 @@ class OutboundEmail(models.Model):
 
     to_email = models.EmailField()
     template_key = models.SlugField(max_length=100, blank=True)
+    language_code = models.CharField(max_length=8, blank=True, default="")
     subject = models.CharField(max_length=255)
     body_text = models.TextField(blank=True)
     body_html = models.TextField(blank=True)

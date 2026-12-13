@@ -9,6 +9,19 @@ from django.utils import timezone
 
 logger = logging.getLogger(__name__)
 
+# RFC 3834: automatinis laiškas – atostogų autoatsakikliai į jį neatsako.
+AUTOMATED_HEADERS = {
+    "Auto-Submitted": "auto-generated",
+    "X-Auto-Response-Suppress": "OOF, AutoReply",
+}
+
+
+def _reply_to() -> list[str]:
+    from django.conf import settings
+
+    value = (getattr(settings, "EMAIL_REPLY_TO", "") or "").strip()
+    return [value] if value else []
+
 
 def _resolve_attachment(ref: str):
     """Attachment refs are 'storage_alias:path'; bare path -> default.
@@ -50,6 +63,8 @@ def send_email_task(self, outbound_email_id: int):
             subject=outbound.subject,
             body=outbound.body_text,
             to=[outbound.to_email],
+            reply_to=_reply_to(),
+            headers=AUTOMATED_HEADERS,
         )
         if outbound.body_html:
             msg.attach_alternative(outbound.body_html, "text/html")

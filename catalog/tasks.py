@@ -342,7 +342,7 @@ def notify_back_in_stock_task(inventory_item_id: int):
             template_key="catalog_back_in_stock",
             to_email=sub.email,
             context={
-                "product_name": getattr(product, "name", "") if product else "",
+                "product": product,
                 "product_slug": getattr(product, "slug", "") if product else "",
                 "product_sku": getattr(product, "sku", "") if product else "",
                 "variant_sku": getattr(variant, "sku", "") if variant else "",
