@@ -892,7 +892,8 @@ def ops_add_order_discount(request, order_id: int, payload: OpsOrderDiscountIn):
                 vat = gross - net
                 default_name = "Nuolaida"
             if net <= 0:
-                raise HttpError(400, "Discount would be zero")
+                raise HttpError(400, "Dovanų kortelėms nuolaidos netaikomos" if not lines
+                                else "Nuolaida būtų 0 €")
             disc = OrderDiscount.objects.create(
                 order=locked, kind="manual",
                 name=(payload.name or "").strip() or default_name,
