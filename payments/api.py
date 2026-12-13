@@ -518,6 +518,9 @@ def inbank_calculation(request, amount: str, period: int = 0):
     if amt <= 0:
         raise HttpError(400, "Invalid amount")
 
+    if _inbank_calc_rate_limited(request):
+        raise HttpError(429, "Too many requests")
+
     limits = inbank_svc.default_limits() or {}
     lo, hi = limits.get("min_amount"), limits.get("max_amount")
     if (lo is not None and amt < Decimal(str(lo))) or (
@@ -528,9 +531,6 @@ def inbank_calculation(request, amount: str, period: int = 0):
     if periods and period not in periods:
         period = min(periods, key=lambda p: (abs(p - period), p))
     period = max(1, min(period, 120))
-
-    if _inbank_calc_rate_limited(request):
-        raise HttpError(429, "Too many requests")
 
     key = f"inbank:calc:{inbank_svc.product_code()}:{amt}:{period}"
     body = cache.get(key)
