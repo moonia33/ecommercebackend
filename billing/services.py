@@ -379,10 +379,14 @@ def _build_shipment_lines(invoice: Invoice, order: Order, shipment) -> list[Invo
         k = (x.name, x.sku)
         a = prior_disc.get(k, (Decimal("0.00"), Decimal("0.00")))
         prior_disc[k] = (a[0] + Decimal(x.total_net), a[1] + Decimal(x.total_vat))
+    disc_totals: dict[tuple, tuple] = {}
     for disc in order.discounts.all():
-        name, sku = disc.name or "Nuolaida", disc.code or ""
-        t_net = (Decimal(disc.net) * share).quantize(cent)
-        t_vat = (Decimal(disc.vat) * share).quantize(cent)
+        k = (disc.name or "Nuolaida", disc.code or "")
+        a = disc_totals.get(k, (Decimal("0.00"), Decimal("0.00")))
+        disc_totals[k] = (a[0] + Decimal(disc.net), a[1] + Decimal(disc.vat))
+    for (name, sku), (o_net, o_vat) in disc_totals.items():
+        t_net = (o_net * share).quantize(cent)
+        t_vat = (o_vat * share).quantize(cent)
         if completes:
             p = prior_disc.get((name, sku), (Decimal("0.00"), Decimal("0.00")))
             d_net, d_vat = t_net + p[0], t_vat + p[1]
