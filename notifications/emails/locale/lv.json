@@ -103,5 +103,51 @@
     "intro": "Prece, kurai sekojāt, atkal ir pieejama: {{ product_name }}.",
     "note": "Daudzums var būt ierobežots.",
     "view_product": "Skatīt preci"
+  },
+  "order_received": {
+    "subject": "Pasūtījums Nr. {{ order_id }} saņemts",
+    "preheader": "{% if is_cod %}Pasūtījumu saņēmām un jau gatavojam.{% else %}Pasūtījumu saņēmām – atliek to apmaksāt ar pārskaitījumu.{% endif %}",
+    "title": "Paldies, pasūtījumu saņēmām",
+    "intro": "Esam saņēmuši jūsu pasūtījumu Nr. {{ order_id }}.",
+    "next_bank": "Pasūtījumu sāksim gatavot, kad saņemsim apmaksu. Preces jums rezervējām uz {{ pay_hours }} st. Lūdzu, apmaksājiet ar pārskaitījumu, izmantojot šos rekvizītus:",
+    "next_cod": "Pasūtījumu jau gatavojam. Par to samaksāsiet saņemot. Kad to nosūtīsim, rakstīsim atsevišķi."
+  },
+  "payment_reminder": {
+    "subject": "Atgādinām apmaksāt pasūtījumu Nr. {{ order_id }}",
+    "preheader": "Pasūtījums vēl gaida apmaksu.",
+    "title": "Pasūtījums gaida apmaksu",
+    "intro": "Pasūtījuma Nr. {{ order_id }} apmaksu vēl neesam saņēmuši.",
+    "deadline": "Preces jums rezervējām līdz {{ deadline }}. Ja līdz tam apmaksu nesaņemsim, pasūtījumu atcelsim.",
+    "already_paid": "Ja jau esat samaksājis, neņemiet vērā šo e-pastu: pārskaitījums var aizņemt līdz vienai darba dienai."
+  },
+  "order_cancelled": {
+    "subject": "Pasūtījums Nr. {{ order_id }} atcelts",
+    "preheader": "Pasūtījums atcelts.",
+    "title": "Pasūtījums atcelts",
+    "intro_unpaid": "Noteiktajā laikā nesaņēmām apmaksu, tāpēc pasūtījumu Nr. {{ order_id }} atcēlām, un rezervētās preces atgriezām pārdošanā.",
+    "intro_refunded": "Pasūtījumu Nr. {{ order_id }} atcēlām. Samaksāto naudu atmaksāsim ar to pašu maksājuma līdzekli.",
+    "intro_other": "Pasūtījumu Nr. {{ order_id }} atcēlām.",
+    "next": "Ja tā ir kļūda vai vēlaties pasūtīt no jauna, atbildiet uz šo e-pastu, un mēs palīdzēsim."
+  },
+  "refund_issued": {
+    "subject": "Atmaksājām naudu par pasūtījumu Nr. {{ order_id }}",
+    "preheader": "Nauda atmaksāta.",
+    "title": "Nauda atmaksāta",
+    "intro": "Atmaksājām {{ amount }} par pasūtījumu Nr. {{ order_id }}.",
+    "timing": "Atkarībā no bankas nauda kontā parasti parādās 1–5 darba dienu laikā."
+  },
+  "return_received": {
+    "subject": "Saņēmām atgrieztās preces ({{ return_number }})",
+    "preheader": "Atgrieztās preces saņēmām un pārbaudām.",
+    "title": "Atgrieztās preces saņēmām",
+    "intro": "Saņēmām preces saskaņā ar atgriešanu {{ return_number }} (pasūtījums Nr. {{ order_id }}):",
+    "next": "Pārbaudīsim to stāvokli un atmaksāsim naudu. Kad tas būs izdarīts, rakstīsim atsevišķi."
+  },
+  "return_rejected": {
+    "subject": "Atgriešana {{ return_number }} nav apstiprināta",
+    "preheader": "Atgriešanu nevaram apstiprināt.",
+    "title": "Atgriešana nav apstiprināta",
+    "intro": "Diemžēl atgriešanu {{ return_number }} (pasūtījums Nr. {{ order_id }}) nevaram apstiprināt. Preces:",
+    "next": "Ja vēlaties uzzināt vairāk vai nepiekrītat lēmumam, atbildiet uz šo e-pastu."
   }
 }

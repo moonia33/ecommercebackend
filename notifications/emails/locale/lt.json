@@ -103,5 +103,51 @@
     "intro": "Prekė, kurią stebėjote, vėl prekyboje: {{ product_name }}.",
     "note": "Kiekis gali būti ribotas.",
     "view_product": "Peržiūrėti prekę"
+  },
+  "order_received": {
+    "subject": "Užsakymas #{{ order_id }} gautas",
+    "preheader": "{% if is_cod %}Užsakymą gavome ir jau ruošiame.{% else %}Užsakymą gavome – liko jį apmokėti pavedimu.{% endif %}",
+    "title": "Ačiū, užsakymą gavome",
+    "intro": "Gavome jūsų užsakymą #{{ order_id }}.",
+    "next_bank": "Užsakymą pradėsime ruošti, kai gausime apmokėjimą. Prekes jums rezervavome {{ pay_hours }} val. Apmokėkite pavedimu pagal šiuos rekvizitus:",
+    "next_cod": "Užsakymą jau ruošiame. Už jį sumokėsite atsiimdami. Kai jį išsiųsime, parašysime atskirai."
+  },
+  "payment_reminder": {
+    "subject": "Primename apmokėti užsakymą #{{ order_id }}",
+    "preheader": "Užsakymas dar laukia apmokėjimo.",
+    "title": "Užsakymas laukia apmokėjimo",
+    "intro": "Užsakymo #{{ order_id }} apmokėjimo dar negavome.",
+    "deadline": "Prekes jums rezervavome iki {{ deadline }}. Jei apmokėjimo iki tol negausime, užsakymą atšauksime.",
+    "already_paid": "Jei jau apmokėjote, šio laiško nepaisykite: pavedimas gali užtrukti iki vienos darbo dienos."
+  },
+  "order_cancelled": {
+    "subject": "Užsakymas #{{ order_id }} atšauktas",
+    "preheader": "Užsakymas atšauktas.",
+    "title": "Užsakymas atšauktas",
+    "intro_unpaid": "Per nustatytą laiką negavome apmokėjimo, todėl užsakymą #{{ order_id }} atšaukėme, o rezervuotas prekes grąžinome į prekybą.",
+    "intro_refunded": "Užsakymą #{{ order_id }} atšaukėme. Sumokėtus pinigus grąžinsime ta pačia mokėjimo priemone.",
+    "intro_other": "Užsakymą #{{ order_id }} atšaukėme.",
+    "next": "Jei tai klaida arba norite užsakyti iš naujo, atsakykite į šį laišką ir padėsime."
+  },
+  "refund_issued": {
+    "subject": "Grąžinome pinigus už užsakymą #{{ order_id }}",
+    "preheader": "Pinigai grąžinti.",
+    "title": "Pinigai grąžinti",
+    "intro": "Grąžinome {{ amount }} už užsakymą #{{ order_id }}.",
+    "timing": "Priklausomai nuo banko, pinigai sąskaitoje paprastai atsiranda per 1–5 darbo dienas."
+  },
+  "return_received": {
+    "subject": "Gavome grąžinamas prekes ({{ return_number }})",
+    "preheader": "Grąžinamas prekes gavome ir tikriname.",
+    "title": "Grąžinamas prekes gavome",
+    "intro": "Gavome prekes pagal grąžinimą {{ return_number }} (užsakymas #{{ order_id }}):",
+    "next": "Patikrinsime jų būklę ir grąžinsime pinigus. Kai tai padarysime, parašysime atskirai."
+  },
+  "return_rejected": {
+    "subject": "Grąžinimas {{ return_number }} nepatvirtintas",
+    "preheader": "Grąžinimo patvirtinti negalime.",
+    "title": "Grąžinimas nepatvirtintas",
+    "intro": "Deja, grąžinimo {{ return_number }} (užsakymas #{{ order_id }}) patvirtinti negalime. Prekės:",
+    "next": "Jei norite sužinoti daugiau ar nesutinkate su sprendimu, atsakykite į šį laišką."
   }
 }

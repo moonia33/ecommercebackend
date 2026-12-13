@@ -158,6 +158,9 @@ def set_return_status(
         ret.completed_at = now
         fields.append("completed_at")
     ret.save(update_fields=fields)
+    if status in {s.RECEIVED, s.REJECTED}:
+        from checkout.customer_emails import on_commit, send_return_update
+        on_commit(send_return_update, ret)
     return ret
 
 

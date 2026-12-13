@@ -35,6 +35,22 @@ versija, todėl jos visada sutampa. Vertimų eilutės – Django šablono sintak
 - `OutboundEmail.language_code` – kokia kalba laiškas realiai išėjo.
 - Laiško klaida niekada neblokuoja užsakymo/mokėjimo (FAILED eilutė `OutboundEmail`).
 
+## Užsakymo, mokėjimo ir grąžinimo eiga
+
+Siunčia `checkout/customer_emails.py` (po sėkmingos transakcijos, vieną kartą).
+
+| Raktas | Kada | Vienkartinumas |
+|---|---|---|
+| `order_paid` | apmokėta kortele/banklink arba gautas pavedimas | `Order.paid_confirmation_sent_at` |
+| `order_received` | iš karto po užsakymo, kai mokama pavedimu (su rekvizitais ir likusia suma) arba atsiimant | vienas checkout |
+| `payment_reminder` | pavedimas neapmokėtas po `BANK_TRANSFER_REMINDER_HOURS` (48 val.), Celery beat kas valandą 8–20 val. | `Order.payment_reminder_sent_at` |
+| `order_cancelled` | rezervacija baigėsi (tik pavedimai, po `INVENTORY_RESERVATION_TTL_HOURS_BANK_TRANSFER`, 72 val.), ops refund, admin atšaukimas | `Order.cancelled_email_sent_at` |
+| `refund_issued` | `Surcharge` (REFUND) tapo PAID/RESOLVED: ops, Montonio webhook | `Surcharge.refund_emailed_at` |
+| `return_instructions` | grąžinimas patvirtintas | ops veiksmas |
+| `return_received` / `return_rejected` | visos prekės gautos / atmesta | būsenos perėjimas |
+
+Neužbaigtas kortelės/banklink mokėjimas (30 min. rezervacija) atšaukiamas tyliai.
+
 ## Nustatymai (env)
 
 | Kintamasis | Paskirtis |
@@ -45,6 +61,7 @@ versija, todėl jos visada sutampa. Vertimų eilutės – Django šablono sintak
 | `STOREFRONT_URLS` | Kalbos domenai: `lt=https://baltijoszvynas.lt,lv=https://….lv,pl=…,en=…` |
 | `STOREFRONT_URL` | Numatytasis domenas, kai kalbos domeno nėra |
 | `EMAIL_LOGO_URL` | Logotipas (numatytai `ShopConfig.logo`, tik `https://`) |
+| `BANK_TRANSFER_REMINDER_HOURS` | Priminimas apmokėti po N val. (0 = išjungta) |
 | `SITE_NAME` | Pavadinimas, jei `ShopConfig.site_name` tuščias |
 
 Nuorodos: LT domene keliai lietuviški (`/paskyra/uzsakymai/5`), kitų kalbų domenuose –

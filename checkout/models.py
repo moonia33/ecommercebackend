@@ -282,6 +282,8 @@ class Order(models.Model):
     paid_confirmation_sent_at = models.DateTimeField(null=True, blank=True)
     # Laiškas „užsakymas vėluoja“ – siunčiamas vieną kartą.
     delay_notified_at = models.DateTimeField(null=True, blank=True)
+    payment_reminder_sent_at = models.DateTimeField(null=True, blank=True)
+    cancelled_email_sent_at = models.DateTimeField(null=True, blank=True)
 
     # Delivery ETA snapshot (order-level, aggregated)
     delivery_min_date = models.DateField(null=True, blank=True)
@@ -1254,6 +1256,7 @@ class Surcharge(models.Model):
     raw_response = models.JSONField(default=dict, blank=True)
 
     emailed_at = models.DateTimeField(null=True, blank=True)
+    refund_emailed_at = models.DateTimeField(null=True, blank=True)
     paid_at = models.DateTimeField(null=True, blank=True)
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, null=True, blank=True,

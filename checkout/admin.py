@@ -655,6 +655,9 @@ class OrderAdmin(admin.ModelAdmin):
 
                 from checkout.order_state import mark_order_cancelled
                 mark_order_cancelled(o)
+                from checkout.customer_emails import on_commit, send_order_cancelled
+                on_commit(send_order_cancelled, o, reason=(
+                    "refunded" if o.payment_status in Order.PAID_PAYMENT_STATUSES else "other"))
 
                 pi = getattr(o, "payment_intent", None)
                 if pi and pi.status not in {PaymentIntent.Status.SUCCEEDED, PaymentIntent.Status.CANCELLED}:
@@ -886,6 +889,9 @@ class OrderAdmin(admin.ModelAdmin):
                 "updated_at",
             ]
         )
+        from checkout.surcharges import reconcile_after_admin_edit
+
+        reconcile_after_admin_edit(order, user=request.user)
 
     def save_model(self, request, obj, form, change):
         from checkout.models import PaymentIntent
