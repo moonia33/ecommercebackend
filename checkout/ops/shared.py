@@ -1816,7 +1816,10 @@ def _get_or_create_primary_shipment(order: Order, *, user=None) -> Shipment:
         .exclude(status=Shipment.Status.CANCELLED)
         .order_by("-created_at", "-id")
     )
-    if order.shipments.filter(kind=Shipment.Kind.OUTBOUND, lines__isnull=False).exclude(
+    # Siunčiant atskirai (BZ-43) mūsų siunta veža tik jau turimas prekes –
+    # kitaip viena bendra siunta užblokuotų antrą (dalinį) išsiuntimą.
+    if order.shipping_preference == Order.ShippingPreference.SPLIT or order.shipments.filter(
+            kind=Shipment.Kind.OUTBOUND, lines__isnull=False).exclude(
             status=Shipment.Status.CANCELLED).exists():
         remaining = ff.remaining_lines_for_shipment(order)
         shipment = ours.filter(status__in=[Shipment.Status.PENDING, Shipment.Status.PACKED]).first()

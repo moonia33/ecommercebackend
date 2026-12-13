@@ -5300,3 +5300,13 @@ class SplitShippingTests(CheckoutProviderConfirmTests):
         self.assertEqual(charged_parcels(
             preference="together", groups_count=0,
             physical_gross=Decimal("0"), free_over_gross=None), 0)
+
+    def test_split_order_label_shipment_carries_only_available_lines(self):
+        from checkout.fulfillment import sync_fulfillment_parts
+        from checkout.ops.shared import _get_or_create_primary_shipment
+        res = self._confirm_split()
+        order = Order.objects.get(id=res.json()["order_id"])
+        sync_fulfillment_parts(order)
+        shipment = _get_or_create_primary_shipment(order)
+        carried = {sl.order_line.sku: sl.qty for sl in shipment.lines.select_related("order_line")}
+        self.assertEqual(carried, {"SKU-C": 1})
