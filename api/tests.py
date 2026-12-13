@@ -5328,3 +5328,21 @@ class SplitShippingTests(CheckoutProviderConfirmTests):
         self.assertEqual(order.shipping_net, Decimal("5.00"))
         self._remove_line_and_recalc(order, "SKU-R")
         self.assertEqual(order.shipping_net, Decimal("0.00"))
+
+    def test_method_change_recomputes_free_parcels(self):
+        from checkout.shipping_split import recompute_charged_parcels
+        from shipping.models import ShippingMethod, ShippingRate
+        self.rate.free_over_gross_eur = Decimal("30.00")
+        self.rate.save()
+        order = Order.objects.get(
+            id=self._confirm_split(preference="together").json()["order_id"])
+        self.assertEqual(order.shipping_charged_parcels, 0)
+        locker, _ = ShippingMethod.objects.get_or_create(
+            code="dpd_locker", defaults={"name": "DPD locker", "is_active": True})
+        ShippingRate.objects.update_or_create(
+            method=locker, country_code="LT",
+            defaults={"net_eur": "2.00", "is_active": True})
+        order.shipping_method = "dpd_locker"
+        self.assertEqual(recompute_charged_parcels(order), 1)
+        order.shipping_method = "dpd_courier"
+        self.assertEqual(recompute_charged_parcels(order), 0)
