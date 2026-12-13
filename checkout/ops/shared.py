@@ -547,12 +547,15 @@ class OpsPaymentOut(Schema):
     provider_label: str = ""
     bank_name: str = ""
     payer_iban: str = ""
+    contract_uuid: str = ""
     created_at: str
     updated_at: str
 
 
 def ops_payment_out(pi) -> "OpsPaymentOut":
-    hook = (pi.raw_response or {}).get("last_webhook") or {}
+    raw = pi.raw_response or {}
+    hook = raw.get("last_webhook") or {}
+    contract = raw.get("contract_uuid") or (raw.get("contract_cancel") or {}).get("contract_uuid")
     return OpsPaymentOut(
         id=int(pi.id),
         order_id=int(pi.order_id),
@@ -564,6 +567,7 @@ def ops_payment_out(pi) -> "OpsPaymentOut":
         provider_label=get_status_label("payment_provider", pi.provider or "", "lt"),
         bank_name=str(hook.get("paymentProviderName") or "").strip(),
         payer_iban=str(hook.get("senderIban") or "").strip(),
+        contract_uuid=str(contract or "").strip(),
         created_at=_to_iso(pi.created_at),
         updated_at=_to_iso(pi.updated_at),
     )
