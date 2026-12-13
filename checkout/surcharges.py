@@ -92,12 +92,10 @@ def sync_unpaid_offline_intent(order: Order) -> bool:
 
 
 def reconcile_after_admin_edit(order: Order, *, user=None) -> None:
-    """Django admin redagavimas: nesumokėtas likutis seka sumą; jei apmokėta suma
-    nebesutampa (perteklius ar jau laukiantis automatinis įrašas) – suderinama."""
-    settled = sync_unpaid_offline_intent(order)
-    has_pending_auto = order.surcharges.filter(
-        source=Surcharge.Source.AUTO, status=Surcharge.Status.PENDING).exists()
-    if settled or has_pending_auto:
+    """Django admin redagavimas: nesumokėtas likutis seka sumą, o apmokėtas užsakymas
+    suderinamas kaip ops redagavime (priemoka ar grąžinimas)."""
+    sync_unpaid_offline_intent(order)
+    if PaymentIntent.objects.filter(order=order, status=PaymentIntent.Status.SUCCEEDED).exists():
         reconcile_order_balance(order=order, user=user)
 
 
