@@ -527,6 +527,56 @@ class SplitShipmentInvoiceTests(InvoiceBase):
         self.assertEqual(len(disc), 2)
         self.assertEqual(sum(disc), Decimal("-3.63"))
 
+    def test_same_named_discounts_sum_to_order_discount(self):
+        from billing.services import issue_invoice_for_shipment
+        from checkout.models import OrderDiscount
+
+        for net, vat, gross in (("1.00", "0.21", "1.21"), ("2.00", "0.42", "2.42")):
+            OrderDiscount.objects.create(
+                order=self.order, kind="manual", name="Nuolaida",
+                net=Decimal(net), vat=Decimal(vat), gross=Decimal(gross))
+        inv1 = issue_invoice_for_shipment(self.s1)
+        inv2 = issue_invoice_for_shipment(self.s2)
+        disc = [Decimal(ln.total_gross) for inv in (inv1, inv2)
+                for ln in inv.lines.filter(line_type="discount")]
+        self.assertEqual(sum(disc), Decimal("-3.63"))
+
+    def test_group_shipping_billed_once_across_its_parcels(self):
+        from billing.services import issue_invoice_for_shipment
+        from checkout.models import Shipment, ShipmentLine
+
+        line3 = OrderLine.objects.create(
+            order=self.order, sku="SKU3", name="Product 3",
+            unit_net=Decimal("10.00"), vat_rate=Decimal("0.21"),
+            qty=1, total_net=Decimal("10.00"),
+            total_vat=Decimal("2.10"), total_gross=Decimal("12.10"),
+            unit_vat=Decimal("2.10"), unit_gross=Decimal("12.10"),
+        )
+        groups = self.order.shipping_groups
+        groups[0]["line_ids"].append(line3.id)
+        Order.objects.filter(id=self.order.id).update(shipping_groups=groups)
+        self.order.refresh_from_db()
+        s3 = Shipment.objects.create(order=self.order, kind="outbound")
+        ShipmentLine.objects.create(shipment=s3, order_line=line3, qty=1)
+        issue_invoice_for_shipment(self.s1)
+        inv3 = issue_invoice_for_shipment(s3)
+        inv2 = issue_invoice_for_shipment(self.s2)
+        self.assertFalse(inv3.lines.filter(line_type="shipping").exists())
+        self.assertEqual(
+            inv2.lines.get(line_type="shipping").total_gross, Decimal("3.63"))
+
+    def test_relabelled_shipment_keeps_its_invoice(self):
+        from billing.services import issue_invoice_for_shipment
+        from checkout.ops.shared import _fork_labelled_shipment
+
+        self.s1.status = "packed"
+        self.s1.save()
+        inv1 = issue_invoice_for_shipment(self.s1)
+        fresh = _fork_labelled_shipment(self.s1)
+        inv1.refresh_from_db()
+        self.assertEqual(inv1.shipment_id, fresh.id)
+        self.assertEqual(issue_invoice_for_shipment(fresh).id, inv1.id)
+
     def test_last_shipment_takes_shipping_remainder(self):
         from billing.services import issue_invoice_for_shipment
 
@@ -566,14 +616,27 @@ class SplitShipmentInvoiceTests(InvoiceBase):
         from checkout.returns import create_return
 
         self.s1.status = "delivered"
-        self.s1.arrived_at = timezone.now() - timedelta(days=40)
+        self.s1.delivered_at = timezone.now() - timedelta(days=40)
         self.s1.save()
         self.s2.status = "delivered"
-        self.s2.arrived_at = timezone.now()
         self.s2.save()
         with self.assertRaises(ValueError):
             create_return(self.order, lines=[{"order_line_id": self.line1.id, "qty": 1}])
         ret = create_return(self.order, lines=[{"order_line_id": self.line2.id, "qty": 1}])
+        self.assertEqual(ret.lines.count(), 1)
+
+    def test_return_window_from_locker_pickup_not_arrival(self):
+        from datetime import timedelta
+
+        from checkout.returns import create_return
+
+        self.s1.status = "at_pickup_point"
+        self.s1.arrived_at = timezone.now() - timedelta(days=40)
+        self.s1.save()
+        self.s1.status = "delivered"
+        self.s1.save()
+        self.assertIsNotNone(self.s1.delivered_at)
+        ret = create_return(self.order, lines=[{"order_line_id": self.line1.id, "qty": 1}])
         self.assertEqual(ret.lines.count(), 1)
 
     def test_return_credits_the_shipment_invoice(self):
