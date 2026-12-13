@@ -164,6 +164,12 @@ class CustomerPaymentEmailTests(TestCase):
         reconcile_after_admin_edit(o)
         refund.refresh_from_db()
         self.assertEqual(refund.status, Surcharge.Status.CANCELLED)
+        o.total_gross = Decimal("12.00")
+        o.save(update_fields=["total_gross"])
+        reconcile_after_admin_edit(o)
+        pending = o.surcharges.get(
+            direction=Surcharge.Direction.REFUND, status=Surcharge.Status.PENDING)
+        self.assertEqual(pending.amount_gross, Decimal("8.00"))
 
     def test_expired_bank_transfer_gets_cancel_email_gateway_silent(self):
         from checkout.services import expire_pending_payment_reservations
