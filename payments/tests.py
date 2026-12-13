@@ -368,6 +368,15 @@ class InbankCallbackTests(TestCase):
         self.pi.refresh_from_db()
         self.assertEqual(self.pi.status, PaymentIntent.Status.SUCCEEDED)
 
+    def test_completed_after_refund_ignored(self):
+        self.pi.status = PaymentIntent.Status.CANCELLED
+        self.pi.raw_response = {"contract_cancel": {"contract_uuid": "c-1"}}
+        self.pi.save(update_fields=["status", "raw_response"])
+        res = self._post(_inbank_cb_body())
+        self.assertEqual(res.json().get("ignored"), "refunded")
+        self.pi.refresh_from_db()
+        self.assertEqual(self.pi.status, PaymentIntent.Status.CANCELLED)
+
     def test_session_uuid_mismatch_ignored(self):
         res = self._post(_inbank_cb_body(
             uuid="other", purchase_reference=str(self.order.id)))

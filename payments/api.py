@@ -382,6 +382,11 @@ def inbank_callback(request):
         if pi.status == PaymentIntent.Status.SUCCEEDED:
             pi.save(update_fields=update)
             return {"status": "ok", "already": "succeeded"}
+        if raw.get("contract_cancel"):
+            pi.save(update_fields=update)
+            return {"status": "ok", "ignored": "refunded"}
+        if session_status == "completed" and not check:
+            session_status = "unconfirmed"
 
         if session_status == "completed":
             # Contract activated — merchant is paid; fulfil the order.
