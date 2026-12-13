@@ -116,6 +116,30 @@ def ops_payment_mark_paid(request, payment_id: int, payload: OpsPaymentActionIn)
     return OpsActionResultOut(ok=True, message="Payment marked as paid", updated_ids=[pi.id], failed_ids=[])
 
 
+def _cancel_inbank_contract(pi) -> dict:
+    """Cancels the Inbank credit contract before the order is refunded.
+
+    Inbank returns the money to the customer's loan; without a contract
+    UUID nothing can be cancelled, so the refund is refused (502) rather
+    than silently marking the order refunded.
+    """
+    from payments import inbank as inbank_svc
+
+    contract_uuid = str((pi.raw_response or {}).get("contract_uuid") or "")
+    try:
+        if not contract_uuid and pi.external_id:
+            sess = inbank_svc.get_pos_session(pi.external_id)
+            contract_uuid = str(sess.get("credit_contract_uuid") or "")
+        if not contract_uuid:
+            raise HttpError(409, "Inbank contract not found")
+        body = inbank_svc.cancel_contract(contract_uuid)
+    except inbank_svc.InbankError as exc:
+        raise HttpError(502, f"Inbank contract cancel failed: {exc}") from exc
+    return {"contract_uuid": contract_uuid,
+            "status": str((body or {}).get("status") or "cancelled"),
+            "at": timezone.now().isoformat()}
+
+
 @router.post("/payments/{payment_id}/refund", response=OpsActionResultOut, auth=_auth)
 def ops_payment_refund(request, payment_id: int, payload: OpsPaymentActionIn):
     _ensure_shop_context_if_strict(request)
@@ -130,10 +154,18 @@ def ops_payment_refund(request, payment_id: int, payload: OpsPaymentActionIn):
     if pi is None:
         raise HttpError(404, "Payment not found")
 
+    inbank_cancel = None
+    if (pi.provider == PaymentIntent.Provider.INBANK
+            and pi.status == PaymentIntent.Status.SUCCEEDED):
+        inbank_cancel = _cancel_inbank_contract(pi)
+
     with transaction.atomic():
         was_paid = pi.status == PaymentIntent.Status.SUCCEEDED
+        if inbank_cancel:
+            pi.raw_response = {**(pi.raw_response or {}),
+                               "contract_cancel": inbank_cancel}
         pi.status = PaymentIntent.Status.CANCELLED
-        pi.save(update_fields=["status", "updated_at"])
+        pi.save(update_fields=["status", "raw_response", "updated_at"])
         mark_order_cancelled(pi.order, refunded=was_paid)
         from checkout.customer_emails import on_commit, send_order_cancelled
         on_commit(send_order_cancelled, pi.order, reason="refunded" if was_paid else "other")

@@ -111,6 +111,12 @@ def ops_create_shipment(request, order_id: int, payload: OpsShipmentCreateIn):
     shipping_method = (
         payload.shipping_method or order.shipping_method or ""
     ).strip()
+    _check_max_length(
+        Shipment,
+        shipping_method=shipping_method,
+        carrier_code=payload.carrier_code,
+        tracking_number=payload.tracking_number,
+    )
 
     locker = None
     if payload.pickup_locker_id:
@@ -185,6 +191,13 @@ def ops_update_shipment(request, shipment_id: int, payload: OpsShipmentUpdateIn)
     user = _require_ops_user(request)
     shipment = _get_shipment_for_ops(shipment_id, shop_id=_request_shop_id(request))
 
+    _check_max_length(
+        Shipment,
+        shipping_method=payload.shipping_method,
+        carrier_code=payload.carrier_code,
+        tracking_number=payload.tracking_number,
+        carrier_shipment_id=payload.carrier_shipment_id,
+    )
     changed: list[str] = []
     if payload.shipping_method is not None:
         shipment.shipping_method = payload.shipping_method.strip()

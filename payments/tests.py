@@ -277,6 +277,14 @@ class InbankCallbackTests(TestCase):
             amount_gross="300.00",
             external_id="sess-uuid-1",
         )
+        from unittest.mock import patch
+        self.session_details = {
+            "uuid": "sess-uuid-1", "status": "completed",
+            "total_amount": "300.0", "credit_contract_uuid": "contract-1"}
+        p = patch("payments.inbank.get_pos_session",
+                  side_effect=lambda _u: dict(self.session_details))
+        self.get_session = p.start()
+        self.addCleanup(p.stop)
 
     def _post(self, body: str):
         return self.client.post(
@@ -331,38 +339,149 @@ class InbankCallbackTests(TestCase):
         self.assertEqual(res.status_code, 200)
         self.pi.refresh_from_db()
         self.assertEqual(self.pi.status, PaymentIntent.Status.SUCCEEDED)
+        self.assertEqual(self.get_session.call_count, 1)
+
+    def test_completed_stores_contract_uuid(self):
+        self._post(_inbank_cb_body())
+        self.pi.refresh_from_db()
+        self.assertEqual(self.pi.raw_response["contract_uuid"], "contract-1")
+
+    def test_completed_not_confirmed_by_session_status(self):
+        self.session_details["status"] = "pending"
+        res = self._post(_inbank_cb_body())
+        self.assertEqual(res.status_code, 200)
+        self.pi.refresh_from_db()
+        self.order.refresh_from_db()
+        self.assertEqual(self.pi.status, PaymentIntent.Status.REDIRECTED)
+        self.assertNotEqual(self.order.payment_status, Order.PaymentStatus.PAID)
+
+    def test_completed_amount_mismatch_blocks(self):
+        self.session_details["total_amount"] = "3.00"
+        self._post(_inbank_cb_body())
+        self.pi.refresh_from_db()
+        self.assertEqual(self.pi.status, PaymentIntent.Status.REDIRECTED)
+
+    def test_session_recheck_unavailable_trusts_signed_callback(self):
+        from payments.inbank import InbankError
+        self.get_session.side_effect = InbankError("down")
+        self._post(_inbank_cb_body())
+        self.pi.refresh_from_db()
+        self.assertEqual(self.pi.status, PaymentIntent.Status.SUCCEEDED)
+
+    def test_completed_after_refund_ignored(self):
+        self.pi.status = PaymentIntent.Status.CANCELLED
+        self.pi.raw_response = {"contract_cancel": {"contract_uuid": "c-1"}}
+        self.pi.save(update_fields=["status", "raw_response"])
+        res = self._post(_inbank_cb_body())
+        self.assertEqual(res.json().get("ignored"), "refunded")
+        self.pi.refresh_from_db()
+        self.assertEqual(self.pi.status, PaymentIntent.Status.CANCELLED)
+
+    def test_session_uuid_mismatch_ignored(self):
+        res = self._post(_inbank_cb_body(
+            uuid="other", purchase_reference=str(self.order.id)))
+        self.assertEqual(res.json().get("ignored"), "session_mismatch")
+        self.pi.refresh_from_db()
+        self.assertEqual(self.pi.status, PaymentIntent.Status.REDIRECTED)
+
+    @override_settings(INBANK_STOREFRONT_RETURN_URL="https://shop.test/uzsakymas")
+    def test_customer_return_redirects_with_session_uuid(self):
+        res = self.client.post(
+            "/api/v1/payments/inbank/return", data=_inbank_cb_body(),
+            content_type="application/x-www-form-urlencoded")
+        self.assertEqual(res.status_code, 302)
+        self.assertEqual(res["Location"],
+                         "https://shop.test/uzsakymas?session_uuid=sess-uuid-1")
+        res = self.client.get("/api/v1/payments/inbank/cancel?" + _inbank_cb_body())
+        self.assertEqual(
+            res["Location"],
+            "https://shop.test/uzsakymas?session_uuid=sess-uuid-1&cancelled=1")
+        res = self.client.get(
+            "/api/v1/payments/inbank/return?message=x&hmac=y&timestamp=1")
+        self.assertEqual(res["Location"], "https://shop.test/uzsakymas")
+
+
+_V2_PRODUCT = {
+    "code": "hp-test", "name": "Standartinis", "type": "loan",
+    "parameters": {"min_amount": "100.0", "max_amount": "10000.0",
+                   "period_options": [6, 12, 24, 36], "default_period": 24,
+                   "down_payment_enabled": True},
+}
+_V2_CALC = {
+    "product_code": "hp-test", "amount": "500.0", "period": 24,
+    "currency": "EUR", "payment_amount_monthly": "24.09",
+    "interest_rate_annual": "0.0", "credit_cost_rate_annual": "0.1548",
+    "total_cost": "578.0", "total_cost_of_credit": "78.0",
+    "down_payment_minimum_amount": "0.0",
+    "advanced": {"contract_fee_amount_total": "0.0",
+                 "admin_fee_amount_monthly": "3.25",
+                 "repayments_amount_total": "578.0",
+                 "admin_fee_prc": "0.0065"},
+}
 
 
 @override_settings(
     INBANK_API_KEY=INBANK_KEY, INBANK_SHOP_UUID="shop-uuid",
     INBANK_PRODUCT_CODE="hp-test")
 class InbankCalculationTests(TestCase):
-    def setUp(self):
-        self.user = User.objects.create_user(
-            email="c@example.com", password="x")
-        from accounts.jwt_utils import issue_access_token
-        self.client.cookies["access_token"] = issue_access_token(
-            user_id=self.user.id)
+    """Public (guest) calculator used by PDP and checkout."""
 
-    def test_calculation_proxied(self):
+    def setUp(self):
         from unittest.mock import patch
-        with patch(
-            "payments.inbank.calculate",
-            return_value={
-                "amount": 300.0, "period": 12, "currency": "EUR",
-                "paymentAmountMonthly": 26.40,
-                "interestRateAnnual": 9.9,
-                "creditCostRateAnnual": 12.1,
-                "totalCost": 316.80, "totalCostOfCredit": 16.80,
-                "downPaymentMinimumAmount": 0.0,
-            },
-        ):
-            res = self.client.get(
-                "/api/v1/payments/inbank/calculation?amount=300&period=12")
+
+        from django.core.cache import cache
+        cache.clear()
+        p1 = patch("payments.inbank.get_products", return_value=[_V2_PRODUCT])
+        p2 = patch("payments.inbank.calculate", return_value=_V2_CALC)
+        p1.start()
+        self.calc = p2.start()
+        self.addCleanup(p1.stop)
+        self.addCleanup(p2.stop)
+        self.addCleanup(cache.clear)
+
+    def test_guest_gets_calculation_with_representative_example(self):
+        res = self.client.get("/api/v1/payments/inbank/calculation?amount=500")
         self.assertEqual(res.status_code, 200)
         out = res.json()
-        self.assertEqual(out["monthly_payment"], 26.40)
-        self.assertEqual(out["period"], 12)
+        self.assertEqual(out["monthly_payment"], 24.09)
+        self.assertEqual(out["period"], 24)
+        self.assertEqual(out["allowed_periods"], [6, 12, 24, 36])
+        ex = out["representative_example"]
+        self.assertEqual(ex["apr_pct"], 15.48)
+        self.assertEqual(ex["admin_fee_pct"], 0.65)
+        self.assertEqual(ex["admin_fee_monthly"], 3.25)
+        self.assertEqual(ex["total_repayable"], 578.0)
+        self.calc.assert_called_once()
+        self.assertEqual(self.calc.call_args.kwargs["period"], 24)
+
+    def test_period_snaps_to_allowed_option(self):
+        self.client.get("/api/v1/payments/inbank/calculation?amount=500&period=20")
+        self.assertEqual(self.calc.call_args.kwargs["period"], 24)
+
+    def test_calculation_cached(self):
+        for _ in range(3):
+            res = self.client.get(
+                "/api/v1/payments/inbank/calculation?amount=500.00&period=12")
+            self.assertEqual(res.status_code, 200)
+        self.assertEqual(self.calc.call_count, 1)
+
+    def test_out_of_range_amount(self):
+        res = self.client.get("/api/v1/payments/inbank/calculation?amount=50")
+        self.assertEqual(res.status_code, 422)
+        res = self.client.get("/api/v1/payments/inbank/calculation?amount=10001")
+        self.assertEqual(res.status_code, 422)
+        self.calc.assert_not_called()
+
+    def test_rate_limited_per_ip(self):
+        from unittest.mock import patch
+
+        from payments import api as payments_api
+        with patch.object(payments_api, "INBANK_CALC_RATE_LIMIT", 2):
+            codes = [self.client.get(
+                f"/api/v1/payments/inbank/calculation?amount={100 + n}",
+                HTTP_CF_CONNECTING_IP="8.8.8.8",
+            ).status_code for n in range(3)]
+        self.assertEqual(codes, [200, 200, 429])
 
     def test_calculation_unconfigured(self):
         with self.settings(INBANK_API_KEY=""):
@@ -374,3 +493,59 @@ class InbankCalculationTests(TestCase):
         res = self.client.get(
             "/api/v1/payments/inbank/calculation?amount=-5")
         self.assertEqual(res.status_code, 400)
+
+
+@override_settings(
+    INBANK_API_KEY=INBANK_KEY, INBANK_SHOP_UUID="shop-uuid",
+    INBANK_PRODUCT_CODE="hp-test,hp-zero")
+class InbankServiceTests(TestCase):
+    def test_products_filtered_to_configured_codes(self):
+        from unittest.mock import patch
+
+        from payments import inbank
+        listing = [{"code": "hp_pp_other"}, {"code": "hp-zero"}, _V2_PRODUCT]
+        with patch("payments.inbank._get", return_value=listing):
+            codes = [p["code"] for p in inbank.get_products()]
+        self.assertEqual(codes, ["hp-test", "hp-zero"])
+        lim = inbank.product_limits(_V2_PRODUCT)
+        self.assertEqual((lim["min_amount"], lim["max_amount"]), (100.0, 10000.0))
+        self.assertEqual((lim["min_period"], lim["max_period"]), (6, 36))
+
+    def test_calculate_uses_v2_snake_case(self):
+        from unittest.mock import patch
+
+        from payments import inbank
+        with patch("payments.inbank._post", return_value={}) as post:
+            inbank.calculate(amount=500, period=24)
+        path, payload = post.call_args.args
+        self.assertEqual(path, "calculations")
+        self.assertEqual(payload["product_code"], "hp-test")
+        self.assertEqual(payload["response_level"], "advanced")
+        self.assertEqual(payload["payment_day"], 5)
+
+    def test_pos_session_payload(self):
+        from unittest.mock import patch
+
+        from payments import inbank
+        user = User.objects.create_user(email="p@example.com", password="x")
+        order = Order.objects.create(
+            user=user, status=Order.Status.PENDING, total_gross="300.00",
+            currency="EUR", country_code="LT",
+            shipping_full_name="Jonas Jonaitis", shipping_phone="+37060000001")
+        with patch("payments.inbank._post", return_value={
+                "uuid": "s1", "redirect_url": "https://epos/s1",
+                "status": "pending"}) as post:
+            sess = inbank.create_pos_session(
+                order=order, product_code_override="hp-zero")
+        path, payload = post.call_args.args
+        self.assertEqual(path, "pos_sessions")
+        self.assertEqual(payload["product_code"], "hp-zero")
+        self.assertEqual(payload["total_amount"], "300.00")
+        self.assertEqual(payload["purchase"]["purchase_reference"], str(order.id))
+        self.assertEqual(payload["customer_data"],
+                         {"first_name": "Jonas", "last_name": "Jonaitis"})
+        self.assertEqual(payload["customer_contact_data"]["mobile"], "+37060000001")
+        self.assertEqual(sess.redirect_url, "https://epos/s1")
+        with patch("payments.inbank._post", return_value={}) as post:
+            inbank.create_pos_session(order=order, product_code_override="evil")
+        self.assertEqual(post.call_args.args[1]["product_code"], "hp-test")
