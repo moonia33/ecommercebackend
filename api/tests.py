@@ -351,6 +351,37 @@ class OpsOrderSearchTests(TestCase):
             f"/api/v1/ops/payments/{self.payment.id}", HTTP_HOST="ops.local").json()
         self.assertEqual(detail["contract_uuid"], "contract-9")
 
+    def test_ops_refund_inbank_missing_pos_session_is_409(self):
+        from unittest.mock import patch
+
+        from payments.inbank import InbankError
+        self._set_auth_cookie(self.staff_user)
+        self.payment.provider = PaymentIntent.Provider.INBANK
+        self.payment.status = PaymentIntent.Status.SUCCEEDED
+        self.payment.external_id = "pos-1"
+        self.payment.raw_response = {}
+        self.payment.save(update_fields=[
+            "provider", "status", "external_id", "raw_response"])
+        url = f"/api/v1/ops/payments/{self.payment.id}/refund"
+
+        with patch("payments.inbank.get_pos_session",
+                   side_effect=InbankError("nf", status=404)), \
+                patch("payments.inbank.cancel_contract") as cancel:
+            res = self.client.post(url, data={"note": "x"},
+                                   content_type="application/json",
+                                   HTTP_HOST="ops.local")
+        self.assertEqual(res.status_code, 409)
+        cancel.assert_not_called()
+
+        with patch("payments.inbank.get_pos_session",
+                   side_effect=InbankError("down", status=500)):
+            res = self.client.post(url, data={"note": "x"},
+                                   content_type="application/json",
+                                   HTTP_HOST="ops.local")
+        self.assertEqual(res.status_code, 502)
+        self.payment.refresh_from_db()
+        self.assertEqual(self.payment.status, PaymentIntent.Status.SUCCEEDED)
+
     def test_ops_payments_inventory_and_catalog_endpoints(self):
         self._set_auth_cookie(self.staff_user)
 

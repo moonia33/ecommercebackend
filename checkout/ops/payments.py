@@ -128,7 +128,12 @@ def _cancel_inbank_contract(pi) -> dict:
     contract_uuid = str((pi.raw_response or {}).get("contract_uuid") or "")
     try:
         if not contract_uuid and pi.external_id:
-            sess = inbank_svc.get_pos_session(pi.external_id)
+            try:
+                sess = inbank_svc.get_pos_session(pi.external_id)
+            except inbank_svc.InbankError as exc:
+                if exc.status != 404:
+                    raise
+                sess = {}
             contract_uuid = str(sess.get("credit_contract_uuid") or "")
         if not contract_uuid:
             raise HttpError(409, "Inbank contract not found")
