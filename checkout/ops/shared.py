@@ -2000,6 +2000,10 @@ def _fork_labelled_shipment(shipment: Shipment, *, user=None) -> Shipment:
             + "Cancelled: label regenerated"
         ).strip()
         shipment.save(update_fields=["status", "notes", "updated_at"])
+        from billing.models import Invoice
+
+        # Siuntai jau išrašyta sąskaita (BZ-43) keliauja su jos prekėmis.
+        Invoice.objects.filter(shipment=shipment).update(shipment=fresh)
     fresh.apply_to_order_projection()
     return fresh
 
