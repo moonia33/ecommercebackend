@@ -14,7 +14,16 @@ from django.utils import timezone
 from checkout.models import Order, PaymentIntent, Surcharge
 
 
+def _emit(order: Order, event: str) -> None:
+    from notifications.plunk import emit_order
+
+    if order.pk:
+        emit_order(order.pk, event)
+
+
 def mark_order_paid(order: Order, *, save: bool = True) -> list[str]:
+    if order.payment_status not in Order.PAID_PAYMENT_STATUSES:
+        _emit(order, "paid")
     fields = ["payment_status", "paid_at", "updated_at"]
     order.payment_status = Order.PaymentStatus.PAID
     if order.paid_at is None:
@@ -46,10 +55,13 @@ def mark_order_cod(order: Order, *, save: bool = True) -> list[str]:
 
 def mark_order_cancelled(order: Order, *, refunded: bool = False, save: bool = True) -> list[str]:
     fields = ["status", "updated_at"]
+    if order.status != Order.Status.CANCELLED:
+        _emit(order, "cancelled")
     order.status = Order.Status.CANCELLED
     if refunded and order.payment_status in Order.PAID_PAYMENT_STATUSES:
         order.payment_status = Order.PaymentStatus.REFUNDED
         fields.append("payment_status")
+        _emit(order, "refunded")
     elif order.payment_status == Order.PaymentStatus.COD:
         order.payment_status = Order.PaymentStatus.UNPAID
         fields.append("payment_status")
@@ -88,6 +100,8 @@ def refresh_refund_status(order: Order, *, save: bool = True) -> list[str]:
         new = Order.PaymentStatus.PARTIALLY_REFUNDED
     if new == order.payment_status:
         return []
+    if new == Order.PaymentStatus.REFUNDED:
+        _emit(order, "refunded")
     order.payment_status = new
     if save:
         order.save(update_fields=["payment_status", "updated_at"])

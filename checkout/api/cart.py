@@ -65,6 +65,19 @@ def get_cart(request, country_code: str = "LT", channel: str = "normal"):
     )
 
 
+def _cart_with_plunk(request, country_code: str):
+    out = get_cart(request, country_code=country_code)
+    user = _user_from_cookie_if_present(request)
+    if user is not None:
+        cart = _get_cart_for_request(request, create=False)
+        if cart is not None:
+            from notifications import plunk
+
+            plunk.on_commit(plunk.cart_updated, user=user, cart_id=cart.id, cart_out=out,
+                            lang=get_request_language_code(request), shop=getattr(request, "shop", None))
+    return out
+
+
 @router.post("/cart/items", response=CartOut)
 def add_cart_item(request, payload: CartItemAddIn, country_code: str = "LT"):
     _ensure_shop_context_if_strict(request)
@@ -209,7 +222,7 @@ def add_cart_item(request, payload: CartItemAddIn, country_code: str = "LT"):
     except Exception:
         pass
 
-    return get_cart(request, country_code=country_code)
+    return _cart_with_plunk(request, country_code)
 
 
 @router.patch("/cart/items/{item_id}", response=CartOut)
@@ -281,7 +294,7 @@ def update_cart_item(request, item_id: int, payload: CartItemUpdateIn, country_c
     except Exception:
         pass
 
-    return get_cart(request, country_code=country_code)
+    return _cart_with_plunk(request, country_code)
 
 
 @router.delete("/cart/items/{item_id}", response=CartOut)
@@ -323,4 +336,4 @@ def delete_cart_item(request, item_id: int, country_code: str = "LT"):
     except Exception:
         pass
 
-    return get_cart(request, country_code=country_code)
+    return _cart_with_plunk(request, country_code)

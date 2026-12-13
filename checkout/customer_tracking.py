@@ -317,6 +317,12 @@ def notify_shipment(shipment_id: int) -> None:
         Shipment.objects.filter(id=s.id, arrived_at__isnull=True).update(arrived_at=now))
     if order.status == Order.Status.CANCELLED:
         return
+    from notifications.plunk import emit_order
+
+    if first_dispatch:
+        emit_order(order.id, "shipped")
+    if s.status == Shipment.Status.DELIVERED:
+        emit_order(order.id, "delivered")
 
     order = (Order.objects.filter(id=order.id).select_related("user", "shop")
              .prefetch_related("lines__variant__product", "lines__inventory_allocations",

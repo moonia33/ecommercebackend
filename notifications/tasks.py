@@ -124,3 +124,10 @@ def retry_failed_emails_task():
 
     for outbound in stale:
         send_email_task.delay(outbound.id)
+
+
+@shared_task
+def flush_plunk_events_task() -> int:
+    from .plunk import flush
+
+    return flush()

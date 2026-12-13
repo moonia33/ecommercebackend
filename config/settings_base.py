@@ -194,6 +194,14 @@ EMAIL_REPLY_TO = env("EMAIL_REPLY_TO", default="")
 # INVENTORY_RESERVATION_TTL_HOURS_BANK_TRANSFER.
 BANK_TRANSFER_REMINDER_HOURS = env.int("BANK_TRANSFER_REMINDER_HOURS", default=48)
 EMAIL_SUPPORT_ADDRESS = env("EMAIL_SUPPORT_ADDRESS", default="")
+# Plunk (marketingas per SES): BE tik siunčia įvykius, workflow'ai – Plunk'e.
+# Be PLUNK_PUBLIC_KEY įvykiai nekaupiami. Kontraktas kaip prestashop-plunk modulio.
+PLUNK_API_URL = env("PLUNK_API_URL", default="")
+PLUNK_PUBLIC_KEY = env("PLUNK_PUBLIC_KEY", default="")
+PLUNK_SECRET_KEY = env("PLUNK_SECRET_KEY", default="")
+PLUNK_SHOP_CODE = env("PLUNK_SHOP_CODE", default="")
+PLUNK_DOUBLE_OPTIN = env.bool("PLUNK_DOUBLE_OPTIN", default=False)
+PLUNK_CONSENT_SOURCE = env("PLUNK_CONSENT_SOURCE", default="website_signup")
 EMAIL_LOGO_URL = env("EMAIL_LOGO_URL", default="")
 SITE_NAME = env("SITE_NAME", default="")
 STOREFRONT_URL = env("STOREFRONT_URL", default="")
