@@ -68,6 +68,28 @@ class RenderSamplesTests(TestCase):
         self.assertIn("&lt;script&gt;", r.body_html)
         self.assertIn("<script>x</script>", r.body_text)
 
+    def test_team_signoff_uses_shop_site_name(self):
+        from api.models import Shop, ShopConfig
+        from notifications.emails import render_email
+
+        pl_shop = Shop.objects.create(
+            code="ifisher_pl_test",
+            name="iFisher.pl",
+            primary_domain="ifisher.pl",
+            default_language_code="pl",
+        )
+        ShopConfig.objects.create(shop=pl_shop, site_name="iFisher.pl")
+        r = render_email(
+            "auth_otp_code",
+            language_code="pl",
+            shop=pl_shop,
+            context={"code": "123456", "ttl_minutes": 10},
+        )
+        self.assertIn("Zespół iFisher.pl", r.body_text)
+        self.assertIn("Zespół iFisher.pl", r.body_html)
+        self.assertNotIn("Baltijos Žvynas", r.body_text)
+        self.assertNotIn("Baltijos Žvynas", r.body_html)
+
 
 class LanguageAndUrlTests(TestCase):
     def test_resolve_language(self):

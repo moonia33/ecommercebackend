@@ -20,7 +20,7 @@
     "bank_purpose_default": "Zamówienie {{ order_id }}",
     "bank_amount": "Kwota",
     "signoff": "Pozdrawiamy,",
-    "team": "Zespół Baltijos Žvynas",
+    "team": "Zespół {{ site_name }}",
     "questions": "Masz pytania? Po prostu odpowiedz na tę wiadomość{% if support_email %} lub napisz na {{ support_email }}{% endif %}.",
     "footer_note": "Otrzymujesz tę wiadomość w związku z zamówieniem lub kontem w sklepie {{ site_name }}."
   },
