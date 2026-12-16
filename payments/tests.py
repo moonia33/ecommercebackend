@@ -629,3 +629,49 @@ class ShopMontonioConfigTests(TestCase):
         )
         with self.assertRaises(jwt.InvalidSignatureError):
             self.montonio.decode_order_token(forged)
+
+    def test_cross_shop_webhook_token_rejected(self):
+        lt_order = Order.objects.create(
+            user=self.user, shop=self.lt_shop, currency="EUR", country_code="LT", total_gross="10.00"
+        )
+        PaymentIntent.objects.create(
+            order=lt_order,
+            provider=PaymentIntent.Provider.MONTONIO,
+            status=PaymentIntent.Status.REDIRECTED,
+            currency="EUR",
+            amount_gross="10.00",
+        )
+        # Token legitimately signed by PL shop secret, but referencing LT order id.
+        pl_signed_for_lt = jwt.encode(
+            {
+                "accessKey": "pl-access-key",
+                "uuid": "cross-shop-u1",
+                "merchantReference": str(lt_order.id),
+                "paymentStatus": "PAID",
+            },
+            self.pl_secret,
+            algorithm="HS256",
+        )
+        res = self.client.post(
+            "/api/v1/payments/montonio/webhook",
+            data=json.dumps({"orderToken": pl_signed_for_lt}),
+            content_type="application/json",
+        )
+        self.assertEqual(res.status_code, 400)
+        lt_order.refresh_from_db()
+        self.assertNotIn(lt_order.payment_status, Order.PAID_PAYMENT_STATUSES)
+
+    def test_untrusted_api_url_rejected_and_ignored(self):
+        from django.core.exceptions import ValidationError
+
+        self.cfg.api_url = "https://evil.example/api"
+        with self.assertRaises(ValidationError):
+            self.cfg.clean()
+        self.cfg.save()
+        creds = self.montonio.get_credentials(self.pl_shop.id)
+        self.assertIn(creds.api_url, self.montonio.ALLOWED_API_URLS)
+
+    @override_settings(MONTONIO_ACCESS_KEY="", MONTONIO_SECRET_KEY="")
+    def test_is_configured_shop_only_keys(self):
+        self.assertFalse(self.montonio.is_configured())
+        self.assertTrue(self.montonio.is_configured(shop_id=self.pl_shop.id))
