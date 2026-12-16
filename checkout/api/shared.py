@@ -43,6 +43,7 @@ from checkout.schemas import (
     ApplyPickupPointIn,
     ApplyPickupPointOut,
     MoneyOut,
+    OrderInvoiceOut,
     OrderOut,
     OrderLineOut,
     PaymentMethodOut,

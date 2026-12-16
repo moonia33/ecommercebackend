@@ -289,6 +289,14 @@ class CustomerShipmentOut(Schema):
     items: list[CustomerShipmentItemOut] = []
 
 
+class OrderInvoiceOut(Schema):
+    """Pardavimo sąskaita. Siunčiant atskirai – po vieną kiekvienai siuntai."""
+    id: int
+    number: str
+    issue_date: str
+    shipment_id: int | None = None
+
+
 class OrderOut(Schema):
     id: int
     status: str
@@ -308,6 +316,7 @@ class OrderOut(Schema):
     tracking_number: str = ""
     delivered_at: str = ""
     invoice_number: str = ""
+    invoices: list[OrderInvoiceOut] = []
     gift_card_act_number: str = ""
 
     # Kliento sekimas (customer_tracking): etapas, progresas, siuntos, vėlavimas.

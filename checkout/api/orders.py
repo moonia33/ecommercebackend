@@ -407,8 +407,9 @@ def get_order(request, order_id: int):
 
 
 @router.get("/orders/{order_id}/invoice", auth=_auth)
-def download_order_invoice(request, order_id: int):
-    """Latest issued sales invoice PDF for the customer's own order."""
+def download_order_invoice(request, order_id: int, invoice_id: int | None = None):
+    """Issued sales invoice PDF for the customer's own order: `invoice_id`
+    (siunčiant atskirai – po sąskaitą siuntai) or the latest one."""
     _ensure_shop_context_if_strict(request)
     user = _require_user(request)
     shop_id = _request_shop_id(request)
@@ -421,10 +422,12 @@ def download_order_invoice(request, order_id: int):
 
     from billing.models import Invoice
 
+    qs = Invoice.objects.filter(order=order, kind=Invoice.Kind.SALES,
+                                status=Invoice.Status.ISSUED)
+    if invoice_id is not None:
+        qs = qs.filter(id=invoice_id)
     invoice = (
-        Invoice.objects.filter(order=order, kind=Invoice.Kind.SALES,
-                               status=Invoice.Status.ISSUED)
-        .exclude(pdf="")
+        qs.exclude(pdf="")
         .order_by("-issue_date", "-id")
         .first()
     )
@@ -617,13 +620,16 @@ def _build_order_detail(o, language_code: str):
             "source": str((agg_meta or {}).get("source") or ""),
         }
 
-    invoice_number = ""
-    if getattr(o, "delivered_at", None):
-        from billing.models import Invoice
-        inv = Invoice.objects.filter(
+    from billing.models import Invoice
+    invoices = [
+        OrderInvoiceOut(id=int(inv.id), number=inv.number,
+                        issue_date=inv.issue_date.isoformat(),
+                        shipment_id=inv.shipment_id)
+        for inv in Invoice.objects.filter(
             order_id=o.id, kind=Invoice.Kind.SALES,
-            status=Invoice.Status.ISSUED).values_list("number", flat=True).first()
-        invoice_number = inv or ""
+            status=Invoice.Status.ISSUED).order_by("issue_date", "id")
+    ]
+    invoice_number = invoices[0].number if invoices else ""
 
     from billing.models import GiftCardAct
     gift_card_act_number = (
@@ -649,6 +655,7 @@ def _build_order_detail(o, language_code: str):
         tracking_number=o.tracking_number,
         delivered_at=(o.delivered_at.isoformat() if o.delivered_at else ""),
         invoice_number=invoice_number,
+        invoices=invoices,
         gift_card_act_number=gift_card_act_number,
         payment_provider=(pi.provider if pi else ""),
         payment_provider_label=labels["payment_provider_label"],

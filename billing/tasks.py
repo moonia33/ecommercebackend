@@ -13,9 +13,9 @@ def issue_invoice_task(self, order_id: int):
     from checkout.models import Order
 
     from .services import (
-        ensure_invoice_pdf,
+        invoices_per_shipment,
         issue_invoice_for_order,
-        send_invoice_email,
+        issue_invoices_for_shipments,
     )
 
     try:
@@ -23,23 +23,57 @@ def issue_invoice_task(self, order_id: int):
     except Order.DoesNotExist:
         return
 
-    invoice = issue_invoice_for_order(order)
-    if invoice is None:
-        # Tik dovanų kortelės – sąskaitos nėra, jas dengia GiftCardAct.
-        return None
+    if invoices_per_shipment(order):
+        # Siunčiant atskirai – sąskaitos įteiktoms siuntoms; užsakymas be
+        # siuntų (pvz. ops pažymėjo pristatytu) – viena bendra sąskaita.
+        invoices = issue_invoices_for_shipments(order)
+        if not invoices and not order.shipments.filter(kind="outbound").exclude(
+                status="cancelled").exists():
+            invoices = [issue_invoice_for_order(order)]
+    else:
+        invoices = [issue_invoice_for_order(order)]
+    numbers = []
+    for invoice in invoices:
+        if invoice is None:
+            # Tik dovanų kortelės – sąskaitos nėra, jas dengia GiftCardAct.
+            continue
+        _deliver_invoice(self, invoice)
+        logger.info("invoice issued: %s order=%s", invoice.number, order_id)
+        numbers.append(invoice.number)
+    return ",".join(numbers) or None
+
+
+def _deliver_invoice(task, invoice) -> None:
+    from .services import ensure_invoice_pdf, send_invoice_email
 
     try:
         ensure_invoice_pdf(invoice)
     except Exception as exc:
-        raise self.retry(exc=exc)
-
+        raise task.retry(exc=exc)
+    if invoice.emailed_at:
+        return
     try:
         send_invoice_email(invoice)
     except Exception as exc:
-        raise self.retry(exc=exc)
+        raise task.retry(exc=exc)
 
-    logger.info(
-        "invoice issued: %s order=%s", invoice.number, order_id)
+
+@shared_task(bind=True, max_retries=3, default_retry_delay=300)
+def issue_shipment_invoice_task(self, shipment_id: int):
+    """Siunčiant atskirai (BZ-43): sąskaita įteiktai siuntai -> PDF -> email."""
+    from checkout.models import Shipment
+
+    from .services import issue_invoice_for_shipment
+
+    shipment = Shipment.objects.select_related(
+        "order", "order__shop", "order__user").filter(pk=shipment_id).first()
+    if shipment is None:
+        return None
+    invoice = issue_invoice_for_shipment(shipment)
+    if invoice is None:
+        return None
+    _deliver_invoice(self, invoice)
+    logger.info("invoice issued: %s shipment=%s", invoice.number, shipment_id)
     return invoice.number
 
 

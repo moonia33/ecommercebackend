@@ -1111,6 +1111,9 @@ class Shipment(models.Model):
     # Kada siunta pirmą kartą išvyko / atvyko (klientui laiškai – po vieną).
     dispatched_at = models.DateTimeField(null=True, blank=True)
     arrived_at = models.DateTimeField(null=True, blank=True)
+    # Kada klientas gavo siuntą (įteikta / atsiimta iš paštomato) – nuo to
+    # skaičiuojamas grąžinimo terminas siunčiant atskirai (BZ-43).
+    delivered_at = models.DateTimeField(null=True, blank=True)
 
     notes = models.TextField(blank=True, default="")
     # Tiekėjas siunčia pats (supplier_our_label / supplier_own_carrier).

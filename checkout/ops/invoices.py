@@ -9,7 +9,9 @@ from billing.services import (
     cancel_invoice,
     ensure_invoice_pdf,
     issue_credit_invoice,
+    invoices_per_shipment,
     issue_invoice_for_order,
+    issue_invoices_for_shipments,
     send_invoice_email,
 )
 
@@ -52,6 +54,7 @@ class OpsInvoiceOut(Schema):
     credit_of_number: str = ""
     buyer_name: str = ""
     buyer_email: str = ""
+    shipment_id: int | None = None
 
 
 class OpsInvoiceListOut(Schema):
@@ -96,6 +99,7 @@ def _serialize_invoice(inv: Invoice) -> OpsInvoiceOut:
             (inv.buyer or {}).get("company")
             or (inv.buyer or {}).get("full_name") or ""),
         buyer_email=(inv.buyer or {}).get("email") or "",
+        shipment_id=inv.shipment_id,
     )
 
 
@@ -354,11 +358,22 @@ def ops_invoice_detail(request, invoice_id: int):
 
 @router.post("/orders/{order_id}/invoice", response=OpsInvoiceOut, auth=_auth)
 def ops_issue_order_invoice(request, order_id: int):
-    """Issue the sales invoice now (idempotent — returns the existing one)."""
+    """Issue the sales invoice now (idempotent — returns the existing one).
+
+    Siunčiant atskirai – sąskaitos visoms gyvoms siuntoms (grąžinama
+    paskutinė); užsakymui be siuntų – viena bendra sąskaita.
+    """
     _ensure_shop_context_if_strict(request)
     _require_ops_user(request)
     order = _get_order_for_ops(order_id, shop_id=_request_shop_id(request))
-    inv = issue_invoice_for_order(order)
+    inv = None
+    if invoices_per_shipment(order):
+        issued = issue_invoices_for_shipments(order, delivered_only=False)
+        inv = issued[-1] if issued else Invoice.objects.filter(
+            order=order, kind=Invoice.Kind.SALES,
+            status=Invoice.Status.ISSUED).order_by("-id").first()
+    if inv is None:
+        inv = issue_invoice_for_order(order)
     if inv is None:
         raise HttpError(
             400, "Užsakyme tik dovanų kortelės – sąskaita neišrašoma "
