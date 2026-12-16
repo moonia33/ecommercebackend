@@ -159,7 +159,8 @@ def newsletter_signup(email: str, *, user=None, lang: str = "", shop=None, ip: s
     if referer:
         data["consentReferer"] = referer[:500]
     return enqueue("newsletter.signup_requested" if doi else "newsletter.subscribed", email, data,
-                   subscribed=not doi, collapse_key=f"signup:{email.strip().lower()}", shop=shop)
+                   subscribed=not doi, collapse_key=f"signup:{getattr(shop, 'pk', '') or ''}:{email.strip().lower()}",
+                   shop=shop)
 
 
 def newsletter_unsubscribed(email: str, *, lang: str = "", shop=None) -> bool:

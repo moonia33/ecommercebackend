@@ -230,3 +230,10 @@ class PlunkEventTests(TestCase):
         ev = PlunkEvent.objects.get()
         self.assertEqual((ev.status, ev.last_error),
                          (PlunkEvent.Status.FAILED, "Plunk nesukonfigūruotas šiai parduotuvei"))
+
+    def test_signups_at_two_shops_both_kept(self):
+        shop = self._shop_with_project()
+        plunk.newsletter_signup("two@example.com")
+        plunk.newsletter_signup("two@example.com", shop=shop)
+        self.assertEqual(sorted(PlunkEvent.objects.values_list("shop_id", flat=True), key=str),
+                         sorted([None, shop.id], key=str))
