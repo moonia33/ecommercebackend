@@ -559,11 +559,27 @@ def _add_order_line(*, order: Order, variant, qty: int, offer=None, user=None) -
     vat_rate = get_vat_rate_for(
         country_code=country,
         tax_class=variant.product.tax_class if variant.product_id else None)
+    order_currency = (order.currency or "EUR").strip().upper()
+    from pricing.currency import convert_eur_net_to_currency, get_variant_shop_override
+
+    override_net = get_variant_shop_override(
+        variant_id=variant.id,
+        shop_id=(order.shop_id if order.shop_id else None),
+    )
+    if override_net is not None:
+        unit_net = override_net
+    else:
+        unit_net = convert_eur_net_to_currency(
+            unit_net_eur=Decimal(unit_net),
+            currency=order_currency,
+            vat_rate=vat_rate,
+            apply_rounding=True,
+        )
     unit = money_from_net(
-        currency=order.currency or "EUR", unit_net=unit_net,
+        currency=order_currency, unit_net=unit_net,
         vat_rate=vat_rate, qty=1)
     m = money_from_net(
-        currency=order.currency or "EUR", unit_net=unit_net,
+        currency=order_currency, unit_net=unit_net,
         vat_rate=vat_rate, qty=qty)
 
     line = OrderLine.objects.create(
