@@ -391,8 +391,17 @@ def shipping_methods(request, country_code: str = "LT"):
         if p and p.net_eur_override is not None:
             shipping_net = Decimal(p.net_eur_override)
 
+        from pricing.currency import convert_eur_net_to_currency, get_shop_currency_by_id
+
+        shop_currency = get_shop_currency_by_id(_request_shop_id(request))
+        shipping_net_cur = convert_eur_net_to_currency(
+            unit_net_eur=shipping_net,
+            currency=shop_currency,
+            vat_rate=vat_rate,
+            apply_rounding=False,
+        )
         price = money_from_net(
-            currency="EUR", unit_net=shipping_net, vat_rate=vat_rate, qty=1)
+            currency=shop_currency, unit_net=shipping_net_cur, vat_rate=vat_rate, qty=1)
 
         image_url = ""
         try:

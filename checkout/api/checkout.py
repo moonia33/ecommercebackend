@@ -328,7 +328,10 @@ def checkout_preview(request, payload: CheckoutPreviewIn):
             eligible_items_net += Decimal(line_total.net)
             eligible_items_vat += Decimal(line_total.vat)
 
-        discount_net = coupon.get_discount_net_for(eligible_items_net=eligible_items_net)
+        discount_net = coupon.get_discount_net_for(
+            eligible_items_net=eligible_items_net,
+            currency=(items_total.currency or "EUR"),
+        )
         if discount_net:
             eff_rate = (eligible_items_vat / eligible_items_net) if eligible_items_net else Decimal("0")
             discount_vat = (discount_net * eff_rate).quantize(Decimal("0.01"))
@@ -353,11 +356,20 @@ def checkout_preview(request, payload: CheckoutPreviewIn):
     else:
         shipping_vat_rate = get_vat_rate(
             country_code=country_code, tax_class=tax_class)
+    from pricing.currency import convert_eur_net_to_currency
+
+    shop_currency = items_total.currency or "EUR"
+    shipping_net_cur = convert_eur_net_to_currency(
+        unit_net_eur=shipping_net,
+        currency=shop_currency,
+        vat_rate=shipping_vat_rate,
+        apply_rounding=False,
+    )
     shipping_money = money_from_net(
-        currency="EUR", unit_net=shipping_net, vat_rate=shipping_vat_rate, qty=1)
+        currency=shop_currency, unit_net=shipping_net_cur, vat_rate=shipping_vat_rate, qty=1)
 
     fee_pairs = calculate_fees(
-        currency="EUR",
+        currency=shop_currency,
         country_code=country_code,
         items_gross=items_total.gross,
         payment_method=payment_method,
@@ -390,21 +402,21 @@ def checkout_preview(request, payload: CheckoutPreviewIn):
     order_gross = items_total.gross + shipping_money.gross + fees_gross - discount_gross
 
     shipping_total = MoneyOut(
-        currency="EUR",
+        currency=shop_currency,
         net=shipping_money.net,
         vat_rate=shipping_money.vat_rate,
         vat=shipping_money.vat,
         gross=shipping_money.gross,
     )
     discount_total = MoneyOut(
-        currency="EUR",
+        currency=shop_currency,
         net=discount_net,
         vat_rate=Decimal("0"),
         vat=discount_vat,
         gross=discount_gross,
     )
-    fees_total = MoneyOut(currency="EUR", net=fees_net, vat_rate=Decimal("0"), vat=fees_vat, gross=fees_gross)
-    order_total = MoneyOut(currency="EUR", net=order_net, vat_rate=Decimal(
+    fees_total = MoneyOut(currency=shop_currency, net=fees_net, vat_rate=Decimal("0"), vat=fees_vat, gross=fees_gross)
+    order_total = MoneyOut(currency=shop_currency, net=order_net, vat_rate=Decimal(
         "0"), vat=order_vat, gross=order_gross)
 
     return CheckoutPreviewOut(
@@ -645,7 +657,7 @@ def checkout_confirm(request, payload: CheckoutConfirmIn):
             shop_id=_request_shop_id(request),
             status=Order.Status.PENDING,
             idempotency_key=idem_key or "",
-            currency="EUR",
+            currency=(preview.order_total.currency or "EUR"),
             country_code=country_code,
             language_code=get_request_language_code(request),
             reverse_charge=reverse_charge,
@@ -847,7 +859,7 @@ def checkout_confirm(request, payload: CheckoutConfirmIn):
                 if provider == PaymentIntent.Provider.GIFT_CARD
                 else PaymentIntent.Status.PENDING
             ),
-            currency="EUR",
+            currency=(order.currency or "EUR"),
             amount_gross=(
                 order.total_gross
                 if provider == PaymentIntent.Provider.GIFT_CARD

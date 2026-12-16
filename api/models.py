@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+from decimal import Decimal
+
 from django.conf import settings
+from django.core.cache import cache
 from django.core.exceptions import ValidationError
 from django.core.validators import RegexValidator
 from django.db import models, transaction
@@ -115,7 +118,10 @@ class Shop(models.Model):
 
     def save(self, *args, **kwargs):
         self.full_clean()
-        return super().save(*args, **kwargs)
+        res = super().save(*args, **kwargs)
+        if self.id:
+            cache.delete(f"shop-currency:{int(self.id)}")
+        return res
 
     @property
     def enabled_language_codes(self) -> list[str]:
@@ -251,6 +257,93 @@ class ShopEmailConfig(models.Model):
 
     def __str__(self) -> str:
         return f"{self.shop.code} email"
+
+
+class CurrencyRate(models.Model):
+    class RoundingMode(models.TextChoices):
+        EXACT = "exact", "Exact (0.01)"
+        INTEGER = "integer", "Whole unit (.00)"
+        PSYCH_99 = "psych_99", "Psychological (.99)"
+        PSYCH_90 = "psych_90", "Psychological (.90)"
+
+    currency = models.CharField(
+        max_length=3,
+        unique=True,
+        help_text="ISO-3 currency code per 1 EUR (e.g. PLN).",
+    )
+    ecb_rate = models.DecimalField(
+        max_digits=12,
+        decimal_places=6,
+        null=True,
+        blank=True,
+        help_text="Latest ECB reference rate (1 EUR = X currency).",
+    )
+    ecb_rate_date = models.DateField(null=True, blank=True)
+    buffer_percent = models.DecimalField(
+        max_digits=6,
+        decimal_places=2,
+        default=Decimal("0.00"),
+        help_text="Percentage buffer added to ECB rate (e.g. 1.50 = +1.5%).",
+    )
+    manual_rate = models.DecimalField(
+        max_digits=12,
+        decimal_places=6,
+        null=True,
+        blank=True,
+        help_text="Optional manual rate overriding ECB + buffer.",
+    )
+    rounding_mode = models.CharField(
+        max_length=16,
+        choices=RoundingMode.choices,
+        default=RoundingMode.EXACT,
+    )
+    is_active = models.BooleanField(default=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["currency"]
+
+    def __str__(self) -> str:
+        return f"EUR->{self.currency} ({self.effective_rate() or 'unset'})"
+
+    def clean(self):
+        self.currency = (self.currency or "").strip().upper()
+        if len(self.currency) != 3:
+            raise ValidationError({"currency": "Currency must be ISO-3."})
+        if self.manual_rate is not None and self.manual_rate <= 0:
+            raise ValidationError({"manual_rate": "Manual rate must be positive."})
+        if self.ecb_rate is not None and self.ecb_rate <= 0:
+            raise ValidationError({"ecb_rate": "ECB rate must be positive."})
+
+    def effective_rate(self) -> Decimal | None:
+        if self.currency == "EUR":
+            return Decimal("1")
+        if self.manual_rate is not None:
+            return Decimal(self.manual_rate)
+        if self.ecb_rate is None:
+            return None
+        from decimal import ROUND_HALF_UP
+
+        buf = Decimal(self.buffer_percent or 0)
+        return (Decimal(self.ecb_rate) * (Decimal("1") + buf / Decimal("100"))).quantize(
+            Decimal("0.000001"), rounding=ROUND_HALF_UP
+        )
+
+    def _invalidate_cache(self):
+        if self.currency:
+            cache.delete(f"currency-rate:{self.currency.upper()}")
+
+    def save(self, *args, **kwargs):
+        self.full_clean()
+        super().save(*args, **kwargs)
+        self._invalidate_cache()
+
+    def delete(self, *args, **kwargs):
+        code = self.currency
+        res = super().delete(*args, **kwargs)
+        if code:
+            cache.delete(f"currency-rate:{code.upper()}")
+        return res
 
 
 def get_default_shop() -> Shop | None:

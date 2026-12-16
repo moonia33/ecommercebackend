@@ -20,7 +20,7 @@ from .features import (
 from .legacy import LegacyRedirect
 from .inventory import InventoryAdjustment, InventoryItem, Warehouse
 from .price_history import VariantPriceHistory
-from .pricing_rules import ShopAssortmentRule, ShopPriceList, ShopPriceRule
+from .pricing_rules import ShopAssortmentRule, ShopPriceList, ShopPriceRule, VariantShopPrice
 from .product import (
     Product,
     ProductImage,
@@ -90,6 +90,7 @@ __all__ = [
     "ShopAssortmentRule",
     "ShopPriceList",
     "ShopPriceRule",
+    "VariantShopPrice",
     "TaxClass",
     "TaxRate",
     "Variant",

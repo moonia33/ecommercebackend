@@ -16,11 +16,13 @@ def get_cart(request, country_code: str = "LT", channel: str = "normal"):
 
     cart = _get_cart_for_request(request, create=False)
     if cart is None:
+        from pricing.currency import get_shop_currency_by_id
+
         return CartOut(
             country_code=country_code,
             items=[],
             items_total=MoneyOut(
-                currency="EUR",
+                currency=get_shop_currency_by_id(_request_shop_id(request)),
                 net=Decimal("0.00"),
                 vat_rate=Decimal("0"),
                 vat=Decimal("0.00"),

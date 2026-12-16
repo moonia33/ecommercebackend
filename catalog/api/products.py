@@ -474,9 +474,11 @@ def product_suggest(
     from catalog.services.price_history import omnibus_compare, product_prior_nets
 
     priors = product_prior_nets([p.id for p in ordered], shop_id=shop_id, channel=channel)
-    from catalog.services.money import listing_price_nets
+    from catalog.services.money import listing_price_nets, shop_money_out
+    from pricing.currency import get_shop_currency_by_id
 
     price_nets = listing_price_nets(ordered, channel=channel)
+    shop_currency = get_shop_currency_by_id(shop_id)
     out: list[SuggestItemOut] = []
     for p in ordered:
         product_loc = localize_product(p, language_code=language_code)
@@ -505,13 +507,13 @@ def product_suggest(
                 is_gift_card=bool(p.is_gift_card),
             )
             rate = _rate(p)
-            price = _money_out(currency="EUR", unit_net=Decimal(sale_net), vat_rate=rate)
+            price = shop_money_out(currency=shop_currency, unit_net_eur=Decimal(sale_net), vat_rate=rate)
             compare_net, discount_percent = omnibus_compare(
                 list_net=list_net, sale_net=Decimal(sale_net), prior_net=priors.get(p.id),
                 pct_fn=_discount_percent,
             )
             if compare_net is not None:
-                compare_at_price = _money_out(currency="EUR", unit_net=compare_net, vat_rate=rate)
+                compare_at_price = shop_money_out(currency=shop_currency, unit_net_eur=compare_net, vat_rate=rate)
         out.append(SuggestItemOut(
             id=p.id,
             slug=product_loc["slug"],
@@ -527,7 +529,7 @@ def product_suggest(
             price=price,
             compare_at_price=compare_at_price,
             prior_price=(
-                _money_out(currency="EUR", unit_net=priors[p.id], vat_rate=_rate(p))
+                shop_money_out(currency=shop_currency, unit_net_eur=priors[p.id], vat_rate=_rate(p))
                 if p.id in priors and p._min_variant_price is not None
                 else None
             ),

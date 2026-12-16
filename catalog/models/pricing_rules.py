@@ -112,3 +112,34 @@ class ShopPriceRule(models.Model):
 
     def __str__(self) -> str:
         return f"{self.price_list.code}:{self.id}"
+
+
+class VariantShopPrice(models.Model):
+    class Source(models.TextChoices):
+        MANUAL = "manual", "Manual"
+        SUPPLIER_RRP = "supplier_rrp", "Supplier RRP"
+
+    shop = models.ForeignKey("api.Shop", on_delete=models.CASCADE, related_name="variant_prices")
+    variant = models.ForeignKey(Variant, on_delete=models.CASCADE, related_name="shop_prices")
+    net_amount = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        help_text="Override unit net price (excl. VAT) in the shop's currency.",
+    )
+    source = models.CharField(max_length=16, choices=Source.choices, default=Source.MANUAL)
+    price_locked = models.BooleanField(default=True)
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["shop_id", "variant_id"]
+        constraints = [
+            models.UniqueConstraint(fields=["shop", "variant"], name="uniq_variant_shop_price"),
+        ]
+        indexes = [
+            models.Index(fields=["shop", "is_active", "variant"]),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.shop.code}:{self.variant.sku}={self.net_amount} {self.shop.currency}"
