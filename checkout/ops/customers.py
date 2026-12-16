@@ -9,7 +9,12 @@ def _customer_stats_filter(shop_id: int | None) -> Q:
     return Q()
 
 
-def _serialize_customer_list_item(user, *, shop_id: int | None) -> OpsCustomerListItemOut:
+def _serialize_customer_list_item(
+    user,
+    *,
+    shop_id: int | None,
+    spent_by_currency: list[OpsCurrencyAmountOut] | None = None,
+) -> OpsCustomerListItemOut:
     phones = list(getattr(user, "phones", []).all())
     primary_phone = next((p for p in phones if p.is_primary), None)
     phone = (getattr(primary_phone, "phone", "") or "") if primary_phone else (phones[0].phone if phones else "")
@@ -17,6 +22,11 @@ def _serialize_customer_list_item(user, *, shop_id: int | None) -> OpsCustomerLi
     groups = [g.name or g.code for g in user.get_active_customer_groups()]
 
     stats = _customer_order_stats(int(user.id), shop_id=shop_id) if not hasattr(user, "orders_count") else None
+    by_currency = (
+        spent_by_currency
+        if spent_by_currency is not None
+        else (stats.total_spent_by_currency if stats else [])
+    )
 
     return OpsCustomerListItemOut(
         id=int(user.id),
@@ -31,7 +41,8 @@ def _serialize_customer_list_item(user, *, shop_id: int | None) -> OpsCustomerLi
         last_login=_to_iso(getattr(user, "last_login", None)),
         orders_count=int(getattr(user, "orders_count", 0) or (stats.orders_count if stats else 0)),
         paid_orders_count=int(getattr(user, "paid_orders_count", 0) or (stats.paid_orders_count if stats else 0)),
-        total_spent=_to_money_str(getattr(user, "total_spent", None) or (stats.total_spent if stats else "0")),
+        total_spent=_single_currency_total_spent(by_currency),
+        total_spent_by_currency=by_currency,
         last_order_at=_to_iso(getattr(user, "last_order_at", None) or (stats.last_order_at if stats else "")),
         groups=groups,
     )
@@ -62,7 +73,6 @@ def ops_list_customers(
         paid_orders_count=Count(
             "orders", filter=shop_filter & Q(orders__payment_status__in=Order.PAID_PAYMENT_STATUSES), distinct=True
         ),
-        total_spent=Sum("orders__total_gross", filter=shop_filter & Q(orders__payment_status__in=Order.PAID_PAYMENT_STATUSES)),
         last_order_at=Max("orders__created_at", filter=shop_filter),
     )
 
@@ -89,11 +99,19 @@ def ops_list_customers(
             offset : offset + page_size
         ]
     )
+    spent_map = _customer_spent_by_currency_map([int(u.id) for u in rows], shop_id=shop_id)
     return OpsCustomerListOut(
         page=page,
         page_size=page_size,
         total_count=total_count,
-        results=[_serialize_customer_list_item(u, shop_id=shop_id) for u in rows],
+        results=[
+            _serialize_customer_list_item(
+                u,
+                shop_id=shop_id,
+                spent_by_currency=spent_map.get(int(u.id), []),
+            )
+            for u in rows
+        ],
     )
 
 
@@ -144,15 +162,20 @@ def ops_customer_detail(request, user_id: int):
         )
 
     stats = _customer_order_stats(int(user.id), shop_id=shop_id)
-    base = _serialize_customer_list_item(user, shop_id=shop_id)
+    base = _serialize_customer_list_item(
+        user,
+        shop_id=shop_id,
+        spent_by_currency=stats.total_spent_by_currency,
+    )
 
     return OpsCustomerDetailOut(
         **base.model_dump(exclude={
             "orders_count", "paid_orders_count",
-            "total_spent", "last_order_at"}),
+            "total_spent", "total_spent_by_currency", "last_order_at"}),
         orders_count=stats.orders_count,
         paid_orders_count=stats.paid_orders_count,
         total_spent=stats.total_spent,
+        total_spent_by_currency=stats.total_spent_by_currency,
         last_order_at=stats.last_order_at,
         phones=[
             OpsCustomerPhoneOut(
