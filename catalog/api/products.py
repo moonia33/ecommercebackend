@@ -5,6 +5,8 @@ from decimal import Decimal
 from django.db.models import Case, Count, F, IntegerField, Min, Q, Value, When
 from ninja.errors import HttpError
 
+from api.shop_context import get_request_country_code
+
 from .shared import (
     _discount_percent,
     _money_out,
@@ -210,7 +212,7 @@ def _resolve_activity(code: str | None):
 @router.get("/products", response=ProductPageOut)
 def products(
     request,
-    country_code: str = "LT",
+    country_code: str | None = None,
     channel: str = "normal",
     language_code: str | None = None,
     q: str | None = None,
@@ -228,7 +230,7 @@ def products(
     page_size: int = 20,
 ):
     country_code, channel = _validate_country_and_channel(
-        country_code=country_code, channel=channel
+        country_code=get_request_country_code(request, country_code), channel=channel
     )
     if language_code is None:
         language_code = get_request_language_code(request)
@@ -407,7 +409,7 @@ def products(
 def product_suggest(
     request,
     q: str,
-    country_code: str = "LT",
+    country_code: str | None = None,
     channel: str = "normal",
     language_code: str | None = None,
 ):
@@ -418,7 +420,7 @@ def product_suggest(
     if len(q) < 2:
         return []
     country_code, channel = _validate_country_and_channel(
-        country_code=country_code, channel=channel
+        country_code=get_request_country_code(request, country_code), channel=channel
     )
     if language_code is None:
         language_code = get_request_language_code(request)
@@ -541,7 +543,7 @@ def product_suggest(
 @router.get("/products/facets", response=CatalogFacetsOut)
 def product_facets(
     request,
-    country_code: str = "LT",
+    country_code: str | None = None,
     channel: str = "normal",
     language_code: str | None = None,
     q: str | None = None,
@@ -554,7 +556,7 @@ def product_facets(
     activity: str | None = None,
 ):
     country_code, channel = _validate_country_and_channel(
-        country_code=country_code, channel=channel
+        country_code=get_request_country_code(request, country_code), channel=channel
     )
     if language_code is None:
         language_code = get_request_language_code(request)
@@ -736,7 +738,7 @@ def cached_product_facets(
 def category_products(
     request,
     slug: str,
-    country_code: str = "LT",
+    country_code: str | None = None,
     channel: str = "normal",
     language_code: str | None = None,
     q: str | None = None,
@@ -775,7 +777,7 @@ def category_products(
 def brand_products(
     request,
     slug: str,
-    country_code: str = "LT",
+    country_code: str | None = None,
     channel: str = "normal",
     language_code: str | None = None,
     q: str | None = None,
@@ -812,7 +814,7 @@ def brand_products(
 def product_group_products(
     request,
     code: str,
-    country_code: str = "LT",
+    country_code: str | None = None,
     channel: str = "normal",
     language_code: str | None = None,
     q: str | None = None,
@@ -849,12 +851,12 @@ def product_group_products(
 def product_detail(
     request,
     slug: str,
-    country_code: str = "LT",
+    country_code: str | None = None,
     channel: str = "normal",
     language_code: str | None = None,
 ):
     country_code, channel = _validate_country_and_channel(
-        country_code=country_code, channel=channel
+        country_code=get_request_country_code(request, country_code), channel=channel
     )
     if language_code is None:
         language_code = get_request_language_code(request)

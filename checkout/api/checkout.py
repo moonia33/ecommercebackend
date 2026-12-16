@@ -33,9 +33,11 @@ def apply_pickup_point(request, payload: ApplyPickupPointIn):
         pickup_locker=pickup_locker,
         pickup_snapshot=pickup_snapshot,
     )
-    country_code = (addr_fields.get("country_code") or "").strip().upper() or "LT"
+    from api.shop_context import get_request_country_code
+
+    country_code = get_request_country_code(request, addr_fields.get("country_code"))
     if len(country_code) != 2:
-        country_code = "LT"
+        country_code = get_request_country_code(request)
 
     label_name = (addr_fields.get("label_name") or "").strip()
     from shipping.models import ShippingMethod
@@ -192,7 +194,9 @@ def checkout_preview(request, payload: CheckoutPreviewIn):
 
     coupon_code = (getattr(payload, "coupon_code", None) or "").strip().lower() or None
 
-    country_code = _country_code_from_address(addr)
+    from api.shop_context import get_request_country_code
+
+    country_code = _country_code_from_address(addr, default=get_request_country_code(request))
 
     if is_digital:
         pickup_point_id = None

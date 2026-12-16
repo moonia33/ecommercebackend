@@ -618,9 +618,11 @@ def list_addresses(request):
 
 @router.post("/addresses", response=AddressOut, auth=auth)
 def create_address(request, payload: AddressCreateIn):
+    from api.shop_context import get_request_country_code
+
     user = request.auth
 
-    country_code = (payload.country_code or "").strip().upper() or "LT"
+    country_code = get_request_country_code(request, payload.country_code)
     if len(country_code) != 2:
         raise HttpError(400, "Invalid country_code")
 
