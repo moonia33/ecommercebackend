@@ -1161,12 +1161,10 @@ def _track_order_event(*, order: Order, user, kind: str, name: str, payload: dic
     )
 
 
-def _get_order_for_ops(order_id: int, *, shop_id: int | None) -> Order:
+def _get_order_for_ops(order_id: int, *, shop_id: int | None = None) -> Order:
     qs = Order.objects.select_related("payment_intent")
     if shop_id is not None:
         qs = qs.filter(shop_id=shop_id)
-    else:
-        qs = qs.filter(shop__isnull=True)
     order = qs.filter(id=order_id).first()
     if order is None:
         raise HttpError(404, "Order not found")
@@ -1334,13 +1332,13 @@ def _serialize_fulfillment_part(part) -> OpsFulfillmentPartOut:
     )
 
 
-def _build_order_filter(filters: OpsOrderSearchIn, *, shop_id: int | None) -> tuple[Q, Q]:
+def _build_order_filter(filters: OpsOrderSearchIn, *, shop_id: int | None = None) -> tuple[Q, Q]:
     order_q = Q()
     line_q = _build_line_filter(filters)
 
-    shop_code = (filters.shop_code or "").strip().lower()
+    shop_code = (filters.shop_code or "").strip()
     if shop_code:
-        order_q &= Q(shop__code=shop_code)
+        order_q &= Q(shop__code__iexact=shop_code)
 
     status = (filters.status or "").strip()
     if status:
@@ -1405,8 +1403,6 @@ def _build_order_filter(filters: OpsOrderSearchIn, *, shop_id: int | None) -> tu
 
     if shop_id is not None:
         order_q &= Q(shop_id=shop_id)
-    else:
-        order_q &= Q(shop__isnull=True)
 
     return order_q, line_q
 
@@ -1534,7 +1530,7 @@ def _serialize_ops_order(order: Order) -> OpsOrderListItemOut:
     )
 
 
-def _customer_order_stats(user_id: int | None, *, shop_id: int | None) -> OpsCustomerStatsOut:
+def _customer_order_stats(user_id: int | None, *, shop_id: int | None = None) -> OpsCustomerStatsOut:
     if not user_id:
         return OpsCustomerStatsOut()
     qs = Order.objects.filter(user_id=user_id)
@@ -1631,7 +1627,6 @@ def _serialize_ops_order_detail(order: Order) -> OpsOrderDetailOut:
         for pi in PaymentIntent.objects.filter(order_id=order.id).order_by("-created_at", "-id")
     ]
 
-    shop_id = int(order.shop_id) if order.shop_id else None
     return OpsOrderDetailOut(
         **base.model_dump(),
         totals=totals,
@@ -1647,7 +1642,7 @@ def _serialize_ops_order_detail(order: Order) -> OpsOrderDetailOut:
         supplier_notes=(order.supplier_notes or ""),
         events=events,
         payments=payments,
-        customer_stats=_customer_order_stats(order.user_id, shop_id=shop_id),
+        customer_stats=_customer_order_stats(order.user_id, shop_id=None),
         shipments=[_serialize_shipment(s) for s in order.shipments.all()],
         fulfillment_parts=[_serialize_fulfillment_part(p) for p in order.fulfillment_parts.all()],
         discounts=[
@@ -1741,8 +1736,6 @@ def _execute_ops_job(job: OpsJob, *, user) -> OpsJob:
             order_qs = Order.objects.filter(id__in=selected_ids)
             if job.shop_id is not None:
                 order_qs = order_qs.filter(shop_id=job.shop_id)
-            else:
-                order_qs = order_qs.filter(shop__isnull=True)
             orders = list(order_qs)
 
             updated_ids: list[int] = []
@@ -1766,8 +1759,6 @@ def _execute_ops_job(job: OpsJob, *, user) -> OpsJob:
             order_qs = Order.objects.filter(id__in=order_ids)
             if job.shop_id is not None:
                 order_qs = order_qs.filter(shop_id=job.shop_id)
-            else:
-                order_qs = order_qs.filter(shop__isnull=True)
             orders = list(order_qs.select_related("pickup_locker"))
 
             updated_ids: list[int] = []
@@ -1888,24 +1879,20 @@ def _order_detail_qs(order_id: int) -> Order:
     )
 
 
-def _get_surcharge_for_ops(surcharge_id: int, *, shop_id: int | None) -> Surcharge:
+def _get_surcharge_for_ops(surcharge_id: int, *, shop_id: int | None = None) -> Surcharge:
     qs = Surcharge.objects.select_related("order")
     if shop_id is not None:
         qs = qs.filter(order__shop_id=shop_id)
-    else:
-        qs = qs.filter(order__shop__isnull=True)
     s = qs.filter(id=surcharge_id).first()
     if s is None:
         raise HttpError(404, "Surcharge not found")
     return s
 
 
-def _get_shipment_for_ops(shipment_id: int, *, shop_id: int | None) -> Shipment:
+def _get_shipment_for_ops(shipment_id: int, *, shop_id: int | None = None) -> Shipment:
     qs = Shipment.objects.select_related("order")
     if shop_id is not None:
         qs = qs.filter(order__shop_id=shop_id)
-    else:
-        qs = qs.filter(order__shop__isnull=True)
     shipment = qs.filter(id=shipment_id).first()
     if shipment is None:
         raise HttpError(404, "Shipment not found")
