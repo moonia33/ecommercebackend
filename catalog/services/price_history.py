@@ -93,6 +93,7 @@ def compute_sale_nets(*, shop_id: int, channel: str) -> dict[int, Decimal]:
                 product_group_id=p.group_id,
                 feature_value_ids=(fv_map.get(p.id) or set()) if need_fv else _MISSING,
                 cat_tree=cat_tree,
+                is_gift_card=bool(p.is_gift_card),
             )
             out[v.id] = Decimal(sale_net).quantize(CENT)
     return out

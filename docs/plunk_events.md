@@ -25,7 +25,7 @@ patys workflow'ai veikia abiem parduotuvėms (skiriasi `shopCode`).
 | Įvykis | Kada | `subscribed` |
 |---|---|---|
 | `newsletter.subscribed` | prenumerata (be DOI) | `true` |
-| `newsletter.signup_requested` | prenumerata, kai `PLUNK_DOUBLE_OPTIN=True` | `false`* |
+| `newsletter.signup_requested` | prenumerata, kai įjungtas DOI (`double_optin`) | `false`* |
 | `newsletter.unsubscribed` | atsisakymas (`/newsletter/unsubscribe`, paskyroje) | `false` |
 | `customer.registered` | registracija arba pirmas OTP prisijungimas | – |
 | `cart.updated` | prisijungęs pirkėjas keičia krepšelį | – |
@@ -38,7 +38,7 @@ patys workflow'ai veikia abiem parduotuvėms (skiriasi `shopCode`).
 
 \* Jei kontaktas Plunk'e jau prenumeruoja, `subscribed` nesiunčiamas, kad
 pakartotinė registracija neatšauktų patvirtintos prenumeratos (reikia
-`PLUNK_SECRET_KEY`).
+projekto `secret_key`).
 
 Svečio krepšelis nesiunčiamas, nes el. pašto adresas nežinomas.
 
@@ -58,14 +58,36 @@ Visi įvykiai: `locale` (`lt`/`lv`/`pl`/`en`), `shopCode`; jei žinomas pirkėja
 
 Nuorodos sudaromos pagal užsakymo/užklausos kalbos domeną (`STOREFRONT_URLS`).
 
-## Konfigūracija (Coolify env)
+## Konfigūracija
+
+Kiekviena parduotuvė (kalba/domenas: `lt`, `pl`, `lv`, `en`) turi atskirą Plunk
+projektą: savo kontaktus, siuntėją, nuorodų domeną, workflow'us ir šablonus.
+Projektas nustatomas admine **Shop → Plunk config** (`ShopPlunkConfig`):
+
+| Laukas | Pvz. | Paskirtis |
+|---|---|---|
+| `is_active` | ✓ | išjungus parduotuvės įvykiai nesiunčiami |
+| `api_url` | `https://api.mk.tvparkas.lt` | tuščias – `PLUNK_API_URL` |
+| `public_key` | `pk_…` | `/v1/track` |
+| `secret_key` | `sk_…` | tik DOI apsaugai |
+| `double_optin` | ✓ | prenumeratai reikia patvirtinimo |
+| `consent_source` | `website_signup` | sutikimo šaltinis |
+
+Įvykis įrašomas su parduotuve (`PlunkEvent.shop`): užsakymo įvykiai – pagal
+užsakymo parduotuvę, kiti – pagal užklausos parduotuvę. Siunčiant naudojamas tos
+parduotuvės projektas; jei jis išjungtas, įvykis pažymimas `failed`.
+
+Parduotuvė be `ShopPlunkConfig` naudoja bendrus Coolify env nustatymus (tuščias
+`PLUNK_PUBLIC_KEY` – išjungta). Kai parduotuvės turi atskirus projektus, bendrą
+`PLUNK_PUBLIC_KEY` ir `PLUNK_SHOP_CODE` palikti tuščius, kad `shopCode` būtų
+parduotuvės kodas (`baltijos_zvynas_lt`, `ifisher_pl`).
 
 | Kintamasis | Pvz. | Paskirtis |
 |---|---|---|
-| `PLUNK_API_URL` | `https://api.mk.tvparkas.lt` | Plunk API |
-| `PLUNK_PUBLIC_KEY` | `pk_…` | `/v1/track`; tuščias = išjungta |
+| `PLUNK_API_URL` | `https://api.mk.tvparkas.lt` | Plunk API (numatytasis visoms parduotuvėms) |
+| `PLUNK_PUBLIC_KEY` | `pk_…` | parduotuvėms be `ShopPlunkConfig`; tuščias = išjungta |
 | `PLUNK_SECRET_KEY` | `sk_…` | tik DOI apsaugai |
-| `PLUNK_SHOP_CODE` | `bze` | atskirti nuo PrestaShop (`bz`) |
+| `PLUNK_SHOP_CODE` | – | perrašo `shopCode` visoms parduotuvėms; su atskirais projektais – tuščias |
 | `PLUNK_DOUBLE_OPTIN` | `True` | prenumeratai reikia patvirtinimo |
 | `PLUNK_CONSENT_SOURCE` | `website_signup` | sutikimo šaltinis |
 

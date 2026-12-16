@@ -22,7 +22,7 @@
 </head>
 <body>
   <h1>{{ t.title }} {{ act.number }}</h1>
-  <div class="muted">{{ t.issued }}: {{ act.issue_date }} · {{ t.order }} #{{ order.id }}</div>
+  <div class="muted">{{ t.issued }}: {{ act.issue_date|date:"Y-m-d" }} · {{ t.order }} #{{ order.id }}</div>
 
   <table class="parties">
     <tr>

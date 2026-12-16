@@ -19,3 +19,4 @@ from . import shipments  # noqa: F401
 __all__ = [n for n in dir() if not n.startswith("__")]
 from cms import ops as _cms_ops  # noqa: E402,F401
 from catalog import ops as _catalog_ops  # noqa: E402,F401
+from promotions import ops as _promotions_ops  # noqa: E402,F401

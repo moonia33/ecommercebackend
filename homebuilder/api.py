@@ -70,10 +70,13 @@ def _pick_best_translation(*, qs, language_code: str | None, shop=None):
 @router.get("/home", response=HomeOut)
 def home(
     request,
-    country_code: str = "LT",
+    country_code: str | None = None,
     channel: str = "normal",
     language_code: str | None = None,
 ):
+    from api.shop_context import get_request_country_code
+
+    country_code = get_request_country_code(request, country_code)
     if language_code is None:
         language_code = get_request_language_code(request)
 

@@ -564,11 +564,27 @@ def _add_order_line(*, order: Order, variant, qty: int, offer=None, user=None) -
     vat_rate = get_vat_rate_for(
         country_code=country,
         tax_class=variant.product.tax_class if variant.product_id else None)
+    order_currency = (order.currency or "EUR").strip().upper()
+    from pricing.currency import convert_eur_net_to_currency, get_variant_shop_override
+
+    override_net = get_variant_shop_override(
+        variant_id=variant.id,
+        shop_id=(order.shop_id if order.shop_id else None),
+    )
+    if override_net is not None:
+        unit_net = override_net
+    else:
+        unit_net = convert_eur_net_to_currency(
+            unit_net_eur=Decimal(unit_net),
+            currency=order_currency,
+            vat_rate=vat_rate,
+            apply_rounding=True,
+        )
     unit = money_from_net(
-        currency=order.currency or "EUR", unit_net=unit_net,
+        currency=order_currency, unit_net=unit_net,
         vat_rate=vat_rate, qty=1)
     m = money_from_net(
-        currency=order.currency or "EUR", unit_net=unit_net,
+        currency=order_currency, unit_net=unit_net,
         vat_rate=vat_rate, qty=qty)
 
     line = OrderLine.objects.create(
@@ -827,9 +843,14 @@ def ops_add_order_discount(request, order_id: int, payload: OpsOrderDiscountIn):
     with transaction.atomic():
         locked = Order.objects.select_for_update().get(id=order.id)
         locked.recalculate_totals()
-        items_net = Decimal(locked.items_net or 0)
-        items_vat = Decimal(locked.items_vat or 0)
-        items_gross = Decimal(locked.items_gross or 0)
+        # Dovanų kortelėms jokios nuolaidos netaikomos.
+        lines = [
+            ln for ln in locked.lines.select_related("offer", "variant__product").all()
+            if not getattr(getattr(ln.variant, "product", None), "is_gift_card", False)
+        ]
+        items_net = sum((Decimal(ln.total_net or 0) for ln in lines), Decimal("0.00"))
+        items_vat = sum((Decimal(ln.total_vat or 0) for ln in lines), Decimal("0.00"))
+        items_gross = sum((Decimal(ln.total_gross or 0) for ln in lines), Decimal("0.00"))
         eff_rate = (items_vat / items_net) if items_net > 0 else Decimal("0")
         existing_net = sum(
             (Decimal(d.net) for d in locked.discounts.all()), Decimal("0.00"))
@@ -848,16 +869,19 @@ def ops_add_order_discount(request, order_id: int, payload: OpsOrderDiscountIn):
                 raise HttpError(400, "Kuponas neegzistuoja arba nebegalioja")
 
             eligible_net = Decimal("0.00")
-            for ln in locked.lines.select_related("offer").all():
+            for ln in lines:
                 if ln.offer_id and getattr(ln.offer, "never_discount", False):
                     continue
                 eligible_net += Decimal(ln.total_net or 0)
 
-            net = coupon.get_discount_net_for(eligible_items_net=eligible_net)
+            net = coupon.get_discount_net_for(
+                eligible_items_net=eligible_net,
+                currency=(locked.currency or "EUR"),
+            )
             net = min(net, max(Decimal("0.00"), eligible_net - existing_net))
             free_ship = coupon.is_free_shipping_for(
                 shipping_method=locked.shipping_method)
-            if net <= 0 and not free_ship:
+            if net <= 0 and not (free_ship and Decimal(locked.shipping_gross or 0) > 0):
                 raise HttpError(400, "Kuponas netaikomas šioms prekėms")
             vat = (net * eff_rate).quantize(Decimal("0.01"))
             disc = OrderDiscount.objects.create(
@@ -892,7 +916,8 @@ def ops_add_order_discount(request, order_id: int, payload: OpsOrderDiscountIn):
                 vat = gross - net
                 default_name = "Nuolaida"
             if net <= 0:
-                raise HttpError(400, "Discount would be zero")
+                raise HttpError(400, "Dovanų kortelėms nuolaidos netaikomos" if not lines
+                                else "Nuolaida būtų 0 €")
             disc = OrderDiscount.objects.create(
                 order=locked, kind="manual",
                 name=(payload.name or "").strip() or default_name,
@@ -1241,6 +1266,11 @@ def ops_merge_orders(request, payload: OpsOrderMergeIn):
                 continue
             if src.status in {Order.Status.CANCELLED}:
                 raise HttpError(409, f"Order {oid} cannot be merged (status={src.status})")
+            if (src.currency or "EUR").upper() != (primary.currency or "EUR").upper():
+                raise HttpError(
+                    409,
+                    f"Order {oid} currency ({src.currency}) does not match primary order currency ({primary.currency})",
+                )
 
             src.lines.update(order=primary)
             src.fulfillment_parts.update(order=primary)

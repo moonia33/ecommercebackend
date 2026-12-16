@@ -33,9 +33,11 @@ def apply_pickup_point(request, payload: ApplyPickupPointIn):
         pickup_locker=pickup_locker,
         pickup_snapshot=pickup_snapshot,
     )
-    country_code = (addr_fields.get("country_code") or "").strip().upper() or "LT"
+    from api.shop_context import get_request_country_code
+
+    country_code = get_request_country_code(request, addr_fields.get("country_code"))
     if len(country_code) != 2:
-        country_code = "LT"
+        country_code = get_request_country_code(request)
 
     label_name = (addr_fields.get("label_name") or "").strip()
     from shipping.models import ShippingMethod
@@ -192,7 +194,18 @@ def checkout_preview(request, payload: CheckoutPreviewIn):
 
     coupon_code = (getattr(payload, "coupon_code", None) or "").strip().lower() or None
 
-    country_code = _country_code_from_address(addr)
+    from api.shop_context import get_request_country_code, get_request_shop, is_single_country_shop
+
+    country_code = _country_code_from_address(addr, default=get_request_country_code(request))
+    if not is_digital:
+        shop_obj = get_request_shop(request)
+        if is_single_country_shop(shop_obj):
+            default_cc = (shop_obj.default_country_code or "LT").strip().upper()
+            if country_code != default_cc:
+                raise HttpError(
+                    400,
+                    f"Shipping address country ({country_code}) is not supported in this shop (only {default_cc}).",
+                )
 
     if is_digital:
         pickup_point_id = None
@@ -302,6 +315,8 @@ def checkout_preview(request, payload: CheckoutPreviewIn):
 
             if it.offer and bool(getattr(it.offer, "never_discount", False)):
                 continue
+            if getattr(getattr(it.variant, "product", None), "is_gift_card", False):
+                continue
 
             is_discounted_offer = bool(
                 it.offer_id
@@ -326,13 +341,16 @@ def checkout_preview(request, payload: CheckoutPreviewIn):
             eligible_items_net += Decimal(line_total.net)
             eligible_items_vat += Decimal(line_total.vat)
 
-        discount_net = coupon.get_discount_net_for(eligible_items_net=eligible_items_net)
+        discount_net = coupon.get_discount_net_for(
+            eligible_items_net=eligible_items_net,
+            currency=(items_total.currency or "EUR"),
+        )
         if discount_net:
             eff_rate = (eligible_items_vat / eligible_items_net) if eligible_items_net else Decimal("0")
             discount_vat = (discount_net * eff_rate).quantize(Decimal("0.01"))
             discount_gross = (discount_net + discount_vat).quantize(Decimal("0.01"))
 
-        if discount_net <= 0 and not coupon.is_free_shipping_for(shipping_method=shipping_method):
+        if discount_net <= 0 and (is_digital or not coupon.is_free_shipping_for(shipping_method=shipping_method)):
             raise HttpError(400, "Coupon is not applicable to cart items")
 
     from checkout.shipping_split import (
@@ -345,6 +363,7 @@ def checkout_preview(request, payload: CheckoutPreviewIn):
         getattr(payload, "shipping_preference", None), groups)
     parcels = 0
     unit_shipping_net = Decimal("0.00")
+    shop_currency = items_total.currency or "EUR"
     if not is_digital:
         try:
             unit_shipping_net = get_shipping_net(shipping_method=shipping_method, country_code=country_code)
@@ -358,7 +377,8 @@ def checkout_preview(request, payload: CheckoutPreviewIn):
             groups_count=len(groups),
             physical_gross=physical_gross,
             free_over_gross=get_free_shipping_threshold(
-                shipping_method=shipping_method, country_code=country_code),
+                shipping_method=shipping_method, country_code=country_code,
+                currency=shop_currency),
         )
 
     charged = parcels
@@ -371,8 +391,16 @@ def checkout_preview(request, payload: CheckoutPreviewIn):
     else:
         shipping_vat_rate = get_vat_rate(
             country_code=country_code, tax_class=tax_class)
+    from pricing.currency import convert_eur_net_to_currency
+
+    shipping_net_cur = convert_eur_net_to_currency(
+        unit_net_eur=shipping_net,
+        currency=shop_currency,
+        vat_rate=shipping_vat_rate,
+        apply_rounding=False,
+    )
     shipping_money = money_from_net(
-        currency="EUR", unit_net=shipping_net, vat_rate=shipping_vat_rate, qty=1)
+        currency=shop_currency, unit_net=shipping_net_cur, vat_rate=shipping_vat_rate, qty=1)
 
     shipments_count = 0 if is_digital else (
         len(groups) if shipping_preference == PREF_SPLIT else min(1, len(groups)))
@@ -383,15 +411,17 @@ def checkout_preview(request, payload: CheckoutPreviewIn):
         group_shipping = None
         if shipping_preference == PREF_SPLIT:
             m = money_from_net(
-                currency="EUR",
-                unit_net=(Decimal("0.00") if idx < free_groups else unit_shipping_net),
+                currency=shop_currency,
+                unit_net=(Decimal("0.00") if idx < free_groups else convert_eur_net_to_currency(
+                    unit_net_eur=unit_shipping_net, currency=shop_currency,
+                    vat_rate=shipping_vat_rate, apply_rounding=False)),
                 vat_rate=shipping_vat_rate, qty=1)
             group_shipping = MoneyOut(
-                currency="EUR", net=m.net, vat_rate=m.vat_rate, vat=m.vat, gross=m.gross)
+                currency=shop_currency, net=m.net, vat_rate=m.vat_rate, vat=m.vat, gross=m.gross)
         group_out.append(ShippingGroupOut(**g, shipping=group_shipping))
 
     fee_pairs = calculate_fees(
-        currency="EUR",
+        currency=shop_currency,
         country_code=country_code,
         items_gross=items_total.gross,
         payment_method=payment_method,
@@ -424,21 +454,21 @@ def checkout_preview(request, payload: CheckoutPreviewIn):
     order_gross = items_total.gross + shipping_money.gross + fees_gross - discount_gross
 
     shipping_total = MoneyOut(
-        currency="EUR",
+        currency=shop_currency,
         net=shipping_money.net,
         vat_rate=shipping_money.vat_rate,
         vat=shipping_money.vat,
         gross=shipping_money.gross,
     )
     discount_total = MoneyOut(
-        currency="EUR",
+        currency=shop_currency,
         net=discount_net,
         vat_rate=Decimal("0"),
         vat=discount_vat,
         gross=discount_gross,
     )
-    fees_total = MoneyOut(currency="EUR", net=fees_net, vat_rate=Decimal("0"), vat=fees_vat, gross=fees_gross)
-    order_total = MoneyOut(currency="EUR", net=order_net, vat_rate=Decimal(
+    fees_total = MoneyOut(currency=shop_currency, net=fees_net, vat_rate=Decimal("0"), vat=fees_vat, gross=fees_gross)
+    order_total = MoneyOut(currency=shop_currency, net=order_net, vat_rate=Decimal(
         "0"), vat=order_vat, gross=order_gross)
 
     return CheckoutPreviewOut(
@@ -513,7 +543,8 @@ def checkout_confirm(request, payload: CheckoutConfirmIn):
     )
     if provider == PaymentIntent.Provider.MONTONIO:
         from payments import montonio as montonio_svc
-        if not montonio_svc.is_configured():
+        shop_id = _request_shop_id(request) or getattr(cart, "shop_id", None)
+        if not montonio_svc.is_configured(shop_id=shop_id):
             raise HttpError(400, "Payment method not available")
         _montonio_methods = {
             "paymentInitiation", "cardPayments", "applePay", "googlePay",
@@ -690,7 +721,7 @@ def checkout_confirm(request, payload: CheckoutConfirmIn):
             shop_id=_request_shop_id(request),
             status=Order.Status.PENDING,
             idempotency_key=idem_key or "",
-            currency="EUR",
+            currency=(preview.order_total.currency or "EUR"),
             country_code=country_code,
             language_code=get_request_language_code(request),
             reverse_charge=reverse_charge,
@@ -910,7 +941,7 @@ def checkout_confirm(request, payload: CheckoutConfirmIn):
                 if provider == PaymentIntent.Provider.GIFT_CARD
                 else PaymentIntent.Status.PENDING
             ),
-            currency="EUR",
+            currency=(order.currency or "EUR"),
             amount_gross=(
                 order.total_gross
                 if provider == PaymentIntent.Provider.GIFT_CARD

@@ -8,7 +8,9 @@ parduotuvėms. Nepersistentiniai objektai (`cart`, `order`) siunčiami kaip
 """
 from __future__ import annotations
 
+import hashlib
 import logging
+from dataclasses import dataclass
 from datetime import timedelta, timezone as dt_timezone
 from decimal import Decimal
 from urllib.parse import quote
@@ -28,8 +30,49 @@ STALE_SENDING = timedelta(minutes=10)
 TIMEOUT = (5, 15)
 
 
-def enabled() -> bool:
-    return bool((settings.PLUNK_API_URL or "").strip() and (settings.PLUNK_PUBLIC_KEY or "").strip())
+@dataclass(frozen=True)
+class Config:
+    api_url: str
+    public_key: str
+    secret_key: str
+    double_optin: bool
+    consent_source: str
+
+
+def _env_config() -> Config | None:
+    url, key = (settings.PLUNK_API_URL or "").strip(), (settings.PLUNK_PUBLIC_KEY or "").strip()
+    if not (url and key):
+        return None
+    return Config(url, key, (settings.PLUNK_SECRET_KEY or "").strip(), bool(settings.PLUNK_DOUBLE_OPTIN),
+                  settings.PLUNK_CONSENT_SOURCE)
+
+
+def config(shop=None) -> Config | None:
+    """Parduotuvės Plunk projektas (`ShopPlunkConfig`); jo neturinčiai – bendri `PLUNK_*`.
+    Išjungtas `ShopPlunkConfig` išjungia įvykius tai parduotuvei."""
+    from api.models import ShopPlunkConfig
+
+    shop_id = getattr(shop, "pk", None)
+    row = ShopPlunkConfig.objects.filter(shop_id=shop_id).first() if shop_id else None
+    if row is None:
+        return _env_config()
+    url = (row.api_url or settings.PLUNK_API_URL or "").strip()
+    key = (row.public_key or "").strip()
+    if not (row.is_active and url and key):
+        return None
+    return Config(url, key, (row.secret_key or "").strip(), row.double_optin,
+                  row.consent_source or settings.PLUNK_CONSENT_SOURCE)
+
+
+def enabled(shop=None) -> bool:
+    return config(shop) is not None
+
+
+def any_enabled() -> bool:
+    from api.models import ShopPlunkConfig
+
+    return _env_config() is not None or \
+        ShopPlunkConfig.objects.filter(is_active=True).exclude(public_key="").exists()
 
 
 def _iso(dt) -> str | None:
@@ -58,12 +101,13 @@ def contact(user, lang: str, shop=None) -> dict:
 
 
 def enqueue(event: str, email: str, data: dict, *, subscribed: bool | None = None,
-            dedupe_key: str | None = None, collapse_key: str = "") -> bool:
-    """Įrašo įvykį; niekada nemeta klaidos į pirkėjo užklausą."""
+            dedupe_key: str | None = None, collapse_key: str = "", shop=None) -> bool:
+    """Įrašo įvykį parduotuvės Plunk projektui; niekada nemeta klaidos į pirkėjo užklausą."""
     from .models import PlunkEvent
 
-    if not enabled():
+    if not enabled(shop):
         return False
+    shop_id = getattr(shop, "pk", None)
     email = (email or "").strip().lower()
     try:
         validate_email(email)
@@ -72,12 +116,12 @@ def enqueue(event: str, email: str, data: dict, *, subscribed: bool | None = Non
     try:
         if collapse_key:
             pending = PlunkEvent.objects.filter(collapse_key=collapse_key, status=PlunkEvent.Status.PENDING)
-            if pending.update(event=event, email=email, data=data, subscribed=subscribed,
+            if pending.update(event=event, email=email, data=data, subscribed=subscribed, shop_id=shop_id,
                               next_attempt_at=timezone.now(), updated_at=timezone.now()):
                 return True
         with transaction.atomic():
             PlunkEvent.objects.create(event=event, email=email, data=data, subscribed=subscribed,
-                                      dedupe_key=dedupe_key, collapse_key=collapse_key)
+                                      dedupe_key=dedupe_key, collapse_key=collapse_key, shop_id=shop_id)
         return True
     except IntegrityError:
         return False  # dedupe_key: jau įrašytas
@@ -88,7 +132,7 @@ def enqueue(event: str, email: str, data: dict, *, subscribed: bool | None = Non
 
 def on_commit(fn, *args, **kwargs) -> None:
     """Įvykį kuria tik po commit'o; klaida neperduodama kviečiančiam kodui."""
-    if not enabled():
+    if not any_enabled():
         return
 
     def run():
@@ -102,28 +146,38 @@ def on_commit(fn, *args, **kwargs) -> None:
 
 # --- Naujienlaiškis ir paskyra ---------------------------------------------
 
+def _signup_key(email: str, shop=None) -> str:
+    digest = hashlib.sha1(email.strip().lower().encode()).hexdigest()
+    return f"signup:{getattr(shop, 'pk', '') or ''}:{digest}"
+
+
 def newsletter_signup(email: str, *, user=None, lang: str = "", shop=None, ip: str = "",
                       referer: str = "") -> bool:
-    doi = bool(settings.PLUNK_DOUBLE_OPTIN)
+    cfg = config(shop)
+    if cfg is None:
+        return False
+    doi = cfg.double_optin
     data = contact(user, lang, shop)
-    data.update(source="ecommerce", consentSource=settings.PLUNK_CONSENT_SOURCE,
+    data.update(source="ecommerce", consentSource=cfg.consent_source,
                 consentRequestedAt=_iso(timezone.now()))
     if ip:
         data["consentIp"] = ip
     if referer:
         data["consentReferer"] = referer[:500]
     return enqueue("newsletter.signup_requested" if doi else "newsletter.subscribed", email, data,
-                   subscribed=not doi, collapse_key=f"signup:{email.strip().lower()}")
+                   subscribed=not doi, collapse_key=_signup_key(email, shop),
+                   shop=shop)
 
 
 def newsletter_unsubscribed(email: str, *, lang: str = "", shop=None) -> bool:
-    return enqueue("newsletter.unsubscribed", email, base(lang, shop), subscribed=False)
+    return enqueue("newsletter.unsubscribed", email, base(lang, shop), subscribed=False, shop=shop)
 
 
 def customer_registered(user, *, lang: str = "", shop=None) -> bool:
     data = contact(user, lang, shop)
     data["registeredAt"] = _iso(getattr(user, "date_joined", None) or timezone.now())
-    return enqueue("customer.registered", user.email, data, dedupe_key=f"customer:{user.id}:registered")
+    return enqueue("customer.registered", user.email, data, dedupe_key=f"customer:{user.id}:registered",
+                   shop=shop)
 
 
 # --- Krepšelis ---------------------------------------------------------------
@@ -166,7 +220,7 @@ def cart_updated(*, user, cart_id: int, cart_out, lang: str, shop=None) -> bool:
         "currency": getattr(cart_out, "currency", "EUR") or "EUR",
         "restoreUrl": storefront_url("/krepselis", lang, shop),
     }, "persistent": False}
-    return enqueue("cart.updated", email, data, collapse_key=f"cart:{cart_id}")
+    return enqueue("cart.updated", email, data, collapse_key=f"cart:{cart_id}", shop=shop)
 
 
 # --- Užsakymai ---------------------------------------------------------------
@@ -286,12 +340,12 @@ def order_event(order_id: int, event: str) -> bool:
 
     if event not in ORDER_EVENTS:
         raise ValueError(event)
-    order = Order.objects.select_related("user").filter(pk=order_id).first()
+    order = Order.objects.select_related("user", "shop").filter(pk=order_id).first()
     email = (getattr(getattr(order, "user", None), "email", "") or "").strip()
     if order is None or not email:
         return False
     return enqueue(f"order.{event}", email, {"orderId": order.id},
-                   dedupe_key=f"order:{order.id}:{event}")
+                   dedupe_key=f"order:{order.id}:{event}", shop=order.shop)
 
 
 def _resolve_order_data(ev) -> None:
@@ -311,22 +365,24 @@ def emit_order(order_id: int, event: str) -> None:
 
 # --- Siuntimas ---------------------------------------------------------------
 
-def _request(method: str, path: str, key: str, *, json=None, idempotency_key: str = ""):
+def _url(cfg: Config, path: str) -> str:
+    return cfg.api_url.rstrip("/") + path
+
+
+def _request(method: str, url: str, key: str, *, json=None, idempotency_key: str = ""):
     import requests
 
     headers = {"Authorization": f"Bearer {key}", "Accept": "application/json"}
     if idempotency_key:
         headers["Idempotency-Key"] = idempotency_key
-    return requests.request(method, settings.PLUNK_API_URL.rstrip("/") + path, json=json,
-                            headers=headers, timeout=TIMEOUT)
+    return requests.request(method, url, json=json, headers=headers, timeout=TIMEOUT)
 
 
-def _is_subscribed_contact(email: str) -> bool | None:
+def _is_subscribed_contact(email: str, cfg: Config) -> bool | None:
     """DOI apsauga: ar Plunk kontaktas jau prenumeruoja? None – nežinoma (laikina klaida)."""
-    key = (settings.PLUNK_SECRET_KEY or "").strip()
-    if not key:
+    if not cfg.secret_key:
         return None
-    resp = _request("GET", "/contacts?limit=5&search=" + quote(email, safe=""), key)
+    resp = _request("GET", _url(cfg, "/contacts?limit=5&search=" + quote(email, safe="")), cfg.secret_key)
     if resp.status_code != 200:
         return None
     body = resp.json() or {}
@@ -335,16 +391,17 @@ def _is_subscribed_contact(email: str) -> bool | None:
                if isinstance(r, dict))
 
 
-def _body(ev) -> dict:
+def _body(ev, cfg: Config | None = None) -> dict:
     _resolve_order_data(ev)
     body = {"event": ev.event, "email": ev.email, "data": ev.data or {}}
     if ev.subscribed is not None:
         body["subscribed"] = ev.subscribed
     if ev.event == "newsletter.signup_requested" and ev.subscribed is False:
         # Pakartotinė registracija neturi atsisakyti jau patvirtintos prenumeratos.
-        # Be PLUNK_SECRET_KEY patikrinti negalima – lieka subscribed=false.
-        if (settings.PLUNK_SECRET_KEY or "").strip():
-            known = _is_subscribed_contact(ev.email)
+        # Be secret key patikrinti negalima – lieka subscribed=false.
+        cfg = cfg or config(ev.shop)
+        if cfg is not None and cfg.secret_key:
+            known = _is_subscribed_contact(ev.email, cfg)
             if known is None:
                 raise _Retry("contact lookup failed")
             if known:
@@ -365,16 +422,21 @@ def _deliver(ev) -> None:
 
     now = timezone.now()
     ev.attempts += 1
-    try:
-        resp = _request("POST", "/v1/track", settings.PLUNK_PUBLIC_KEY, json=_body(ev),
-                        idempotency_key=str(ev.uuid))
-        status, error = resp.status_code, resp.text[:500]
-    except _Retry as exc:
-        status, error = 0, str(exc)
-    except Exception as exc:  # tinklas, timeout
-        status, error = 0, f"{type(exc).__name__}: {exc}"[:500]
+    cfg = config(ev.shop)
+    status, error = None, "Plunk nesukonfigūruotas šiai parduotuvei"
+    if cfg is not None:
+        try:
+            resp = _request("POST", _url(cfg, "/v1/track"), cfg.public_key, json=_body(ev, cfg),
+                            idempotency_key=str(ev.uuid))
+            status, error = resp.status_code, resp.text[:500]
+        except _Retry as exc:
+            status, error = 0, str(exc)
+        except Exception as exc:  # tinklas, timeout
+            status, error = 0, f"{type(exc).__name__}: {exc}"[:500]
 
-    if 200 <= status < 300 or status == 409:  # 409: tas pats Idempotency-Key jau priimtas
+    if status is None:
+        ev.status, ev.last_error = PlunkEvent.Status.FAILED, error
+    elif 200 <= status < 300 or status == 409:  # 409: tas pats Idempotency-Key jau priimtas
         ev.status, ev.sent_at, ev.last_error = PlunkEvent.Status.SENT, now, ""
     elif (status == 0 or status == 429 or status >= 500) and ev.attempts < MAX_ATTEMPTS:
         ev.status, ev.next_attempt_at, ev.last_error = PlunkEvent.Status.PENDING, now + _backoff(ev.attempts), error
@@ -388,7 +450,7 @@ def _deliver(ev) -> None:
 def flush(*, limit: int = BATCH) -> int:
     from .models import PlunkEvent
 
-    if not enabled():
+    if not any_enabled():
         return 0
     now = timezone.now()
     PlunkEvent.objects.filter(status=PlunkEvent.Status.SENDING, updated_at__lt=now - STALE_SENDING) \
@@ -398,6 +460,6 @@ def flush(*, limit: int = BATCH) -> int:
                    .filter(status=PlunkEvent.Status.PENDING, next_attempt_at__lte=now)
                    .order_by("id").values_list("id", flat=True)[:limit])
         PlunkEvent.objects.filter(id__in=ids).update(status=PlunkEvent.Status.SENDING, updated_at=now)
-    for ev in PlunkEvent.objects.filter(id__in=ids).order_by("id"):
+    for ev in PlunkEvent.objects.select_related("shop").filter(id__in=ids).order_by("id"):
         _deliver(ev)
     return len(ids)

@@ -128,7 +128,7 @@ class AddressCreateIn(Schema):
     line1: str
     city: str
     postal_code: str
-    country_code: str = "LT"
+    country_code: str = ""
     phone: str = ""
     is_default_shipping: bool = False
     is_default_billing: bool = False

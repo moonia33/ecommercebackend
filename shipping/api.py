@@ -4,7 +4,13 @@ from ninja import Router
 from ninja.errors import HttpError
 
 from api.i18n import get_request_language_code, translation_fallback_chain
-from api.shop_context import get_request_shop, shop_context_enabled, shop_context_strict
+from api.shop_context import (
+    get_request_country_code,
+    get_request_shop,
+    is_single_country_shop,
+    shop_context_enabled,
+    shop_context_strict,
+)
 
 from .models import ShippingCountry, ShippingCountryTranslation, ShopShippingMethodPolicy
 from .schemas import ShippingCountryOut, ShippingMethodPublicOut, ShippingMoneyOut
@@ -33,7 +39,7 @@ def _pick_best_translation(*, country_id: int, language_code: str, shop=None) ->
 
 
 @router.get("/methods", response=list[ShippingMethodPublicOut])
-def shipping_methods_public(request, country_code: str = "LT"):
+def shipping_methods_public(request, country_code: str | None = None):
     """PDP pristatymo blokas: aktyvūs metodai su brutto kainomis per country.
 
     Tas pats rates/policy/vat skaičiavimas kaip checkout
@@ -52,7 +58,7 @@ def shipping_methods_public(request, country_code: str = "LT"):
     if shop_context_enabled() and shop_context_strict() and shop is None:
         raise HttpError(404, "Shop not resolved for host")
 
-    country_code = (country_code or "").strip().upper()
+    country_code = get_request_country_code(request, country_code)
     if len(country_code) != 2:
         raise HttpError(400, "Invalid country_code")
 
@@ -103,7 +109,16 @@ def shipping_methods_public(request, country_code: str = "LT"):
         p = policy_by_method_id.get(int(m.id))
         if p and p.net_eur_override is not None:
             shipping_net = Decimal(p.net_eur_override)
-        price = _mfn(currency="EUR", unit_net=shipping_net, vat_rate=vat_rate, qty=1)
+        from pricing.currency import convert_eur_net_to_currency, get_shop_currency
+
+        shop_currency = get_shop_currency(shop)
+        shipping_net_cur = convert_eur_net_to_currency(
+            unit_net_eur=shipping_net,
+            currency=shop_currency,
+            vat_rate=vat_rate,
+            apply_rounding=False,
+        )
+        price = _mfn(currency=shop_currency, unit_net=shipping_net_cur, vat_rate=vat_rate, qty=1)
         out.append(
             ShippingMethodPublicOut(
                 code=m.code,
@@ -137,13 +152,17 @@ def shipping_countries(request, language_code: str | None = None):
         .order_by("sort_order", "code")
     )
     if shop is not None:
-        allowed = set(
-            ShopShippingMethodPolicy.objects.filter(shop_id=shop.id, is_active=True)
+        allowed = {
+            (cc or "").strip().upper()
+            for cc in ShopShippingMethodPolicy.objects.filter(shop_id=shop.id, is_active=True)
             .exclude(country_code="")
             .values_list("country_code", flat=True)
-        )
+        }
         if allowed:
             countries = [c for c in countries if (c.code or "").upper() in allowed]
+        if is_single_country_shop(shop):
+            default_cc = (shop.default_country_code or "LT").strip().upper()
+            countries = [c for c in countries if (c.code or "").upper() == default_cc]
 
     out: list[ShippingCountryOut] = []
     for c in countries:

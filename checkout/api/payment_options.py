@@ -33,11 +33,13 @@ def checkout_consents(request):
 
 
 @router.get("/payment-methods", response=list[PaymentMethodOut], auth=_auth)
-def payment_methods(request, country_code: str = "LT",
+def payment_methods(request, country_code: str | None = None,
                     shipping_method: str = "", shipping_preference: str = ""):
+    from api.shop_context import get_request_country_code
+
     _ensure_shop_context_if_strict(request)
     _require_user(request)
-    country_code = (country_code or "").strip().upper() or "LT"
+    country_code = get_request_country_code(request, country_code)
     shipping_method = (shipping_method or "").strip()
     try:
         from payments.models import PaymentMethod
@@ -134,11 +136,14 @@ def payment_methods(request, country_code: str = "LT",
 
 
 @router.get("/payment-options", response=list[PaymentOptionOut], auth=_auth)
-def payment_options(request, country_code: str = "LT",
+def payment_options(request, country_code: str | None = None,
                     shipping_method: str = "", shipping_preference: str = ""):
+    from api.shop_context import get_request_country_code
+
     _ensure_shop_context_if_strict(request)
     _require_user(request)
-    country_code = (country_code or "").strip().upper() or "LT"
+    shop_id = _request_shop_id(request)
+    country_code = get_request_country_code(request, country_code)
 
     # 1) Base payment methods from DB (or fallback)
     base = payment_methods(request, country_code=country_code,
@@ -167,7 +172,7 @@ def payment_options(request, country_code: str = "LT",
             opt_payload["calculator_url"] = (
                 "/api/v1/payments/inbank/calculation")
         if prov == "montonio":
-            expanded = _montonio_options(m, country_code=country_code)
+            expanded = _montonio_options(m, country_code=country_code, shop_id=shop_id)
             if expanded:
                 options.extend(expanded)
                 continue
@@ -229,14 +234,14 @@ _MONTONIO_METHOD_LABELS = {
 }
 
 
-def _montonio_options(pay_method, *, country_code: str) -> list[PaymentOptionOut]:
+def _montonio_options(pay_method, *, country_code: str, shop_id: int | None = None) -> list[PaymentOptionOut]:
     """Išskleidžia 'montonio' metodą į konkrečius bankus + kitus metodus.
 
     Grąžina [] kai API nepasiekiamas — caller tada palieka bendrą opciją.
     """
     from payments import montonio as montonio_svc
 
-    data = montonio_svc.get_payment_methods()
+    data = montonio_svc.get_payment_methods(shop_id=shop_id)
     methods = data.get("paymentMethods") if isinstance(data, dict) else None
     if not isinstance(methods, dict):
         return []
@@ -335,10 +340,12 @@ def _inbank_options(pay_method) -> list[PaymentOptionOut]:
 
 
 @router.get("/shipping-methods", response=list[ShippingMethodOut], auth=_auth)
-def shipping_methods(request, country_code: str = "LT"):
+def shipping_methods(request, country_code: str | None = None):
+    from api.shop_context import get_request_country_code
+
     _ensure_shop_context_if_strict(request)
     _require_user(request)
-    country_code = (country_code or "").strip().upper()
+    country_code = get_request_country_code(request, country_code)
     if len(country_code) != 2:
         raise HttpError(400, "Invalid country_code")
 
@@ -398,8 +405,17 @@ def shipping_methods(request, country_code: str = "LT"):
         if p and p.net_eur_override is not None:
             shipping_net = Decimal(p.net_eur_override)
 
+        from pricing.currency import convert_eur_net_to_currency, get_shop_currency_by_id
+
+        shop_currency = get_shop_currency_by_id(_request_shop_id(request))
+        shipping_net_cur = convert_eur_net_to_currency(
+            unit_net_eur=shipping_net,
+            currency=shop_currency,
+            vat_rate=vat_rate,
+            apply_rounding=False,
+        )
         price = money_from_net(
-            currency="EUR", unit_net=shipping_net, vat_rate=vat_rate, qty=1)
+            currency=shop_currency, unit_net=shipping_net_cur, vat_rate=vat_rate, qty=1)
 
         image_url = ""
         try:

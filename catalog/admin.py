@@ -55,6 +55,7 @@ from .models import (
     ShopAssortmentRule,
     ShopPriceList,
     ShopPriceRule,
+    VariantShopPrice,
     TaxClass,
     TaxRate,
     Variant,
@@ -1273,6 +1274,15 @@ class ShopPriceRuleAdmin(admin.ModelAdmin):
     list_filter = ("price_list__shop", "price_list", "rule_type", "is_active")
     search_fields = ("price_list__code", "variant__sku", "product__sku", "product__name")
     autocomplete_fields = ("price_list", "product", "variant", "category", "brand", "product_group")
+
+
+@admin.register(VariantShopPrice)
+class VariantShopPriceAdmin(admin.ModelAdmin):
+    list_display = ("shop", "variant", "net_amount", "source", "price_locked", "is_active", "updated_at")
+    list_filter = ("shop", "source", "price_locked", "is_active")
+    search_fields = ("shop__code", "variant__sku", "variant__product__sku", "variant__product__name")
+    autocomplete_fields = ("shop", "variant")
+    readonly_fields = ("created_at", "updated_at")
 
 
 @admin.register(LegacyRedirect)
