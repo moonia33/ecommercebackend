@@ -202,6 +202,7 @@ class OpsInvoiceExportIn(Schema):
     kind: str = ""
     status: str = ""
     order_id: int | None = None
+    shop_code: str = ""
     date_from: str = ""
     date_to: str = ""
 
@@ -222,8 +223,8 @@ def ops_invoices_export(request, payload: OpsInvoiceExportIn):
 
     qs = _filtered_invoices(
         request, q=payload.q, kind=payload.kind, status=payload.status,
-        order_id=payload.order_id, date_from=payload.date_from,
-        date_to=payload.date_to,
+        order_id=payload.order_id, shop_code=payload.shop_code,
+        date_from=payload.date_from, date_to=payload.date_to,
         invoice_ids=payload.invoice_ids or None,
     ).order_by("issue_date", "id")
 
