@@ -140,6 +140,16 @@ class ShopMontonioConfig(models.Model):
     def __str__(self) -> str:
         return f"{self.shop.code} montonio"
 
+    def clean(self):
+        from django.core.exceptions import ValidationError
+        from payments.montonio import ALLOWED_API_URLS
+
+        url = (self.api_url or "").strip().rstrip("/")
+        if url and url not in ALLOWED_API_URLS:
+            raise ValidationError(
+                {"api_url": f"Allowed Montonio API URLs: {', '.join(sorted(ALLOWED_API_URLS))}"}
+            )
+
     def _invalidate_cache(self):
         from django.core.cache import cache
 

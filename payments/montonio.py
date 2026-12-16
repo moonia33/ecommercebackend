@@ -14,6 +14,7 @@ logger = logging.getLogger(__name__)
 
 API_URL_SANDBOX = "https://sandbox-stargate.montonio.com/api"
 API_URL_PRODUCTION = "https://stargate.montonio.com/api"
+ALLOWED_API_URLS = frozenset({API_URL_SANDBOX, API_URL_PRODUCTION})
 
 
 class MontonioError(Exception):
@@ -62,10 +63,21 @@ def get_credentials(shop_id: int | None = None) -> MontonioCredentials:
         cache.set(cache_key, "NONE", 300)
         return base
 
+    raw_api_url = (cfg.api_url or "").strip().rstrip("/")
+    if raw_api_url and raw_api_url not in ALLOWED_API_URLS:
+        logger.warning(
+            "Ignoring untrusted ShopMontonioConfig.api_url=%r for shop_id=%s",
+            raw_api_url,
+            shop_id,
+        )
+        resolved_api_url = base.api_url
+    else:
+        resolved_api_url = raw_api_url or base.api_url
+
     creds = MontonioCredentials(
         access_key=cfg.access_key.strip(),
         secret_key=cfg.secret_key.strip(),
-        api_url=((cfg.api_url or "").strip() or base.api_url).rstrip("/"),
+        api_url=resolved_api_url,
         return_url=(cfg.return_url or "").strip() or base.return_url,
         notification_url=(cfg.notification_url or "").strip() or base.notification_url,
     )
