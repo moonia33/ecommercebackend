@@ -535,8 +535,11 @@ def product_document(
     if desc_text and remaining > 0:
         desc_norm = _norm(desc_text)
         if desc_norm and desc_norm not in desc_text.lower():
-            half = max(0, (remaining - 1) // 2)
-            desc_block = f"{desc_text[:half]} {desc_norm[:half]}".strip()
+            if len(desc_text) + 1 + len(desc_norm) <= remaining:
+                desc_block = f"{desc_text} {desc_norm}"
+            else:
+                half = max(0, (remaining - 1) // 2)
+                desc_block = f"{desc_text[:half]} {desc_norm[:half]}".strip()
         else:
             desc_block = desc_text[:remaining]
         search_text = f"{head_block} {desc_block}".strip()
