@@ -221,3 +221,66 @@ class CurrencyConversionTests(TestCase):
         self.assertEqual(unit_o.currency, "PLN")
         self.assertEqual(unit_o.net, Decimal("40.00"))
         self.assertEqual(total_o.net, Decimal("80.00"))
+
+    def test_fixed_coupon_converts_eur_amount_to_pln(self):
+        from promotions.models import Coupon
+
+        c = Coupon.objects.create(code="TENOFF", amount_off_net_eur=Decimal("10.00"), is_active=True)
+        # 10.00 EUR * 4.532483 = 45.32 PLN
+        disc_pln = c.get_discount_net_for(eligible_items_net=Decimal("100.00"), currency="PLN")
+        self.assertEqual(disc_pln, Decimal("45.32"))
+        # Capped at eligible_items_net
+        disc_cap = c.get_discount_net_for(eligible_items_net=Decimal("20.00"), currency="PLN")
+        self.assertEqual(disc_cap, Decimal("20.00"))
+
+    def test_order_recalculate_totals_converts_shipping_to_pln(self):
+        from django.contrib.auth import get_user_model
+        from checkout.models import Order
+        from shipping.models import ShippingCountry, ShippingMethod, ShippingRate
+
+        user = get_user_model().objects.create_user(email="pl@example.com")
+        ShippingCountry.objects.get_or_create(code="PL", defaults={"is_active": True})
+        sm, _ = ShippingMethod.objects.get_or_create(code="dpd_courier", defaults={"is_active": True})
+        ShippingRate.objects.update_or_create(
+            country_code="PL",
+            method=sm,
+            defaults={"net_eur": Decimal("10.00"), "is_active": True},
+        )
+        order = Order.objects.create(
+            user=user,
+            shop=self.pl_shop,
+            currency="PLN",
+            country_code="PL",
+            shipping_method="dpd_courier",
+        )
+        order.recalculate_totals()
+        # 10.00 EUR * 4.532483 = 45.32 PLN net (not 10.00 PLN!)
+        self.assertEqual(order.shipping_net, Decimal("45.32"))
+
+    def test_listing_mixed_variant_overrides_keep_cheapest_and_range(self):
+        v2 = Variant.objects.create(
+            product=self.product,
+            sku="CUR-V2",
+            name="Large",
+            price_eur=Decimal("20.00"),
+            is_active=True,
+        )
+        # Override ONLY v2 with a higher price (120 PLN net); v1 (~45.52 PLN net) is still cheaper!
+        VariantShopPrice.objects.create(
+            shop=self.pl_shop,
+            variant=v2,
+            net_amount=Decimal("120.00"),
+            source=VariantShopPrice.Source.MANUAL,
+        )
+        self.product._min_variant_price = Decimal("10.00")
+        rows = serialize_products_listing(
+            qs=[self.product],
+            country_code="PL",
+            channel="normal",
+            shop_id=self.pl_shop.id,
+            language_code="pl",
+        )
+        self.assertEqual(rows[0]["price"]["currency"], "PLN")
+        self.assertLess(rows[0]["price"]["net"], Decimal("60.00"))
+        self.assertIsNotNone(rows[0]["price_to"])
+        self.assertEqual(rows[0]["price_to"]["net"], Decimal("120.00"))
