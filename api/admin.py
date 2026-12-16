@@ -5,7 +5,7 @@ from django.contrib import admin
 
 from api.admin_i18n import apply_language_code_choices
 
-from .models import Shop, ShopConfig, ShopEmailConfig, ShopLanguage
+from .models import CurrencyRate, Shop, ShopConfig, ShopEmailConfig, ShopLanguage
 
 
 class ShopConfigInline(admin.StackedInline):
@@ -99,3 +99,26 @@ class ShopEmailConfigAdmin(admin.ModelAdmin):
     search_fields = ("shop__code", "shop__name", "from_email", "smtp_host")
     autocomplete_fields = ("shop",)
     readonly_fields = ("created_at", "updated_at")
+
+
+@admin.register(CurrencyRate)
+class CurrencyRateAdmin(admin.ModelAdmin):
+    list_display = (
+        "currency",
+        "effective_rate_display",
+        "ecb_rate",
+        "ecb_rate_date",
+        "buffer_percent",
+        "manual_rate",
+        "rounding_mode",
+        "is_active",
+        "updated_at",
+    )
+    list_filter = ("is_active", "rounding_mode")
+    search_fields = ("currency",)
+    readonly_fields = ("effective_rate_display", "updated_at")
+
+    @admin.display(description="Effective rate")
+    def effective_rate_display(self, obj: CurrencyRate) -> str:
+        r = obj.effective_rate()
+        return f"{r:.6f}" if r is not None else "—"

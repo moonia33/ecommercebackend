@@ -155,16 +155,41 @@ def calculate_fees(
     out: list[tuple["FeeRule", Money]] = []
     items_gross_d = Decimal(items_gross or 0)
 
+    from pricing.currency import convert_eur_net_to_currency
+
     for r in rules:
-        if r.min_items_gross is not None and items_gross_d < Decimal(r.min_items_gross):
+        min_g = (
+            convert_eur_net_to_currency(
+                unit_net_eur=Decimal(r.min_items_gross),
+                currency=currency,
+                apply_rounding=False,
+            )
+            if r.min_items_gross is not None
+            else None
+        )
+        max_g = (
+            convert_eur_net_to_currency(
+                unit_net_eur=Decimal(r.max_items_gross),
+                currency=currency,
+                apply_rounding=False,
+            )
+            if r.max_items_gross is not None
+            else None
+        )
+        if min_g is not None and items_gross_d < min_g:
             continue
-        if r.max_items_gross is not None and items_gross_d > Decimal(r.max_items_gross):
+        if max_g is not None and items_gross_d > max_g:
             continue
 
+        fee_net = convert_eur_net_to_currency(
+            unit_net_eur=Decimal(r.amount_net),
+            currency=currency,
+            apply_rounding=False,
+        )
         m = calculate_fee_money(
             currency=currency,
             country_code=country_code,
-            amount_net=Decimal(r.amount_net),
+            amount_net=fee_net,
             tax_class=r.tax_class,
             reverse_charge=reverse_charge,
         )

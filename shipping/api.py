@@ -103,7 +103,16 @@ def shipping_methods_public(request, country_code: str = "LT"):
         p = policy_by_method_id.get(int(m.id))
         if p and p.net_eur_override is not None:
             shipping_net = Decimal(p.net_eur_override)
-        price = _mfn(currency="EUR", unit_net=shipping_net, vat_rate=vat_rate, qty=1)
+        from pricing.currency import convert_eur_net_to_currency, get_shop_currency
+
+        shop_currency = get_shop_currency(shop)
+        shipping_net_cur = convert_eur_net_to_currency(
+            unit_net_eur=shipping_net,
+            currency=shop_currency,
+            vat_rate=vat_rate,
+            apply_rounding=False,
+        )
+        price = _mfn(currency=shop_currency, unit_net=shipping_net_cur, vat_rate=vat_rate, qty=1)
         out.append(
             ShippingMethodPublicOut(
                 code=m.code,

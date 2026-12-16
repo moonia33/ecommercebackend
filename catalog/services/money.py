@@ -16,6 +16,27 @@ def money_out(*, currency: str, unit_net: Decimal, vat_rate: Decimal) -> dict:
     }
 
 
+def shop_money_out(
+    *,
+    currency: str,
+    unit_net_eur: Decimal,
+    vat_rate: Decimal,
+    apply_rounding: bool = True,
+    override_unit_net: Decimal | None = None,
+) -> dict:
+    if override_unit_net is not None:
+        return money_out(currency=currency, unit_net=Decimal(override_unit_net), vat_rate=Decimal(vat_rate))
+    from pricing.currency import convert_eur_net_to_currency
+
+    net = convert_eur_net_to_currency(
+        unit_net_eur=Decimal(unit_net_eur),
+        currency=currency,
+        vat_rate=Decimal(vat_rate),
+        apply_rounding=apply_rounding,
+    )
+    return money_out(currency=currency, unit_net=net, vat_rate=Decimal(vat_rate))
+
+
 def effective_offer_unit_net(*, list_unit_net: Decimal, offer) -> Decimal:
     if bool(getattr(offer, "never_discount", False)):
         return Decimal(list_unit_net)

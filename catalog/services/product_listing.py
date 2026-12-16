@@ -14,8 +14,9 @@ from catalog.localization import localize_brand, localize_category, localize_pro
 from catalog.api_schemas import ProductListOut
 from catalog.models import Product, ProductFeatureValue, ProductVideo, Variant
 from catalog.services.image_out import image_out
-from catalog.services.money import listing_price_nets, money_out
+from catalog.services.money import listing_price_nets, money_out, shop_money_out
 from catalog.services.price_history import omnibus_compare, product_prior_nets
+from pricing.currency import get_shop_currency_by_id
 from pricing.services import get_vat_rate
 from promotions.services import _MISSING, apply_promo_to_unit_net, load_active_promo_rules
 
@@ -181,6 +182,21 @@ def serialize_products_listing(
 
     priors = product_prior_nets([p.id for p in products], shop_id=shop_id, channel=channel)
     price_nets = listing_price_nets(products, channel=channel)
+    shop_currency = get_shop_currency_by_id(shop_id)
+
+    override_by_product: dict[int, Decimal] = {}
+    if shop_id and products:
+        from catalog.models import VariantShopPrice
+
+        for pid, net_amt in VariantShopPrice.objects.filter(
+            shop_id=int(shop_id),
+            is_active=True,
+            variant__product_id__in=[p.id for p in products],
+            variant__is_active=True,
+        ).values_list("variant__product_id", "net_amount"):
+            cur = override_by_product.get(int(pid))
+            if cur is None or Decimal(net_amt) < cur:
+                override_by_product[int(pid)] = Decimal(net_amt)
 
     out: list[ProductListOut] = []
     for p in products:
@@ -214,13 +230,24 @@ def serialize_products_listing(
             is_gift_card=bool(p.is_gift_card),
         )
 
+        override_net = override_by_product.get(int(p.id))
         prior_net = priors.get(p.id)
-        compare_net, disc_pct = omnibus_compare(list_net=list_net, sale_net=sale_net, prior_net=prior_net)
-        compare_at_price = (
-            money_out(currency="EUR", unit_net=compare_net, vat_rate=rate) if compare_net is not None else None
-        )
-
-        price_to = money_out(currency="EUR", unit_net=to_net, vat_rate=rate) if to_net > base_net else None
+        if override_net is not None:
+            compare_net, disc_pct = None, None
+            compare_at_price = None
+            price_to = None
+        else:
+            compare_net, disc_pct = omnibus_compare(list_net=list_net, sale_net=sale_net, prior_net=prior_net)
+            compare_at_price = (
+                shop_money_out(currency=shop_currency, unit_net_eur=compare_net, vat_rate=rate)
+                if compare_net is not None
+                else None
+            )
+            price_to = (
+                shop_money_out(currency=shop_currency, unit_net_eur=to_net, vat_rate=rate)
+                if to_net > base_net
+                else None
+            )
 
         imgs = list(p.images.all())
         imgs.sort(key=lambda i: (i.sort_order, i.id))
@@ -245,11 +272,18 @@ def serialize_products_listing(
                 "brand": {"id": p.brand.id, "slug": brand_loc["slug"], "name": brand_loc["name"]} if p.brand and brand_loc else None,
                 "category": {"id": p.category.id, "slug": category_loc["slug"], "name": category_loc["name"]} if p.category and category_loc else None,
                 "images": images_out,
-                "price": money_out(currency="EUR", unit_net=Decimal(sale_net), vat_rate=rate),
+                "price": shop_money_out(
+                    currency=shop_currency,
+                    unit_net_eur=Decimal(sale_net),
+                    vat_rate=rate,
+                    override_unit_net=override_net,
+                ),
                 "price_to": price_to,
                 "compare_at_price": compare_at_price,
                 "prior_price": (
-                    money_out(currency="EUR", unit_net=prior_net, vat_rate=rate) if prior_net is not None else None
+                    shop_money_out(currency=shop_currency, unit_net_eur=prior_net, vat_rate=rate)
+                    if prior_net is not None and override_net is None
+                    else None
                 ),
                 "discount_percent": disc_pct,
                 "has_video": p.id in video_product_ids,
