@@ -8,21 +8,20 @@ def ops_list_shipments(
     request,
     status: str = "",
     shipping_method: str = "",
+    shop_code: str = "",
     page: int = 1,
     page_size: int = 50,
 ):
     _ensure_shop_context_if_strict(request)
     _require_ops_user(request)
-    shop_id = _request_shop_id(request)
     page = max(1, int(page or 1))
     page_size = max(1, min(int(page_size or 50), 100))
     offset = (page - 1) * page_size
 
     qs = Order.objects.all()
-    if shop_id is not None:
-        qs = qs.filter(shop_id=shop_id)
-    else:
-        qs = qs.filter(shop__isnull=True)
+    shop_code_norm = (shop_code or "").strip().lower()
+    if shop_code_norm:
+        qs = qs.filter(shop__code=shop_code_norm)
 
     if status:
         qs = qs.filter(delivery_status=status)
@@ -56,6 +55,7 @@ def ops_shipment_registry(
     status: str = "",
     carrier_code: str = "",
     shipping_method: str = "",
+    shop_code: str = "",
     page: int = 1,
     page_size: int = 50,
 ):
@@ -63,16 +63,14 @@ def ops_shipment_registry(
     Shipment (outbound and return), not per order."""
     _ensure_shop_context_if_strict(request)
     _require_ops_user(request)
-    shop_id = _request_shop_id(request)
     page = max(1, int(page or 1))
     page_size = max(1, min(int(page_size or 50), 200))
     offset = (page - 1) * page_size
 
     qs = Shipment.objects.select_related("order", "pickup_locker")
-    if shop_id is not None:
-        qs = qs.filter(order__shop_id=shop_id)
-    else:
-        qs = qs.filter(order__shop__isnull=True)
+    shop_code_norm = (shop_code or "").strip().lower()
+    if shop_code_norm:
+        qs = qs.filter(order__shop__code=shop_code_norm)
     if tracking.strip():
         qs = qs.filter(tracking_number__icontains=tracking.strip())
     if order_id:
@@ -102,7 +100,7 @@ def ops_create_shipment(request, order_id: int, payload: OpsShipmentCreateIn):
     manual carrier record, or a return-shipment record)."""
     _ensure_shop_context_if_strict(request)
     user = _require_ops_user(request)
-    order = _get_order_for_ops(order_id, shop_id=_request_shop_id(request))
+    order = _get_order_for_ops(order_id)
 
     kind = (payload.kind or "outbound").strip()
     if kind not in {Shipment.Kind.OUTBOUND, Shipment.Kind.RETURN}:
@@ -172,7 +170,7 @@ def ops_create_partial_shipment(request, order_id: int, payload: OpsPartialShipm
 
     _ensure_shop_context_if_strict(request)
     user = _require_ops_user(request)
-    order = _get_order_for_ops(order_id, shop_id=_request_shop_id(request))
+    order = _get_order_for_ops(order_id)
     quantities: dict[int, int] = {}
     for ln in payload.lines:
         quantities[int(ln.order_line_id)] = quantities.get(int(ln.order_line_id), 0) + int(ln.qty)
@@ -189,7 +187,7 @@ def ops_update_shipment(request, shipment_id: int, payload: OpsShipmentUpdateIn)
     """Change carrier / method / locker / tracking / status on a shipment."""
     _ensure_shop_context_if_strict(request)
     user = _require_ops_user(request)
-    shipment = _get_shipment_for_ops(shipment_id, shop_id=_request_shop_id(request))
+    shipment = _get_shipment_for_ops(shipment_id)
 
     _check_max_length(
         Shipment,
@@ -260,7 +258,7 @@ def ops_update_shipment(request, shipment_id: int, payload: OpsShipmentUpdateIn)
 def ops_generate_label_for_shipment(request, shipment_id: int):
     _ensure_shop_context_if_strict(request)
     user = _require_ops_user(request)
-    shipment = _get_shipment_for_ops(shipment_id, shop_id=_request_shop_id(request))
+    shipment = _get_shipment_for_ops(shipment_id)
     shipment = _generate_shipment_label(shipment, user=user)
     return OpsActionResultOut(
         ok=True, message="Label generated",
@@ -271,7 +269,7 @@ def ops_generate_label_for_shipment(request, shipment_id: int):
 def ops_generate_shipment_label(request, order_id: int):
     _ensure_shop_context_if_strict(request)
     user = _require_ops_user(request)
-    order = _get_order_for_ops(order_id, shop_id=_request_shop_id(request))
+    order = _get_order_for_ops(order_id)
     _generate_order_label(order, user=user)
     return OpsActionResultOut(ok=True, message="Label generated", updated_ids=[order.id], failed_ids=[])
 
@@ -280,13 +278,11 @@ def ops_generate_shipment_label(request, order_id: int):
 def ops_generate_shipment_labels_bulk(request, payload: OpsShipmentBulkLabelIn):
     _ensure_shop_context_if_strict(request)
     user = _require_ops_user(request)
-    shop = getattr(request, "shop", None)
-    shop_id = int(shop.id) if shop is not None else None
 
     job = OpsJob.objects.create(
         job_type=OpsJob.JobType.SHIPMENT_LABELS_BULK,
         status=OpsJob.Status.QUEUED,
-        shop_id=shop_id,
+        shop_id=None,
         actor_user=user,
         request_payload={"order_ids": payload.order_ids},
     )
@@ -299,13 +295,7 @@ def ops_generate_shipment_labels_bulk(request, payload: OpsShipmentBulkLabelIn):
 def ops_shipment_label_job(request, job_id: int):
     _ensure_shop_context_if_strict(request)
     _require_ops_user(request)
-    shop_id = _request_shop_id(request)
-    qs = OpsJob.objects.filter(id=job_id)
-    if shop_id is not None:
-        qs = qs.filter(shop_id=shop_id)
-    else:
-        qs = qs.filter(shop__isnull=True)
-    job = qs.first()
+    job = OpsJob.objects.filter(id=job_id).first()
     if job is None:
         raise HttpError(404, "Job not found")
     return _serialize_job(job)
@@ -344,7 +334,7 @@ def ops_list_lockers(request, country_code: str = "", q: str = ""):
 def ops_mark_shipment_shipped(request, order_id: int):
     _ensure_shop_context_if_strict(request)
     user = _require_ops_user(request)
-    order = _get_order_for_ops(order_id, shop_id=_request_shop_id(request))
+    order = _get_order_for_ops(order_id)
     shipment = _get_or_create_primary_shipment(order, user=user)
     if shipment.lines.exists() and shipment.status not in {
             Shipment.Status.PENDING, Shipment.Status.PACKED}:
@@ -365,7 +355,7 @@ def ops_mark_shipment_shipped(request, order_id: int):
 def ops_refresh_tracking(request, order_id: int):
     _ensure_shop_context_if_strict(request)
     user = _require_ops_user(request)
-    order = _get_order_for_ops(order_id, shop_id=_request_shop_id(request))
+    order = _get_order_for_ops(order_id)
     shipment = _get_or_create_primary_shipment(order, user=user)
     _track_order_event(
         order=order,

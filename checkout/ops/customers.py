@@ -6,7 +6,7 @@ from .shared import *
 def _customer_stats_filter(shop_id: int | None) -> Q:
     if shop_id is not None:
         return Q(orders__shop_id=shop_id)
-    return Q(orders__shop__isnull=True)
+    return Q()
 
 
 def _serialize_customer_list_item(user, *, shop_id: int | None) -> OpsCustomerListItemOut:
@@ -49,7 +49,7 @@ def ops_list_customers(
 ):
     _ensure_shop_context_if_strict(request)
     _require_ops_user(request)
-    shop_id = _request_shop_id(request)
+    shop_id = None
     page = max(1, int(page or 1))
     page_size = max(1, min(int(page_size or 50), 100))
     offset = (page - 1) * page_size
@@ -101,7 +101,7 @@ def ops_list_customers(
 def ops_customer_detail(request, user_id: int):
     _ensure_shop_context_if_strict(request)
     _require_ops_user(request)
-    shop_id = _request_shop_id(request)
+    shop_id = None
 
     User = get_user_model()
     user = (
@@ -118,10 +118,6 @@ def ops_customer_detail(request, user_id: int):
         .annotate(items_count=Count("lines", distinct=True))
         .order_by("-created_at", "-id")
     )
-    if shop_id is not None:
-        orders_qs = orders_qs.filter(shop_id=shop_id)
-    else:
-        orders_qs = orders_qs.filter(shop__isnull=True)
 
     orders = [
         OpsCustomerOrderOut(
