@@ -328,7 +328,10 @@ def checkout_preview(request, payload: CheckoutPreviewIn):
             eligible_items_net += Decimal(line_total.net)
             eligible_items_vat += Decimal(line_total.vat)
 
-        discount_net = coupon.get_discount_net_for(eligible_items_net=eligible_items_net)
+        discount_net = coupon.get_discount_net_for(
+            eligible_items_net=eligible_items_net,
+            currency=(items_total.currency or "EUR"),
+        )
         if discount_net:
             eff_rate = (eligible_items_vat / eligible_items_net) if eligible_items_net else Decimal("0")
             discount_vat = (discount_net * eff_rate).quantize(Decimal("0.01"))

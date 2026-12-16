@@ -853,7 +853,10 @@ def ops_add_order_discount(request, order_id: int, payload: OpsOrderDiscountIn):
                     continue
                 eligible_net += Decimal(ln.total_net or 0)
 
-            net = coupon.get_discount_net_for(eligible_items_net=eligible_net)
+            net = coupon.get_discount_net_for(
+                eligible_items_net=eligible_net,
+                currency=(locked.currency or "EUR"),
+            )
             net = min(net, max(Decimal("0.00"), eligible_net - existing_net))
             free_ship = coupon.is_free_shipping_for(
                 shipping_method=locked.shipping_method)
