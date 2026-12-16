@@ -20,7 +20,7 @@
     "bank_purpose_default": "Pasūtījums {{ order_id }}",
     "bank_amount": "Summa",
     "signoff": "Ar cieņu,",
-    "team": "Baltijos Žvynas komanda",
+    "team": "{{ site_name }} komanda",
     "questions": "Radušies jautājumi? Vienkārši atbildiet uz šo e-pastu{% if support_email %} vai rakstiet uz {{ support_email }}{% endif %}.",
     "footer_note": "Jūs saņēmāt šo e-pastu saistībā ar savu pasūtījumu vai kontu {{ site_name }} veikalā."
   },

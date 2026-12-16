@@ -20,7 +20,7 @@
     "bank_purpose_default": "Užsakymas {{ order_id }}",
     "bank_amount": "Suma",
     "signoff": "Linkėjimai,",
-    "team": "Baltijos Žvyno komanda",
+    "team": "{{ site_name }} komanda",
     "questions": "Turite klausimų? Tiesiog atsakykite į šį laišką{% if support_email %} arba rašykite {{ support_email }}{% endif %}.",
     "footer_note": "Šį laišką gavote dėl savo užsakymo ar paskyros {{ site_name }} parduotuvėje."
   },

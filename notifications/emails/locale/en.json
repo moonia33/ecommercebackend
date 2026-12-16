@@ -20,7 +20,7 @@
     "bank_purpose_default": "Order {{ order_id }}",
     "bank_amount": "Amount",
     "signoff": "Kind regards,",
-    "team": "The Baltijos Žvynas team",
+    "team": "The {{ site_name }} team",
     "questions": "Questions? Simply reply to this email{% if support_email %} or write to {{ support_email }}{% endif %}.",
     "footer_note": "You received this email about your order or account at {{ site_name }}."
   },
