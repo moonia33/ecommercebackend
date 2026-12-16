@@ -57,7 +57,7 @@ class ShippingMethodAdmin(admin.ModelAdmin):
 
 @admin.register(ShippingRate)
 class ShippingRateAdmin(admin.ModelAdmin):
-    list_display = ("method", "country_code", "net_eur", "is_active")
+    list_display = ("method", "country_code", "net_eur", "free_over_gross_eur", "is_active")
     list_filter = ("is_active", "country_code", "method")
     search_fields = ("method__code", "method__name", "country_code")
     autocomplete_fields = ("method",)

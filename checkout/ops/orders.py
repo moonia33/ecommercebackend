@@ -289,10 +289,15 @@ def ops_update_order_shipping(request, order_id: int, payload: OpsOrderShippingU
 
     method_changed = (order.shipping_method or "") != old_method
     locker_changed = locker is not None and locker.id != old_locker_id
+    if method_changed:
+        # Nemokamo pristatymo riba priklauso nuo būdo – perskaičiuojam siuntas.
+        from checkout.shipping_split import recompute_charged_parcels
+        order.shipping_charged_parcels = recompute_charged_parcels(order)
 
     order.save(update_fields=[
         "shipping_method", "pickup_locker", "pickup_point_id",
-        "pickup_point_name", "pickup_point_raw", "updated_at",
+        "pickup_point_name", "pickup_point_raw", "shipping_charged_parcels",
+        "updated_at",
     ])
     order.recalculate_totals()
     order.save(update_fields=[
