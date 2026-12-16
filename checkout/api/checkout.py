@@ -393,12 +393,13 @@ def checkout_preview(request, payload: CheckoutPreviewIn):
             country_code=country_code, tax_class=tax_class)
     from pricing.currency import convert_eur_net_to_currency
 
-    shipping_net_cur = convert_eur_net_to_currency(
-        unit_net_eur=shipping_net,
+    unit_shipping_net_cur = convert_eur_net_to_currency(
+        unit_net_eur=unit_shipping_net,
         currency=shop_currency,
         vat_rate=shipping_vat_rate,
         apply_rounding=False,
     )
+    shipping_net_cur = unit_shipping_net_cur * parcels
     shipping_money = money_from_net(
         currency=shop_currency, unit_net=shipping_net_cur, vat_rate=shipping_vat_rate, qty=1)
 
@@ -412,9 +413,7 @@ def checkout_preview(request, payload: CheckoutPreviewIn):
         if shipping_preference == PREF_SPLIT:
             m = money_from_net(
                 currency=shop_currency,
-                unit_net=(Decimal("0.00") if idx < free_groups else convert_eur_net_to_currency(
-                    unit_net_eur=unit_shipping_net, currency=shop_currency,
-                    vat_rate=shipping_vat_rate, apply_rounding=False)),
+                unit_net=(Decimal("0.00") if idx < free_groups else unit_shipping_net_cur),
                 vat_rate=shipping_vat_rate, qty=1)
             group_shipping = MoneyOut(
                 currency=shop_currency, net=m.net, vat_rate=m.vat_rate, vat=m.vat, gross=m.gross)
