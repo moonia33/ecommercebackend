@@ -696,10 +696,16 @@ class OpsOrderTotalsOut(Schema):
     balance_due: str = "0"
 
 
+class OpsCurrencyAmountOut(Schema):
+    currency: str
+    amount: str
+
+
 class OpsCustomerStatsOut(Schema):
     orders_count: int = 0
     paid_orders_count: int = 0
     total_spent: str = "0"
+    total_spent_by_currency: list[OpsCurrencyAmountOut] = []
     last_order_at: str = ""
 
 
@@ -772,6 +778,7 @@ class OpsCustomerListItemOut(Schema):
     orders_count: int = 0
     paid_orders_count: int = 0
     total_spent: str = "0"
+    total_spent_by_currency: list[OpsCurrencyAmountOut] = []
     last_order_at: str = ""
     groups: list[str] = []
 
@@ -1530,6 +1537,49 @@ def _serialize_ops_order(order: Order) -> OpsOrderListItemOut:
     )
 
 
+def _customer_spent_by_currency_map(
+    user_ids: list[int],
+    *,
+    shop_id: int | None = None,
+) -> dict[int, list[OpsCurrencyAmountOut]]:
+    if not user_ids:
+        return {}
+    qs = Order.objects.filter(
+        user_id__in=user_ids,
+        payment_status__in=Order.PAID_PAYMENT_STATUSES,
+    )
+    if shop_id is not None:
+        qs = qs.filter(shop_id=shop_id)
+    rows = (
+        qs.values("user_id", "currency")
+        .annotate(total=Sum("total_gross"))
+        .order_by("user_id", "currency")
+    )
+    grouped: dict[int, dict[str, Decimal]] = {}
+    for row in rows:
+        uid = int(row["user_id"])
+        cur = (row["currency"] or "EUR").strip().upper() or "EUR"
+        amt = row["total"] or Decimal("0")
+        grouped.setdefault(uid, {})
+        grouped[uid][cur] = grouped[uid].get(cur, Decimal("0")) + amt
+    result: dict[int, list[OpsCurrencyAmountOut]] = {}
+    for uid, cur_map in grouped.items():
+        ordered = sorted(cur_map.items(), key=lambda item: (item[0] != "EUR", item[0]))
+        result[uid] = [
+            OpsCurrencyAmountOut(currency=cur, amount=_to_money_str(amt))
+            for cur, amt in ordered
+        ]
+    return result
+
+
+def _single_currency_total_spent(by_currency: list[OpsCurrencyAmountOut]) -> str:
+    if not by_currency:
+        return "0"
+    if len(by_currency) == 1:
+        return by_currency[0].amount
+    return ""
+
+
 def _customer_order_stats(user_id: int | None, *, shop_id: int | None = None) -> OpsCustomerStatsOut:
     if not user_id:
         return OpsCustomerStatsOut()
@@ -1539,13 +1589,14 @@ def _customer_order_stats(user_id: int | None, *, shop_id: int | None = None) ->
     agg = qs.aggregate(
         orders_count=Count("id"),
         paid_orders_count=Count("id", filter=Q(payment_status__in=Order.PAID_PAYMENT_STATUSES)),
-        total_spent=Sum("total_gross", filter=Q(payment_status__in=Order.PAID_PAYMENT_STATUSES)),
         last_order_at=Max("created_at"),
     )
+    by_currency = _customer_spent_by_currency_map([int(user_id)], shop_id=shop_id).get(int(user_id), [])
     return OpsCustomerStatsOut(
         orders_count=int(agg.get("orders_count") or 0),
         paid_orders_count=int(agg.get("paid_orders_count") or 0),
-        total_spent=_to_money_str(agg.get("total_spent")),
+        total_spent=_single_currency_total_spent(by_currency),
+        total_spent_by_currency=by_currency,
         last_order_at=_to_iso(agg.get("last_order_at")),
     )
 

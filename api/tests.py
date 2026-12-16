@@ -374,6 +374,76 @@ class OpsOrderSearchTests(TestCase):
             403,
         )
 
+    def test_customer_total_spent_is_grouped_by_currency(self):
+        pl_shop = Shop.objects.create(
+            code="ifisher",
+            name="iFisher PL",
+            primary_domain="ifisher.pl",
+            is_active=True,
+        )
+        eur_order = Order.objects.create(
+            shop=self.shop,
+            user=self.non_staff_user,
+            status=Order.Status.PROCESSING,
+            payment_status=Order.PaymentStatus.PAID,
+            shipping_full_name="Jonas Multi",
+            country_code="LT",
+            currency="EUR",
+            total_gross=Decimal("50.00"),
+        )
+        Order.objects.create(
+            shop=pl_shop,
+            user=self.non_staff_user,
+            status=Order.Status.PROCESSING,
+            payment_status=Order.PaymentStatus.PAID,
+            shipping_full_name="Jonas Multi",
+            country_code="PL",
+            currency="PLN",
+            total_gross=Decimal("200.00"),
+        )
+        Order.objects.create(
+            shop=pl_shop,
+            user=self.non_staff_user,
+            status=Order.Status.PROCESSING,
+            payment_status=Order.PaymentStatus.UNPAID,
+            shipping_full_name="Jonas Multi",
+            country_code="PL",
+            currency="PLN",
+            total_gross=Decimal("999.00"),
+        )
+
+        self._set_auth_cookie(self.staff_user)
+        expected = [
+            {"currency": "EUR", "amount": "50.00"},
+            {"currency": "PLN", "amount": "200.00"},
+        ]
+
+        list_res = self.client.get(
+            "/api/v1/ops/customers",
+            {"q": self.non_staff_user.email},
+            HTTP_HOST="ops.local",
+        )
+        self.assertEqual(list_res.status_code, 200)
+        row = next(r for r in list_res.json()["results"] if r["id"] == self.non_staff_user.id)
+        self.assertEqual(row["total_spent_by_currency"], expected)
+        self.assertEqual(row["total_spent"], "")
+
+        detail_res = self.client.get(
+            f"/api/v1/ops/customers/{self.non_staff_user.id}",
+            HTTP_HOST="ops.local",
+        )
+        self.assertEqual(detail_res.status_code, 200)
+        self.assertEqual(detail_res.json()["total_spent_by_currency"], expected)
+        self.assertEqual(detail_res.json()["total_spent"], "")
+
+        order_res = self.client.get(
+            f"/api/v1/ops/orders/{eur_order.id}",
+            HTTP_HOST="ops.local",
+        )
+        self.assertEqual(order_res.status_code, 200)
+        self.assertEqual(order_res.json()["customer_stats"]["total_spent_by_currency"], expected)
+        self.assertEqual(order_res.json()["customer_stats"]["total_spent"], "")
+
     def test_non_staff_is_forbidden(self):
         self._set_auth_cookie(self.non_staff_user)
         res = self.client.get("/api/v1/ops/orders", HTTP_HOST="ops.local")
