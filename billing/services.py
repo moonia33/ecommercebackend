@@ -353,7 +353,7 @@ def _build_shipment_lines(invoice: Invoice, order: Order, shipment) -> list[Invo
                 total_gross=fee.gross, sort_order=len(lines),
             ))
 
-    share = _discount_share(order, physical)
+    # Nuolaidos dovanų kortelėms netaikomos – visa nuolaida tenka fizinėms prekėms.
     phys_gross = sum((Decimal(ln.total_gross) for ln in physical), Decimal("0.00"))
     inv_gross = sum((Decimal(x.total_gross) for x in lines
                      if x.line_type == InvoiceLine.LineType.PRODUCT), Decimal("0.00"))
@@ -369,8 +369,8 @@ def _build_shipment_lines(invoice: Invoice, order: Order, shipment) -> list[Invo
         a = disc_totals.get(k, (Decimal("0.00"), Decimal("0.00")))
         disc_totals[k] = (a[0] + Decimal(disc.net), a[1] + Decimal(disc.vat))
     for (name, sku), (o_net, o_vat) in disc_totals.items():
-        t_net = (o_net * share).quantize(cent)
-        t_vat = (o_vat * share).quantize(cent)
+        t_net = o_net.quantize(cent)
+        t_vat = o_vat.quantize(cent)
         if completes:
             p = prior_disc.get((name, sku), (Decimal("0.00"), Decimal("0.00")))
             d_net, d_vat = t_net + p[0], t_vat + p[1]
