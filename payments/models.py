@@ -102,3 +102,60 @@ class ShopPaymentMethodPolicy(models.Model):
     def __str__(self) -> str:
         cc = self.country_code or "*"
         return f"{self.shop.code}:{self.payment_method.code}:{cc}"
+
+
+class ShopMontonioConfig(models.Model):
+    shop = models.OneToOneField(
+        "api.Shop",
+        on_delete=models.CASCADE,
+        related_name="montonio_config",
+    )
+    is_active = models.BooleanField(default=True)
+    access_key = models.CharField(max_length=255, blank=True, default="")
+    secret_key = models.CharField(max_length=255, blank=True, default="")
+    api_url = models.CharField(
+        max_length=255,
+        blank=True,
+        default="",
+        help_text="Sandbox: https://sandbox-stargate.montonio.com/api | Prod: https://stargate.montonio.com/api",
+    )
+    return_url = models.CharField(
+        max_length=255,
+        blank=True,
+        default="",
+        help_text="Optional per-shop storefront return URL (e.g. https://ifisher.pl/checkout/return).",
+    )
+    notification_url = models.CharField(
+        max_length=255,
+        blank=True,
+        default="",
+        help_text="Optional per-shop webhook URL (defaults to global MONTONIO_NOTIFICATION_URL).",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["shop__code"]
+
+    def __str__(self) -> str:
+        return f"{self.shop.code} montonio"
+
+    def _invalidate_cache(self):
+        from django.core.cache import cache
+
+        if self.shop_id:
+            cache.delete(f"montonio-cfg:{int(self.shop_id)}")
+
+    def save(self, *args, **kwargs):
+        res = super().save(*args, **kwargs)
+        self._invalidate_cache()
+        return res
+
+    def delete(self, *args, **kwargs):
+        sid = self.shop_id
+        res = super().delete(*args, **kwargs)
+        if sid:
+            from django.core.cache import cache
+
+            cache.delete(f"montonio-cfg:{int(sid)}")
+        return res

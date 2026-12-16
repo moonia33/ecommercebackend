@@ -306,7 +306,7 @@ def lookup_order(request, order_token: str = "", order_id: int = 0,
         from payments import montonio as montonio_svc
 
         try:
-            decoded = montonio_svc.decode_order_token(order_token.strip())
+            decoded = montonio_svc.decode_order_token(order_token.strip(), shop_id=shop_id)
         except Exception:
             raise HttpError(404, "Order not found")
         uuid = str(decoded.get("uuid") or "")

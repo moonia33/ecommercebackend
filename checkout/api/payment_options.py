@@ -160,7 +160,7 @@ def payment_options(request, country_code: str = "LT",
             opt_payload["calculator_url"] = (
                 "/api/v1/payments/inbank/calculation")
         if prov == "montonio":
-            expanded = _montonio_options(m, country_code=country_code)
+            expanded = _montonio_options(m, country_code=country_code, shop_id=shop_id)
             if expanded:
                 options.extend(expanded)
                 continue
@@ -222,14 +222,14 @@ _MONTONIO_METHOD_LABELS = {
 }
 
 
-def _montonio_options(pay_method, *, country_code: str) -> list[PaymentOptionOut]:
+def _montonio_options(pay_method, *, country_code: str, shop_id: int | None = None) -> list[PaymentOptionOut]:
     """Išskleidžia 'montonio' metodą į konkrečius bankus + kitus metodus.
 
     Grąžina [] kai API nepasiekiamas — caller tada palieka bendrą opciją.
     """
     from payments import montonio as montonio_svc
 
-    data = montonio_svc.get_payment_methods()
+    data = montonio_svc.get_payment_methods(shop_id=shop_id)
     methods = data.get("paymentMethods") if isinstance(data, dict) else None
     if not isinstance(methods, dict):
         return []

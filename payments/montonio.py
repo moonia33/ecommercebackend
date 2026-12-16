@@ -20,30 +20,82 @@ class MontonioError(Exception):
     pass
 
 
-def is_configured() -> bool:
-    return bool(access_key() and secret_key())
+@dataclass(frozen=True)
+class MontonioCredentials:
+    access_key: str
+    secret_key: str
+    api_url: str
+    return_url: str
+    notification_url: str
 
 
-def access_key() -> str:
-    return (getattr(settings, "MONTONIO_ACCESS_KEY", "") or "").strip()
+def _global_credentials() -> MontonioCredentials:
+    return MontonioCredentials(
+        access_key=(getattr(settings, "MONTONIO_ACCESS_KEY", "") or "").strip(),
+        secret_key=(getattr(settings, "MONTONIO_SECRET_KEY", "") or "").strip(),
+        api_url=(getattr(settings, "MONTONIO_API_URL", "") or API_URL_SANDBOX).rstrip("/"),
+        return_url=(getattr(settings, "MONTONIO_RETURN_URL", "") or "").strip(),
+        notification_url=(getattr(settings, "MONTONIO_NOTIFICATION_URL", "") or "").strip(),
+    )
 
 
-def secret_key() -> str:
-    return (getattr(settings, "MONTONIO_SECRET_KEY", "") or "").strip()
+def get_credentials(shop_id: int | None = None) -> MontonioCredentials:
+    """Resolve Montonio credentials for a shop, falling back to global settings."""
+    base = _global_credentials()
+    if not shop_id:
+        return base
+    from django.core.cache import cache
+
+    cache_key = f"montonio-cfg:{int(shop_id)}"
+    cached = cache.get(cache_key)
+    if cached is not None:
+        return base if cached == "NONE" else cached
+
+    from payments.models import ShopMontonioConfig
+
+    cfg = (
+        ShopMontonioConfig.objects.filter(shop_id=int(shop_id), is_active=True)
+        .only("access_key", "secret_key", "api_url", "return_url", "notification_url")
+        .first()
+    )
+    if cfg is None or not (cfg.access_key or "").strip() or not (cfg.secret_key or "").strip():
+        cache.set(cache_key, "NONE", 300)
+        return base
+
+    creds = MontonioCredentials(
+        access_key=cfg.access_key.strip(),
+        secret_key=cfg.secret_key.strip(),
+        api_url=((cfg.api_url or "").strip() or base.api_url).rstrip("/"),
+        return_url=(cfg.return_url or "").strip() or base.return_url,
+        notification_url=(cfg.notification_url or "").strip() or base.notification_url,
+    )
+    cache.set(cache_key, creds, 300)
+    return creds
 
 
-def api_url() -> str:
-    return (
-        getattr(settings, "MONTONIO_API_URL", "") or API_URL_SANDBOX
-    ).rstrip("/")
+def is_configured(shop_id: int | None = None) -> bool:
+    c = get_credentials(shop_id)
+    return bool(c.access_key and c.secret_key)
 
 
-def return_url() -> str:
-    return (getattr(settings, "MONTONIO_RETURN_URL", "") or "").strip()
+def access_key(shop_id: int | None = None) -> str:
+    return get_credentials(shop_id).access_key
 
 
-def notification_url() -> str:
-    return (getattr(settings, "MONTONIO_NOTIFICATION_URL", "") or "").strip()
+def secret_key(shop_id: int | None = None) -> str:
+    return get_credentials(shop_id).secret_key
+
+
+def api_url(shop_id: int | None = None) -> str:
+    return get_credentials(shop_id).api_url
+
+
+def return_url(shop_id: int | None = None) -> str:
+    return get_credentials(shop_id).return_url
+
+
+def notification_url(shop_id: int | None = None) -> str:
+    return get_credentials(shop_id).notification_url
 
 
 @dataclass(frozen=True)
@@ -71,34 +123,36 @@ def _address_payload(order) -> dict:
     }
 
 
-def _auth_token() -> str:
+def _auth_token(creds: MontonioCredentials | None = None) -> str:
     """Bearer JWT for GET endpoints ({accessKey, exp})."""
     import time
 
+    c = creds or get_credentials()
     token = jwt.encode(
-        {"accessKey": access_key(), "exp": int(time.time()) + 600},
-        secret_key(), algorithm="HS256")
+        {"accessKey": c.access_key, "exp": int(time.time()) + 600},
+        c.secret_key, algorithm="HS256")
     return token.decode("utf-8") if isinstance(token, bytes) else token
 
 
-def get_payment_methods(*, timeout: int = 10) -> dict:
+def get_payment_methods(*, shop_id: int | None = None, timeout: int = 10) -> dict:
     """GET /stores/payment-methods — enabled methods + bank lists per region.
 
     Cached for 5 min (Django cache); bank lists change rarely and this is
     called on every checkout payment-step render.
     """
-    if not is_configured():
+    creds = get_credentials(shop_id)
+    if not (creds.access_key and creds.secret_key):
         return {}
     from django.core.cache import cache
 
-    cache_key = f"montonio:payment-methods:{access_key()[:8]}:{api_url()}"
+    cache_key = f"montonio:payment-methods:{creds.access_key[:8]}:{creds.api_url}"
     cached = cache.get(cache_key)
     if cached is not None:
         return cached
 
     req = urllib.request.Request(
-        f"{api_url()}/stores/payment-methods",
-        headers={"Authorization": f"Bearer {_auth_token()}"},
+        f"{creds.api_url}/stores/payment-methods",
+        headers={"Authorization": f"Bearer {_auth_token(creds)}"},
         method="GET",
     )
     try:
@@ -152,13 +206,14 @@ def build_order_payload(*, order, language_code: str | None = None,
             )
 
     merchant_reference = merchant_reference or str(order.id)
+    creds = get_credentials(getattr(order, "shop_id", None))
 
     return {
-        "accessKey": access_key(),
+        "accessKey": creds.access_key,
         "merchantReference": merchant_reference,
         "merchantReferenceDisplay": merchant_reference,
-        "returnUrl": return_url(),
-        "notificationUrl": notification_url(),
+        "returnUrl": creds.return_url,
+        "notificationUrl": creds.notification_url,
         "currency": order.currency or "EUR",
         "grandTotal": float(grand_total),
         "locale": locale,
@@ -189,7 +244,9 @@ def create_order_payment(*, order, language_code: str | None = None,
                          method: str = "paymentInitiation",
                          timeout: int = 20) -> MontonioOrderResult:
     """Create a Montonio Stargate order and return the redirect URL."""
-    if not is_configured():
+    shop_id = getattr(order, "shop_id", None)
+    creds = get_credentials(shop_id)
+    if not (creds.access_key and creds.secret_key):
         raise MontonioError("Montonio is not configured (missing access/secret key)")
 
     payload = build_order_payload(
@@ -201,13 +258,13 @@ def create_order_payment(*, order, language_code: str | None = None,
         preferred_provider=preferred_provider,
         method=method,
     )
-    token = jwt.encode(payload, secret_key(), algorithm="HS256")
+    token = jwt.encode(payload, creds.secret_key, algorithm="HS256")
     # PyJWT may return bytes on old versions
     if isinstance(token, bytes):
         token = token.decode("utf-8")
 
     req = urllib.request.Request(
-        f"{api_url()}/orders",
+        f"{creds.api_url}/orders",
         data=json.dumps({"data": token}).encode("utf-8"),
         headers={"Content-Type": "application/json"},
         method="POST",
@@ -230,6 +287,7 @@ def create_order_payment(*, order, language_code: str | None = None,
 
 
 def create_refund(*, order_uuid: str, amount, idempotency_key: str,
+                  shop_id: int | None = None,
                   timeout: int = 20) -> dict:
     """Create a refund against a paid Stargate order.
 
@@ -239,7 +297,8 @@ def create_refund(*, order_uuid: str, amount, idempotency_key: str,
     """
     import time
 
-    if not is_configured():
+    creds = get_credentials(shop_id)
+    if not (creds.access_key and creds.secret_key):
         raise MontonioError(
             "Montonio is not configured (missing access/secret key)")
     order_uuid = (order_uuid or "").strip()
@@ -251,19 +310,19 @@ def create_refund(*, order_uuid: str, amount, idempotency_key: str,
 
     now = int(time.time())
     payload = {
-        "accessKey": access_key(),
+        "accessKey": creds.access_key,
         "orderUuid": order_uuid,
         "amount": float(amt),
         "idempotencyKey": idempotency_key,
         "iat": now,
         "exp": now + 600,
     }
-    token = jwt.encode(payload, secret_key(), algorithm="HS256")
+    token = jwt.encode(payload, creds.secret_key, algorithm="HS256")
     if isinstance(token, bytes):
         token = token.decode("utf-8")
 
     req = urllib.request.Request(
-        f"{api_url()}/refunds",
+        f"{creds.api_url}/refunds",
         data=json.dumps({"data": token}).encode("utf-8"),
         headers={"Content-Type": "application/json"},
         method="POST",
@@ -284,11 +343,65 @@ def create_refund(*, order_uuid: str, amount, idempotency_key: str,
     return body
 
 
-def decode_order_token(token: str) -> dict:
+def _decode_montonio_token(token: str, *, shop_id: int | None = None) -> dict:
+    """Cryptographically verify HS256 Montonio JWT against shop or matching accessKey secret."""
+    if shop_id is not None:
+        return jwt.decode(token, get_credentials(shop_id).secret_key, algorithms=["HS256"])
+
+    # For shared webhook endpoints, peek unverified accessKey only to select the candidate secret,
+    # then always perform full HS256 signature verification.
+    candidate_secret: str | None = None
+    try:
+        unverified = jwt.decode(token, options={"verify_signature": False})
+        ak = str((unverified or {}).get("accessKey") or "").strip()
+    except Exception:
+        ak = ""
+
+    if ak:
+        from payments.models import ShopMontonioConfig
+
+        cfg = (
+            ShopMontonioConfig.objects.filter(access_key=ak, is_active=True)
+            .only("secret_key")
+            .first()
+        )
+        if cfg and (cfg.secret_key or "").strip():
+            candidate_secret = cfg.secret_key.strip()
+
+    if candidate_secret:
+        return jwt.decode(token, candidate_secret, algorithms=["HS256"])
+
+    global_secret = _global_credentials().secret_key
+    last_err: Exception | None = None
+    if global_secret:
+        try:
+            return jwt.decode(token, global_secret, algorithms=["HS256"])
+        except jwt.InvalidSignatureError as exc:
+            last_err = exc
+
+    if not ak:
+        from payments.models import ShopMontonioConfig
+
+        for sk in (
+            ShopMontonioConfig.objects.filter(is_active=True)
+            .exclude(secret_key="")
+            .values_list("secret_key", flat=True)
+        ):
+            try:
+                return jwt.decode(token, sk.strip(), algorithms=["HS256"])
+            except jwt.InvalidSignatureError as exc:
+                last_err = exc
+
+    if last_err is not None:
+        raise last_err
+    return jwt.decode(token, global_secret, algorithms=["HS256"])
+
+
+def decode_order_token(token: str, *, shop_id: int | None = None) -> dict:
     """Verify + decode Montonio orderToken (webhook or returnUrl ?order-token)."""
-    return jwt.decode(token, secret_key(), algorithms=["HS256"])
+    return _decode_montonio_token(token, shop_id=shop_id)
 
 
-def decode_refund_token(token: str) -> dict:
+def decode_refund_token(token: str, *, shop_id: int | None = None) -> dict:
     """Verify + decode Montonio refundToken (refund webhooks)."""
-    return jwt.decode(token, secret_key(), algorithms=["HS256"])
+    return _decode_montonio_token(token, shop_id=shop_id)

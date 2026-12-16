@@ -549,3 +549,83 @@ class InbankServiceTests(TestCase):
         with patch("payments.inbank._post", return_value={}) as post:
             inbank.create_pos_session(order=order, product_code_override="evil")
         self.assertEqual(post.call_args.args[1]["product_code"], "hp-test")
+
+
+@override_settings(
+    MONTONIO_SECRET_KEY=TEST_SECRET,
+    MONTONIO_ACCESS_KEY="global-ak",
+    MONTONIO_RETURN_URL="https://baltijoszvynas.lt/return",
+    MONTONIO_NOTIFICATION_URL="https://api.baltijoszvynas.lt/api/v1/payments/montonio/webhook",
+)
+class ShopMontonioConfigTests(TestCase):
+    def setUp(self):
+        from api.models import Shop
+        from payments import montonio
+        from payments.models import ShopMontonioConfig
+
+        self.montonio = montonio
+
+        self.user = User.objects.create_user(email="pl-shop@example.com", password="x")
+        self.lt_shop = Shop.objects.create(
+            code="montonio_lt",
+            name="LT",
+            primary_domain="montonio-lt.local",
+            default_language_code="lt",
+            default_country_code="LT",
+            currency="EUR",
+            is_active=True,
+        )
+        self.pl_shop = Shop.objects.create(
+            code="montonio_pl",
+            name="iFisher",
+            primary_domain="montonio-pl.local",
+            default_language_code="pl",
+            default_country_code="PL",
+            currency="PLN",
+            is_active=True,
+        )
+        self.pl_secret = "pl-super-secret-key-at-least-32-bytes-long!"
+        self.cfg = ShopMontonioConfig.objects.create(
+            shop=self.pl_shop,
+            is_active=True,
+            access_key="pl-access-key",
+            secret_key=self.pl_secret,
+            api_url=montonio.API_URL_SANDBOX,
+            return_url="https://ifisher.pl/checkout/return",
+        )
+
+    def test_order_payload_uses_shop_config_or_global_fallback(self):
+        lt_order = Order.objects.create(
+            user=self.user, shop=self.lt_shop, currency="EUR", country_code="LT", total_gross="10.00"
+        )
+        pl_order = Order.objects.create(
+            user=self.user, shop=self.pl_shop, currency="PLN", country_code="PL", total_gross="49.99"
+        )
+        lt_payload = self.montonio.build_order_payload(order=lt_order)
+        self.assertEqual(lt_payload["accessKey"], "global-ak")
+        self.assertEqual(lt_payload["returnUrl"], "https://baltijoszvynas.lt/return")
+
+        pl_payload = self.montonio.build_order_payload(order=pl_order)
+        self.assertEqual(pl_payload["accessKey"], "pl-access-key")
+        self.assertEqual(pl_payload["returnUrl"], "https://ifisher.pl/checkout/return")
+        self.assertEqual(pl_payload["currency"], "PLN")
+
+    def test_decode_order_token_verifies_shop_secret_and_rejects_forged(self):
+        tok_with_ak = jwt.encode(
+            {"accessKey": "pl-access-key", "uuid": "u1", "merchantReference": "99"},
+            self.pl_secret,
+            algorithm="HS256",
+        )
+        decoded = self.montonio.decode_order_token(tok_with_ak)
+        self.assertEqual(decoded["uuid"], "u1")
+
+        tok_no_ak = jwt.encode({"uuid": "u2"}, self.pl_secret, algorithm="HS256")
+        self.assertEqual(self.montonio.decode_order_token(tok_no_ak)["uuid"], "u2")
+
+        forged = jwt.encode(
+            {"accessKey": "pl-access-key", "uuid": "u3"},
+            "wrong-secret-key-at-least-32-bytes-long!!",
+            algorithm="HS256",
+        )
+        with self.assertRaises(jwt.InvalidSignatureError):
+            self.montonio.decode_order_token(forged)
