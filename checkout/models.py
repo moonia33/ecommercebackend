@@ -441,13 +441,15 @@ class Order(models.Model):
         else:
             shipping_is_manual = False
             try:
-                shipping_net = get_shipping_net(
+                shipping_unit_net = get_shipping_net(
                     shipping_method=self.shipping_method,
                     country_code=self.country_code,
                     allow_legacy=True,
-                ) * billable_parcels(self)
+                )
+                parcels = billable_parcels(self)
             except ValueError:
-                shipping_net = Decimal("0.00")
+                shipping_unit_net, parcels = Decimal("0.00"), 0
+            shipping_net = shipping_unit_net * parcels
 
         shipping_tax_class = get_shipping_tax_class()
         if shipping_tax_class and shipping_net:
@@ -463,11 +465,11 @@ class Order(models.Model):
             from pricing.currency import convert_eur_net_to_currency
 
             shipping_net = convert_eur_net_to_currency(
-                unit_net_eur=shipping_net,
+                unit_net_eur=shipping_unit_net,
                 currency=currency,
                 vat_rate=vat_rate,
                 apply_rounding=False,
-            )
+            ) * parcels
 
         shipping_money = money_from_net(
             currency=currency,

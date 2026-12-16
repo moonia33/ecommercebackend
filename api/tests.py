@@ -5286,6 +5286,25 @@ class SplitShippingTests(CheckoutProviderConfirmTests):
             [g["shipping"]["net"] for g in out["shipping_groups"]],
             ["5.00", "5.00"])
 
+    def test_preview_split_non_eur_parcels_sum_to_total(self):
+        from datetime import date
+        from api.models import CurrencyRate
+
+        CurrencyRate.objects.update_or_create(currency="PLN", defaults={
+            "ecb_rate": Decimal("4.333000"), "ecb_rate_date": date(2026, 12, 15),
+            "buffer_percent": Decimal("0"), "manual_rate": None,
+            "rounding_mode": CurrencyRate.RoundingMode.EXACT, "is_active": True})
+        self.shop.currency = "PLN"
+        self.shop.save(update_fields=["currency"])
+        out = self._preview(shipping_preference="split").json()
+        self.assertEqual(out["shipping_total"]["currency"], "PLN")
+        groups = [g["shipping"] for g in out["shipping_groups"]]
+        self.assertEqual([g["net"] for g in groups], ["21.67", "21.67"])
+        for key in ("net", "vat", "gross"):
+            self.assertEqual(
+                sum(Decimal(g[key]) for g in groups),
+                Decimal(out["shipping_total"][key]), key)
+
     def test_free_threshold_split_one_free_parcel(self):
         # Prekės: 10 + 20 neto → 36.30 su PVM ≥ 30.
         self.rate.free_over_gross_eur = Decimal("30.00")
