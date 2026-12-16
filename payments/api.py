@@ -55,7 +55,7 @@ def montonio_webhook(request):
             decoded_refund = montonio.decode_refund_token(refund_token)
         except Exception:
             raise HttpError(400, "Invalid token signature")
-        _handle_refund_webhook(decoded_refund)
+        _handle_refund_webhook(decoded_refund, refund_token=refund_token)
         return {"status": "ok"}
 
     try:
@@ -77,6 +77,7 @@ def montonio_webhook(request):
                 payment_status=payment_status,
                 order_uuid=order_uuid,
                 decoded=decoded,
+                order_token=order_token,
             )
             return {"status": "ok", "surcharge_id": int(m.group(2))}
         # Not our reference format — ack to stop retries.
@@ -93,6 +94,13 @@ def montonio_webhook(request):
         )
         if pi is None:
             return {"status": "ok", "ignored": "no_intent"}
+
+        try:
+            decoded = montonio.decode_order_token(
+                order_token, shop_id=pi.order.shop_id
+            )
+        except Exception:
+            raise HttpError(400, "Invalid token signature")
 
         pi.raw_response = {**(pi.raw_response or {}), "last_webhook": decoded}
         if order_uuid and not pi.external_id:
@@ -141,7 +149,7 @@ def montonio_webhook(request):
     return result
 
 
-def _handle_refund_webhook(decoded: dict) -> None:
+def _handle_refund_webhook(decoded: dict, *, refund_token: str = "") -> None:
     """Apply a refundToken webhook to the matching refund surcharge.
 
     Token fields: refundUuid, refundStatus, refundStatusDescription,
@@ -165,10 +173,21 @@ def _handle_refund_webhook(decoded: dict) -> None:
     if s is None:
         # Refund created outside ops (Montonio dashboard) — find the order
         # via the original payment intent and record a resolved row.
-        pi = PaymentIntent.objects.filter(external_id=order_uuid).first()
+        pi = (
+            PaymentIntent.objects.select_related("order")
+            .filter(external_id=order_uuid)
+            .first()
+        )
         if pi is None:
             logger.warning("refund webhook: no order for %s", order_uuid)
             return
+        if refund_token:
+            try:
+                decoded = montonio.decode_refund_token(
+                    refund_token, shop_id=pi.order.shop_id
+                )
+            except Exception:
+                raise HttpError(400, "Invalid token signature")
         try:
             amount = Decimal(str(decoded.get("refundAmount") or 0))
         except Exception:
@@ -195,6 +214,14 @@ def _handle_refund_webhook(decoded: dict) -> None:
         from checkout.customer_emails import on_commit, send_refund_issued
         on_commit(send_refund_issued, s)
         return
+
+    if refund_token:
+        try:
+            decoded = montonio.decode_refund_token(
+                refund_token, shop_id=s.order.shop_id
+            )
+        except Exception:
+            raise HttpError(400, "Invalid token signature")
 
     with transaction.atomic():
         s = Surcharge.objects.select_for_update().get(id=s.id)
@@ -236,17 +263,26 @@ def _handle_refund_webhook(decoded: dict) -> None:
 
 
 def _handle_surcharge_webhook(*, surcharge_id: int, payment_status: str,
-                              order_uuid: str, decoded: dict) -> None:
+                              order_uuid: str, decoded: dict,
+                              order_token: str = "") -> None:
     from checkout.models import Surcharge
 
     with transaction.atomic():
         s = (
             Surcharge.objects.select_for_update()
+            .select_related("order")
             .filter(id=surcharge_id, method=Surcharge.Method.MONTONIO)
             .first()
         )
         if s is None:
             return
+        if order_token:
+            try:
+                decoded = montonio.decode_order_token(
+                    order_token, shop_id=s.order.shop_id
+                )
+            except Exception:
+                raise HttpError(400, "Invalid token signature")
         s.raw_response = {**(s.raw_response or {}), "last_webhook": decoded}
         if order_uuid and not s.external_id:
             s.external_id = order_uuid
