@@ -152,17 +152,17 @@ def shipping_countries(request, language_code: str | None = None):
         .order_by("sort_order", "code")
     )
     if shop is not None:
+        allowed = {
+            (cc or "").strip().upper()
+            for cc in ShopShippingMethodPolicy.objects.filter(shop_id=shop.id, is_active=True)
+            .exclude(country_code="")
+            .values_list("country_code", flat=True)
+        }
+        if allowed:
+            countries = [c for c in countries if (c.code or "").upper() in allowed]
         if is_single_country_shop(shop):
             default_cc = (shop.default_country_code or "LT").strip().upper()
             countries = [c for c in countries if (c.code or "").upper() == default_cc]
-        else:
-            allowed = set(
-                ShopShippingMethodPolicy.objects.filter(shop_id=shop.id, is_active=True)
-                .exclude(country_code="")
-                .values_list("country_code", flat=True)
-            )
-            if allowed:
-                countries = [c for c in countries if (c.code or "").upper() in allowed]
 
     out: list[ShippingCountryOut] = []
     for c in countries:
