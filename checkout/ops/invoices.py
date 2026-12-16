@@ -110,9 +110,9 @@ def ops_list_invoices(request, order_id: int | None = None, shop_code: str = "",
     _ensure_shop_context_if_strict(request)
     _require_ops_user(request)
     qs = Invoice.objects.select_related("order", "credit_of")
-    shop_code_norm = (shop_code or "").strip().lower()
+    shop_code_norm = (shop_code or "").strip()
     if shop_code_norm:
-        qs = qs.filter(shop__code=shop_code_norm)
+        qs = qs.filter(shop__code__iexact=shop_code_norm)
     if order_id:
         qs = qs.filter(order_id=order_id)
     limit = max(1, min(int(limit or 50), 200))
@@ -130,9 +130,9 @@ def _filtered_invoices(
     from django.db.models import Q
 
     qs = Invoice.objects.select_related("order", "credit_of")
-    shop_code_norm = (shop_code or "").strip().lower()
+    shop_code_norm = (shop_code or "").strip()
     if shop_code_norm:
-        qs = qs.filter(shop__code=shop_code_norm)
+        qs = qs.filter(shop__code__iexact=shop_code_norm)
     if invoice_ids:
         qs = qs.filter(id__in=[int(i) for i in invoice_ids])
         return qs

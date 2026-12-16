@@ -291,7 +291,7 @@ class OpsOrderSearchTests(TestCase):
 
     def test_staff_can_manage_orders_and_payments_across_all_shops(self):
         other_shop = Shop.objects.create(
-            code="ifisher",
+            code="iFisherPL",
             name="iFisher PL",
             primary_domain="ifisher.pl",
             is_active=True,
@@ -318,7 +318,7 @@ class OpsOrderSearchTests(TestCase):
         shops_res = self.client.get("/api/v1/ops/shops", HTTP_HOST="ops.local")
         self.assertEqual(shops_res.status_code, 200)
         shop_codes = {s["code"] for s in shops_res.json()}
-        self.assertTrue({"ops", "ifisher"}.issubset(shop_codes))
+        self.assertTrue({"ops", "iFisherPL"}.issubset(shop_codes))
 
         all_res = self.client.get("/api/v1/ops/orders", HTTP_HOST="ops.local")
         self.assertEqual(all_res.status_code, 200)
@@ -328,20 +328,20 @@ class OpsOrderSearchTests(TestCase):
 
         filtered_res = self.client.get(
             "/api/v1/ops/orders",
-            {"shop_code": "ifisher"},
+            {"shop_code": "iFisherPL"},
             HTTP_HOST="ops.local",
         )
         self.assertEqual(filtered_res.status_code, 200)
         self.assertEqual(filtered_res.json()["total_count"], 1)
         self.assertEqual(filtered_res.json()["results"][0]["id"], other_order.id)
-        self.assertEqual(filtered_res.json()["results"][0]["shop"]["code"], "ifisher")
+        self.assertEqual(filtered_res.json()["results"][0]["shop"]["code"], "iFisherPL")
 
         detail_res = self.client.get(
             f"/api/v1/ops/orders/{other_order.id}",
             HTTP_HOST="ops.local",
         )
         self.assertEqual(detail_res.status_code, 200)
-        self.assertEqual(detail_res.json()["shop"]["code"], "ifisher")
+        self.assertEqual(detail_res.json()["shop"]["code"], "iFisherPL")
 
         assign_res = self.client.post(
             f"/api/v1/ops/orders/{other_order.id}/actions/assign",
@@ -361,7 +361,7 @@ class OpsOrderSearchTests(TestCase):
 
         pay_res = self.client.get(
             "/api/v1/ops/payments",
-            {"shop_code": "ifisher"},
+            {"shop_code": "ifisherpl"},
             HTTP_HOST="ops.local",
         )
         self.assertEqual(pay_res.status_code, 200)

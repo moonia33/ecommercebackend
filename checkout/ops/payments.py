@@ -20,9 +20,9 @@ def ops_list_payments(
     offset = (page - 1) * page_size
 
     qs = PaymentIntent.objects.select_related("order")
-    shop_code_norm = (shop_code or "").strip().lower()
+    shop_code_norm = (shop_code or "").strip()
     if shop_code_norm:
-        qs = qs.filter(order__shop__code=shop_code_norm)
+        qs = qs.filter(order__shop__code__iexact=shop_code_norm)
     if status:
         qs = qs.filter(status=status)
     if provider:

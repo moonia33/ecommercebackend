@@ -156,9 +156,9 @@ def ops_list_returns(request, filters: OpsReturnSearchIn = Query(...)):
     _require_ops_user(request)
     qs = ReturnRequest.objects.select_related(
         "order", "shipment", "credit_invoice")
-    shop_code_norm = (filters.shop_code or "").strip().lower()
+    shop_code_norm = (filters.shop_code or "").strip()
     if shop_code_norm:
-        qs = qs.filter(order__shop__code=shop_code_norm)
+        qs = qs.filter(order__shop__code__iexact=shop_code_norm)
     if filters.order_id:
         qs = qs.filter(order_id=filters.order_id)
     if filters.status:

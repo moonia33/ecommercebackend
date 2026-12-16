@@ -19,9 +19,9 @@ def ops_list_shipments(
     offset = (page - 1) * page_size
 
     qs = Order.objects.all()
-    shop_code_norm = (shop_code or "").strip().lower()
+    shop_code_norm = (shop_code or "").strip()
     if shop_code_norm:
-        qs = qs.filter(shop__code=shop_code_norm)
+        qs = qs.filter(shop__code__iexact=shop_code_norm)
 
     if status:
         qs = qs.filter(delivery_status=status)
@@ -68,9 +68,9 @@ def ops_shipment_registry(
     offset = (page - 1) * page_size
 
     qs = Shipment.objects.select_related("order", "pickup_locker")
-    shop_code_norm = (shop_code or "").strip().lower()
+    shop_code_norm = (shop_code or "").strip()
     if shop_code_norm:
-        qs = qs.filter(order__shop__code=shop_code_norm)
+        qs = qs.filter(order__shop__code__iexact=shop_code_norm)
     if tracking.strip():
         qs = qs.filter(tracking_number__icontains=tracking.strip())
     if order_id:

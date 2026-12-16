@@ -1336,9 +1336,9 @@ def _build_order_filter(filters: OpsOrderSearchIn, *, shop_id: int | None = None
     order_q = Q()
     line_q = _build_line_filter(filters)
 
-    shop_code = (filters.shop_code or "").strip().lower()
+    shop_code = (filters.shop_code or "").strip()
     if shop_code:
-        order_q &= Q(shop__code=shop_code)
+        order_q &= Q(shop__code__iexact=shop_code)
 
     status = (filters.status or "").strip()
     if status:
