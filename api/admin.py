@@ -5,7 +5,7 @@ from django.contrib import admin
 
 from api.admin_i18n import apply_language_code_choices
 
-from .models import CurrencyRate, Shop, ShopConfig, ShopEmailConfig, ShopLanguage
+from .models import CurrencyRate, Shop, ShopConfig, ShopEmailConfig, ShopLanguage, ShopPlunkConfig
 
 
 class ShopConfigInline(admin.StackedInline):
@@ -16,6 +16,12 @@ class ShopConfigInline(admin.StackedInline):
 
 class ShopEmailConfigInline(admin.StackedInline):
     model = ShopEmailConfig
+    extra = 0
+    max_num = 1
+
+
+class ShopPlunkConfigInline(admin.StackedInline):
+    model = ShopPlunkConfig
     extra = 0
     max_num = 1
 
@@ -55,7 +61,7 @@ class ShopAdmin(admin.ModelAdmin):
     list_filter = ("is_active", "default_country_code", "currency")
     search_fields = ("code", "name", "primary_domain", "additional_domains")
     ordering = ("code",)
-    inlines = (ShopLanguageInline, ShopConfigInline, ShopEmailConfigInline)
+    inlines = (ShopLanguageInline, ShopConfigInline, ShopEmailConfigInline, ShopPlunkConfigInline)
 
     fieldsets = (
         ("Identity", {"fields": ("code", "name", "is_active")}),
@@ -122,3 +128,12 @@ class CurrencyRateAdmin(admin.ModelAdmin):
     def effective_rate_display(self, obj: CurrencyRate) -> str:
         r = obj.effective_rate()
         return f"{r:.6f}" if r is not None else "—"
+
+
+@admin.register(ShopPlunkConfig)
+class ShopPlunkConfigAdmin(admin.ModelAdmin):
+    list_display = ("shop", "is_active", "api_url", "double_optin", "updated_at")
+    list_filter = ("is_active", "double_optin")
+    search_fields = ("shop__code", "shop__name")
+    autocomplete_fields = ("shop",)
+    readonly_fields = ("created_at", "updated_at")

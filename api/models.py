@@ -346,6 +346,30 @@ class CurrencyRate(models.Model):
         return res
 
 
+class ShopPlunkConfig(models.Model):
+    """Parduotuvės Plunk projektas: kiekviena parduotuvė (kalba/domenas) – atskiras projektas."""
+
+    shop = models.OneToOneField(Shop, on_delete=models.CASCADE, related_name="plunk_config")
+
+    is_active = models.BooleanField(default=True, help_text="Išjungus įvykiai šiai parduotuvei nesiunčiami.")
+    api_url = models.CharField(max_length=255, blank=True, default="",
+                               help_text="Tuščias – PLUNK_API_URL.")
+    public_key = models.CharField(max_length=255, blank=True, default="", help_text="pk_…")
+    secret_key = models.CharField(max_length=255, blank=True, default="",
+                                  help_text="sk_…; tik DOI apsaugai.")
+    double_optin = models.BooleanField(default=False)
+    consent_source = models.CharField(max_length=64, blank=True, default="website_signup")
+
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["shop__code"]
+
+    def __str__(self) -> str:
+        return f"{self.shop.code} plunk"
+
+
 def get_default_shop() -> Shop | None:
     s = Shop.objects.filter(is_active=True, code="default").first()
     if s is not None:

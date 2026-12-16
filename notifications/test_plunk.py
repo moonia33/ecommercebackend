@@ -5,6 +5,8 @@ from unittest.mock import patch
 from django.contrib.auth import get_user_model
 from django.test import Client, TestCase, override_settings
 
+from api.models import Shop, ShopPlunkConfig
+
 from checkout.models import Order, PaymentIntent
 from checkout.order_state import mark_order_cancelled, mark_order_paid
 from notifications import plunk
@@ -181,3 +183,50 @@ class PlunkEventTests(TestCase):
         Order.objects.filter(pk=o.pk).update(user=other)
         ev = PlunkEvent.objects.get()
         self.assertEqual(plunk._body(ev)["data"], {"orderId": o.id})
+
+    def _shop_with_project(self, **kw):
+        shop = Shop.objects.create(code="ifisher_pl", name="iFisher", primary_domain="ifisher.test",
+                                   default_language_code="pl")
+        ShopPlunkConfig.objects.create(shop=shop, public_key="pk_pl", **kw)
+        return shop
+
+    def test_shop_project_gets_its_events(self):
+        shop = self._shop_with_project(api_url="https://plunk-pl.test")
+        self.assertTrue(plunk.enqueue("cart.updated", "a@example.com", {"x": 1}, shop=shop))
+        plunk.enqueue("cart.updated", "b@example.com", {"x": 2})
+        with patch.object(plunk, "_request", return_value=_resp(202)) as req:
+            self.assertEqual(plunk.flush(), 2)
+        (pl_args, _), (env_args, _) = req.call_args_list
+        self.assertEqual(pl_args[1:], ("https://plunk-pl.test/v1/track", "pk_pl"))
+        self.assertEqual(env_args[1:], ("https://plunk.test/v1/track", "pk_test"))
+
+    @override_settings(PLUNK_PUBLIC_KEY="")
+    def test_shop_project_without_env(self):
+        shop = self._shop_with_project(double_optin=True, consent_source="ifisher_popup")
+        self.assertFalse(plunk.enqueue("cart.updated", "a@example.com", {}))
+        self.assertTrue(plunk.newsletter_signup("doi@example.com", shop=shop))
+        ev = PlunkEvent.objects.get()
+        self.assertEqual((ev.event, ev.shop_id, ev.data["consentSource"]),
+                         ("newsletter.signup_requested", shop.id, "ifisher_popup"))
+        with patch.object(plunk, "_request", return_value=_resp(202)) as req:
+            self.assertEqual(plunk.flush(), 1)
+        self.assertEqual(req.call_args[0][1:], ("https://plunk.test/v1/track", "pk_pl"))
+
+    def test_inactive_shop_project_disables_shop(self):
+        shop = self._shop_with_project(is_active=False)
+        self.assertFalse(plunk.enqueue("cart.updated", "a@example.com", {}, shop=shop))
+        self.assertTrue(plunk.enqueue("cart.updated", "a@example.com", {}))
+
+    def test_order_event_routed_by_order_shop(self):
+        shop = self._shop_with_project()
+        o = self._order(shop=shop)
+        with self.captureOnCommitCallbacks(execute=True):
+            plunk.emit_order(o.id, "paid")
+        self.assertEqual(PlunkEvent.objects.get().shop_id, shop.id)
+        ShopPlunkConfig.objects.filter(shop=shop).update(is_active=False)
+        with patch.object(plunk, "_request") as req:
+            plunk.flush()
+            req.assert_not_called()
+        ev = PlunkEvent.objects.get()
+        self.assertEqual((ev.status, ev.last_error),
+                         (PlunkEvent.Status.FAILED, "Plunk nesukonfigūruotas šiai parduotuvei"))

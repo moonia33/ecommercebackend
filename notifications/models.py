@@ -96,6 +96,7 @@ class PlunkEvent(models.Model):
         FAILED = "failed", "Nepavyko"
 
     uuid = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
+    shop = models.ForeignKey("api.Shop", null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
     event = models.CharField(max_length=80)
     email = models.EmailField()
     subscribed = models.BooleanField(null=True, blank=True)
