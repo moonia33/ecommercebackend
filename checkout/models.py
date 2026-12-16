@@ -461,21 +461,25 @@ class Order(models.Model):
         if self.reverse_charge:
             vat_rate = Decimal("0")
 
-        if not shipping_is_manual and shipping_net and currency != "EUR":
-            from pricing.currency import convert_eur_net_to_currency
+        shipping_qty = 1
+        if not shipping_is_manual and shipping_net:
+            # Kiekviena siunta skaičiuojama atskirai – suma lygi siuntų grupių kainoms.
+            shipping_net, shipping_qty = shipping_unit_net, parcels
+            if currency != "EUR":
+                from pricing.currency import convert_eur_net_to_currency
 
-            shipping_net = convert_eur_net_to_currency(
-                unit_net_eur=shipping_unit_net,
-                currency=currency,
-                vat_rate=vat_rate,
-                apply_rounding=False,
-            ) * parcels
+                shipping_net = convert_eur_net_to_currency(
+                    unit_net_eur=shipping_unit_net,
+                    currency=currency,
+                    vat_rate=vat_rate,
+                    apply_rounding=False,
+                )
 
         shipping_money = money_from_net(
             currency=currency,
             unit_net=shipping_net,
             vat_rate=vat_rate,
-            qty=1,
+            qty=shipping_qty,
         )
         self.shipping_net = shipping_money.net
         self.shipping_vat = shipping_money.vat

@@ -5305,6 +5305,33 @@ class SplitShippingTests(CheckoutProviderConfirmTests):
                 sum(Decimal(g[key]) for g in groups),
                 Decimal(out["shipping_total"][key]), key)
 
+    def test_split_parcel_vat_sums_to_total(self):
+        self.rate.net_eur = Decimal("5.02")
+        self.rate.save()
+        out = self._preview(shipping_preference="split").json()
+        groups = [g["shipping"] for g in out["shipping_groups"]]
+        for key in ("net", "vat", "gross"):
+            self.assertEqual(
+                sum(Decimal(g[key]) for g in groups),
+                Decimal(out["shipping_total"][key]), key)
+
+    def test_free_shipping_coupon_needs_no_rate_with_fixed_prices(self):
+        from api.models import CurrencyRate
+        from catalog.models import VariantShopPrice
+        from promotions.models import Coupon
+
+        CurrencyRate.objects.filter(currency="PLN").delete()
+        self.shop.currency = "PLN"
+        self.shop.save(update_fields=["currency"])
+        for variant in (self.local_item.variant, self.remote_variant):
+            VariantShopPrice.objects.create(
+                shop=self.shop, variant=variant, net_amount=Decimal("40.00"),
+                source=VariantShopPrice.Source.MANUAL)
+        Coupon.objects.create(code="ship0", free_shipping=True, is_active=True)
+        res = self._preview(shipping_preference="split", coupon_code="ship0")
+        self.assertEqual(res.status_code, 200, res.content[:400])
+        self.assertEqual(res.json()["shipping_total"]["net"], "0.00")
+
     def test_free_threshold_split_one_free_parcel(self):
         # Prekės: 10 + 20 neto → 36.30 su PVM ≥ 30.
         self.rate.free_over_gross_eur = Decimal("30.00")

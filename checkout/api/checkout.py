@@ -398,10 +398,10 @@ def checkout_preview(request, payload: CheckoutPreviewIn):
         currency=shop_currency,
         vat_rate=shipping_vat_rate,
         apply_rounding=False,
-    )
-    shipping_net_cur = unit_shipping_net_cur * parcels
+    ) if parcels else Decimal("0.00")
     shipping_money = money_from_net(
-        currency=shop_currency, unit_net=shipping_net_cur, vat_rate=shipping_vat_rate, qty=1)
+        currency=shop_currency, unit_net=unit_shipping_net_cur,
+        vat_rate=shipping_vat_rate, qty=max(parcels, 1))
 
     shipments_count = 0 if is_digital else (
         len(groups) if shipping_preference == PREF_SPLIT else min(1, len(groups)))
