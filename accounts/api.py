@@ -616,6 +616,28 @@ def list_addresses(request):
     return [_serialize_address(a) for a in qs]
 
 
+def _validate_postal_code(country_code: str, postal_code: str) -> str:
+    import re
+
+    pc = (postal_code or "").strip()
+    cc = (country_code or "").strip().upper()
+    if cc == "PL":
+        if re.fullmatch(r"\d{5}", pc):
+            return f"{pc[:2]}-{pc[2:]}"
+        if not re.fullmatch(r"\d{2}-\d{3}", pc):
+            raise HttpError(400, "Invalid PL postal code (expected XX-XXX, e.g. 00-001)")
+        return pc
+    if cc == "LT":
+        if not re.fullmatch(r"(?:LT[-\s]?)?\d{5}", pc, flags=re.IGNORECASE):
+            raise HttpError(400, "Invalid LT postal code (expected LT-XXXXX or XXXXX)")
+        return pc
+    if cc == "LV":
+        if not re.fullmatch(r"(?:LV[-\s]?)?\d{4}", pc, flags=re.IGNORECASE):
+            raise HttpError(400, "Invalid LV postal code (expected LV-XXXX or XXXX)")
+        return pc
+    return pc
+
+
 @router.post("/addresses", response=AddressOut, auth=auth)
 def create_address(request, payload: AddressCreateIn):
     from api.shop_context import get_request_country_code
@@ -625,6 +647,7 @@ def create_address(request, payload: AddressCreateIn):
     country_code = get_request_country_code(request, payload.country_code)
     if len(country_code) != 2:
         raise HttpError(400, "Invalid country_code")
+    postal_code = _validate_postal_code(country_code, payload.postal_code)
 
     with transaction.atomic():
         if payload.is_default_shipping:
@@ -645,7 +668,7 @@ def create_address(request, payload: AddressCreateIn):
             company_vat_no=(payload.company_vat_no or "").strip(),
             line1=(payload.line1 or "").strip(),
             city=(payload.city or "").strip(),
-            postal_code=(payload.postal_code or "").strip(),
+            postal_code=postal_code,
             country_code=country_code,
             phone=(payload.phone or "").strip(),
             is_default_shipping=bool(payload.is_default_shipping),
@@ -693,13 +716,14 @@ def update_address(request, address_id: int, payload: AddressUpdateIn):
             addr.line1 = (payload.line1 or "").strip()
         if payload.city is not None:
             addr.city = (payload.city or "").strip()
-        if payload.postal_code is not None:
-            addr.postal_code = (payload.postal_code or "").strip()
         if payload.country_code is not None:
             cc = (payload.country_code or "").strip().upper()
             if len(cc) != 2:
                 raise HttpError(400, "Invalid country_code")
             addr.country_code = cc
+        if payload.postal_code is not None or payload.country_code is not None:
+            raw_pc = payload.postal_code if payload.postal_code is not None else addr.postal_code
+            addr.postal_code = _validate_postal_code(addr.country_code, raw_pc)
         if payload.phone is not None:
             addr.phone = (payload.phone or "").strip()
 

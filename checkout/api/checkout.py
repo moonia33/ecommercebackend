@@ -194,9 +194,18 @@ def checkout_preview(request, payload: CheckoutPreviewIn):
 
     coupon_code = (getattr(payload, "coupon_code", None) or "").strip().lower() or None
 
-    from api.shop_context import get_request_country_code
+    from api.shop_context import get_request_country_code, get_request_shop, is_single_country_shop
 
     country_code = _country_code_from_address(addr, default=get_request_country_code(request))
+    if not is_digital:
+        shop_obj = get_request_shop(request)
+        if is_single_country_shop(shop_obj):
+            default_cc = (shop_obj.default_country_code or "LT").strip().upper()
+            if country_code != default_cc:
+                raise HttpError(
+                    400,
+                    f"Shipping address country ({country_code}) is not supported in this shop (only {default_cc}).",
+                )
 
     if is_digital:
         pickup_point_id = None
