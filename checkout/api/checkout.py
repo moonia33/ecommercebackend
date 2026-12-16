@@ -486,7 +486,8 @@ def checkout_confirm(request, payload: CheckoutConfirmIn):
     )
     if provider == PaymentIntent.Provider.MONTONIO:
         from payments import montonio as montonio_svc
-        if not montonio_svc.is_configured():
+        shop_id = _request_shop_id(request) or getattr(cart, "shop_id", None)
+        if not montonio_svc.is_configured(shop_id=shop_id):
             raise HttpError(400, "Payment method not available")
         _montonio_methods = {
             "paymentInitiation", "cardPayments", "applePay", "googlePay",
