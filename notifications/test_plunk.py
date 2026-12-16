@@ -237,3 +237,8 @@ class PlunkEventTests(TestCase):
         plunk.newsletter_signup("two@example.com", shop=shop)
         self.assertEqual(sorted(PlunkEvent.objects.values_list("shop_id", flat=True), key=str),
                          sorted([None, shop.id], key=str))
+
+    def test_long_email_signup_fits_collapse_key(self):
+        email = "a" * 64 + "@" + "b" * 60 + ".example.com"
+        self.assertTrue(plunk.newsletter_signup(email))
+        self.assertLessEqual(len(PlunkEvent.objects.get().collapse_key), 120)

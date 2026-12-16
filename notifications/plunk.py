@@ -8,6 +8,7 @@ parduotuvėms. Nepersistentiniai objektai (`cart`, `order`) siunčiami kaip
 """
 from __future__ import annotations
 
+import hashlib
 import logging
 from dataclasses import dataclass
 from datetime import timedelta, timezone as dt_timezone
@@ -145,6 +146,11 @@ def on_commit(fn, *args, **kwargs) -> None:
 
 # --- Naujienlaiškis ir paskyra ---------------------------------------------
 
+def _signup_key(email: str, shop=None) -> str:
+    digest = hashlib.sha1(email.strip().lower().encode()).hexdigest()
+    return f"signup:{getattr(shop, 'pk', '') or ''}:{digest}"
+
+
 def newsletter_signup(email: str, *, user=None, lang: str = "", shop=None, ip: str = "",
                       referer: str = "") -> bool:
     cfg = config(shop)
@@ -159,7 +165,7 @@ def newsletter_signup(email: str, *, user=None, lang: str = "", shop=None, ip: s
     if referer:
         data["consentReferer"] = referer[:500]
     return enqueue("newsletter.signup_requested" if doi else "newsletter.subscribed", email, data,
-                   subscribed=not doi, collapse_key=f"signup:{getattr(shop, 'pk', '') or ''}:{email.strip().lower()}",
+                   subscribed=not doi, collapse_key=_signup_key(email, shop),
                    shop=shop)
 
 
