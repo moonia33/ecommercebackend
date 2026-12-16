@@ -49,9 +49,14 @@ def _norm_email(raw: str) -> str:
     return email
 
 
-def _subscribe(email: str, *, user=None, source: str = "") -> NewsletterSubscriber:
+def _shop(request):
+    return getattr(request, "shop", None)
+
+
+def _subscribe(email: str, shop, *, user=None, source: str = "") -> NewsletterSubscriber:
     sub, _ = NewsletterSubscriber.objects.get_or_create(
         email=email,
+        shop=shop,
         defaults={"user": user, "source": source[:60]},
     )
     changed = False
@@ -67,8 +72,8 @@ def _subscribe(email: str, *, user=None, source: str = "") -> NewsletterSubscrib
     return sub
 
 
-def _unsubscribe(email: str) -> bool:
-    sub = NewsletterSubscriber.objects.filter(email=email).first()
+def _unsubscribe(email: str, shop) -> bool:
+    sub = NewsletterSubscriber.objects.filter(email=email, shop=shop).first()
     if sub is not None and sub.is_active:
         sub.is_active = False
         sub.unsubscribed_at = timezone.now()
@@ -81,20 +86,20 @@ def _plunk_signup(request, email: str, user) -> None:
     from legal.services import client_ip
 
     plunk.on_commit(plunk.newsletter_signup, email, user=user,
-                    lang=get_request_language_code(request), shop=getattr(request, "shop", None),
+                    lang=get_request_language_code(request), shop=_shop(request),
                     ip=client_ip(request) or "", referer=request.META.get("HTTP_REFERER", ""))
 
 
 def _plunk_unsubscribe(request, email: str) -> None:
     plunk.on_commit(plunk.newsletter_unsubscribed, email,
-                    lang=get_request_language_code(request), shop=getattr(request, "shop", None))
+                    lang=get_request_language_code(request), shop=_shop(request))
 
 
 @router.post("/subscribe", response=StatusOut)
 def subscribe(request, payload: SubscribeIn):
     email = _norm_email(payload.email)
     user = getattr(request, "auth", None) or _optional_user(request)
-    sub = _subscribe(email, user=user, source=payload.source)
+    sub = _subscribe(email, _shop(request), user=user, source=payload.source)
     _plunk_signup(request, email, user)
     return {"subscribed": True, "email": sub.email}
 
@@ -102,9 +107,9 @@ def subscribe(request, payload: SubscribeIn):
 @router.post("/unsubscribe", response=StatusOut)
 def unsubscribe(request, payload: SubscribeIn):
     email = _norm_email(payload.email)
-    # Viešas endpoint'as be autentifikacijos: į Plunk (bendras su PrestaShop
-    # sąrašas) perduodama tik šioje parduotuvėje prenumeravusio adreso atsisakymas.
-    if _unsubscribe(email):
+    # Viešas endpoint'as be autentifikacijos: į parduotuvės Plunk projektą
+    # perduodamas tik šioje parduotuvėje prenumeravusio adreso atsisakymas.
+    if _unsubscribe(email, _shop(request)):
         _plunk_unsubscribe(request, email)
     return {"subscribed": False, "email": email}
 
@@ -130,7 +135,8 @@ def _optional_user(request):
 
 @router.get("/status", response=StatusOut, auth=_auth)
 def status(request):
-    sub = NewsletterSubscriber.objects.filter(email=request.auth.email.lower()).first()
+    sub = NewsletterSubscriber.objects.filter(
+        email=request.auth.email.lower(), shop=_shop(request)).first()
     return {"subscribed": bool(sub and sub.is_active), "email": request.auth.email}
 
 
@@ -138,9 +144,9 @@ def status(request):
 def preference(request, payload: PreferenceIn):
     email = request.auth.email.strip().lower()
     if payload.subscribed:
-        _subscribe(email, user=request.auth, source="account")
+        _subscribe(email, _shop(request), user=request.auth, source="account")
         _plunk_signup(request, email, request.auth)
         return {"subscribed": True, "email": email}
-    _unsubscribe(email)
+    _unsubscribe(email, _shop(request))
     _plunk_unsubscribe(request, email)
     return {"subscribed": False, "email": email}

@@ -3369,6 +3369,23 @@ class NewsletterTests(TestCase):
         self.user = User.objects.create_user(
             email="nl@example.com", password="x")
 
+    def test_subscription_is_per_shop(self):
+        from api.models import Shop
+        from notifications.models import NewsletterSubscriber
+        Shop.objects.create(code="nl_main", name="Main", primary_domain="ops.local")
+        other = Shop.objects.create(code="nl_other", name="Other", primary_domain="other.local")
+        for host in ("ops.local", "other.local"):
+            self.client.post("/api/v1/newsletter/subscribe", data={"email": "two@example.com"},
+                             content_type="application/json", HTTP_HOST=host)
+        self.assertEqual(NewsletterSubscriber.objects.filter(email="two@example.com").count(), 2)
+
+        self.client.post("/api/v1/newsletter/unsubscribe", data={"email": "two@example.com"},
+                         content_type="application/json", HTTP_HOST="ops.local")
+        self.client.post("/api/v1/newsletter/unsubscribe", data={"email": "two@example.com"},
+                         content_type="application/json", HTTP_HOST="other.local")
+        self.assertFalse(NewsletterSubscriber.objects.filter(email="two@example.com", is_active=True).exists())
+        self.assertFalse(NewsletterSubscriber.objects.get(email="two@example.com", shop=other).is_active)
+
     def test_subscribe_status_toggle(self):
         res = self.client.post(
             "/api/v1/newsletter/subscribe",

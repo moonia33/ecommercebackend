@@ -8,12 +8,16 @@ from django.utils import timezone
 class NewsletterSubscriber(models.Model):
     """Newsletter subscription — guest email or linked user.
 
-    Single row per email (case-insensitive via lowercasing at write).
+    Single row per email and shop (case-insensitive via lowercasing at write):
+    each shop has its own list and Plunk project.
     `unsubscribed_at` set = opted out; row kept as suppression record so
     a re-import/re-subscribe can reactivate knowingly.
     """
 
-    email = models.EmailField(unique=True)
+    email = models.EmailField()
+    shop = models.ForeignKey(
+        "api.Shop", null=True, blank=True, on_delete=models.CASCADE,
+        related_name="newsletter_subscribers")
     user = models.ForeignKey(
         settings.AUTH_USER_MODEL, null=True, blank=True,
         on_delete=models.SET_NULL, related_name="newsletter_subscriptions")
@@ -26,6 +30,11 @@ class NewsletterSubscriber(models.Model):
 
     class Meta:
         ordering = ["-created_at"]
+        constraints = [
+            models.UniqueConstraint(fields=["shop", "email"], name="newsletter_shop_email_uniq"),
+            models.UniqueConstraint(fields=["email"], condition=models.Q(shop__isnull=True),
+                                    name="newsletter_email_no_shop_uniq"),
+        ]
 
     def __str__(self):
         return f"{self.email} ({'on' if self.is_active else 'off'})"
