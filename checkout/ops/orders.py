@@ -1245,6 +1245,11 @@ def ops_merge_orders(request, payload: OpsOrderMergeIn):
                 continue
             if src.status in {Order.Status.CANCELLED}:
                 raise HttpError(409, f"Order {oid} cannot be merged (status={src.status})")
+            if (src.currency or "EUR").upper() != (primary.currency or "EUR").upper():
+                raise HttpError(
+                    409,
+                    f"Order {oid} currency ({src.currency}) does not match primary order currency ({primary.currency})",
+                )
 
             src.lines.update(order=primary)
             src.fulfillment_parts.update(order=primary)
