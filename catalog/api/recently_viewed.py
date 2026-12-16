@@ -35,12 +35,14 @@ from ..services.image_out import image_out
 @router.get("/recently-viewed", response=list[ProductListOut])
 def recently_viewed(
     request,
-    country_code: str = "LT",
+    country_code: str | None = None,
     channel: str = "normal",
     limit: int | None = None,
 ):
+    from api.shop_context import get_request_country_code
+
     country_code, channel = _validate_country_and_channel(
-        country_code=country_code, channel=channel
+        country_code=get_request_country_code(request, country_code), channel=channel
     )
 
     try:

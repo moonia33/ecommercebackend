@@ -4,9 +4,11 @@ from .shared import *
 
 
 @router.get("/cart", response=CartOut)
-def get_cart(request, country_code: str = "LT", channel: str = "normal"):
+def get_cart(request, country_code: str | None = None, channel: str = "normal"):
+    from api.shop_context import get_request_country_code
+
     _ensure_shop_context_if_strict(request)
-    country_code = (country_code or "").strip().upper()
+    country_code = get_request_country_code(request, country_code)
     if len(country_code) != 2:
         raise HttpError(400, "Invalid country_code")
 
@@ -81,8 +83,11 @@ def _cart_with_plunk(request, country_code: str):
 
 
 @router.post("/cart/items", response=CartOut)
-def add_cart_item(request, payload: CartItemAddIn, country_code: str = "LT"):
+def add_cart_item(request, payload: CartItemAddIn, country_code: str | None = None):
+    from api.shop_context import get_request_country_code
+
     _ensure_shop_context_if_strict(request)
+    country_code = get_request_country_code(request, country_code)
     qty = int(payload.qty or 0)
     if qty <= 0:
         raise HttpError(400, "qty must be positive")
@@ -228,8 +233,11 @@ def add_cart_item(request, payload: CartItemAddIn, country_code: str = "LT"):
 
 
 @router.patch("/cart/items/{item_id}", response=CartOut)
-def update_cart_item(request, item_id: int, payload: CartItemUpdateIn, country_code: str = "LT"):
+def update_cart_item(request, item_id: int, payload: CartItemUpdateIn, country_code: str | None = None):
+    from api.shop_context import get_request_country_code
+
     _ensure_shop_context_if_strict(request)
+    country_code = get_request_country_code(request, country_code)
     qty = int(payload.qty or 0)
 
     cart = _get_cart_for_request(request, create=False)
@@ -300,8 +308,11 @@ def update_cart_item(request, item_id: int, payload: CartItemUpdateIn, country_c
 
 
 @router.delete("/cart/items/{item_id}", response=CartOut)
-def delete_cart_item(request, item_id: int, country_code: str = "LT"):
+def delete_cart_item(request, item_id: int, country_code: str | None = None):
+    from api.shop_context import get_request_country_code
+
     _ensure_shop_context_if_strict(request)
+    country_code = get_request_country_code(request, country_code)
     cart = _get_cart_for_request(request, create=False)
     if cart is None:
         raise HttpError(404, "Cart item not found")

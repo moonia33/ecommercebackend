@@ -4,7 +4,7 @@ from django.core.cache import cache
 from ninja import Router, Schema
 
 from .models import Shop, ShopConfig
-from .shop_context import get_request_shop
+from .shop_context import get_request_shop, is_single_country_shop
 
 router = Router(tags=["shop"])
 
@@ -32,6 +32,10 @@ class ShopConfigOut(Schema):
     ga4_measurement_id: str = ""
     meta_pixel_id: str = ""
     cookie_consent_version: int = 1
+    default_country_code: str = "LT"
+    default_language_code: str = "lt"
+    currency: str = "EUR"
+    allow_country_selection: bool = False
     # Kalbų perjungiklis: viena kalba = vienas aktyvus shop su savo domenu.
     locales: list[ShopLocaleOut] = []
 
@@ -68,7 +72,15 @@ def shop_config(request):
 
     out: dict = {}
     if shop is not None:
-        out = {"code": shop.code, "name": shop.name, "locales": shop_locales(shop)}
+        out = {
+            "code": shop.code,
+            "name": shop.name,
+            "default_country_code": (shop.default_country_code or "LT").strip().upper(),
+            "default_language_code": (shop.default_language_code or "lt").strip().lower(),
+            "currency": (shop.currency or "EUR").strip().upper(),
+            "allow_country_selection": not is_single_country_shop(shop),
+            "locales": shop_locales(shop),
+        }
         cfg = ShopConfig.objects.filter(shop=shop).first()
         if cfg is not None:
             out.update(

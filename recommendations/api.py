@@ -6,7 +6,7 @@ from ninja.errors import HttpError
 from analytics.models import RecentlyViewedProduct
 from analytics.services import _get_visitor_id_from_request
 from api.i18n import get_request_language_code
-from api.shop_context import get_request_shop, shop_context_enabled, shop_context_strict
+from api.shop_context import get_request_country_code, get_request_shop, shop_context_enabled, shop_context_strict
 from catalog.api.shared import _validate_country_and_channel
 from catalog.api_schemas import ProductListOut
 from catalog.models import Product
@@ -52,7 +52,7 @@ def _serialize_ids(request, ids, *, shop_id, country_code, channel):
 
 def _parse_args(request, kind, country_code, channel, limit):
     country_code, channel = _validate_country_and_channel(
-        country_code=country_code, channel=channel
+        country_code=get_request_country_code(request, country_code), channel=channel
     )
     kind = _validate_kind(kind)
     limit = max(1, min(int(limit), 24))
@@ -71,7 +71,7 @@ def product_recommendations(
     request,
     slug: str,
     kind: str = "cross_sell",
-    country_code: str = "LT",
+    country_code: str | None = None,
     channel: str = "normal",
     limit: int = 12,
 ):
@@ -132,7 +132,7 @@ def product_recommendations(
 def cart_recommendations(
     request,
     kind: str = "cross_sell",
-    country_code: str = "LT",
+    country_code: str | None = None,
     channel: str = "normal",
     limit: int = 12,
 ):
@@ -182,7 +182,7 @@ def cart_recommendations(
 def for_you_recommendations(
     request,
     kind: str = "cross_sell",
-    country_code: str = "LT",
+    country_code: str | None = None,
     channel: str = "normal",
     limit: int = 12,
 ):
@@ -245,7 +245,7 @@ def post_purchase_recommendations(
     request,
     order_id: int,
     kind: str = "accessory",
-    country_code: str = "LT",
+    country_code: str | None = None,
     channel: str = "normal",
     limit: int = 8,
 ):

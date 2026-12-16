@@ -4,7 +4,13 @@ from ninja import Router
 from ninja.errors import HttpError
 
 from api.i18n import get_request_language_code, translation_fallback_chain
-from api.shop_context import get_request_shop, shop_context_enabled, shop_context_strict
+from api.shop_context import (
+    get_request_country_code,
+    get_request_shop,
+    is_single_country_shop,
+    shop_context_enabled,
+    shop_context_strict,
+)
 
 from .models import ShippingCountry, ShippingCountryTranslation, ShopShippingMethodPolicy
 from .schemas import ShippingCountryOut, ShippingMethodPublicOut, ShippingMoneyOut
@@ -33,7 +39,7 @@ def _pick_best_translation(*, country_id: int, language_code: str, shop=None) ->
 
 
 @router.get("/methods", response=list[ShippingMethodPublicOut])
-def shipping_methods_public(request, country_code: str = "LT"):
+def shipping_methods_public(request, country_code: str | None = None):
     """PDP pristatymo blokas: aktyvūs metodai su brutto kainomis per country.
 
     Tas pats rates/policy/vat skaičiavimas kaip checkout
@@ -52,7 +58,7 @@ def shipping_methods_public(request, country_code: str = "LT"):
     if shop_context_enabled() and shop_context_strict() and shop is None:
         raise HttpError(404, "Shop not resolved for host")
 
-    country_code = (country_code or "").strip().upper()
+    country_code = get_request_country_code(request, country_code)
     if len(country_code) != 2:
         raise HttpError(400, "Invalid country_code")
 
@@ -146,13 +152,17 @@ def shipping_countries(request, language_code: str | None = None):
         .order_by("sort_order", "code")
     )
     if shop is not None:
-        allowed = set(
-            ShopShippingMethodPolicy.objects.filter(shop_id=shop.id, is_active=True)
+        allowed = {
+            (cc or "").strip().upper()
+            for cc in ShopShippingMethodPolicy.objects.filter(shop_id=shop.id, is_active=True)
             .exclude(country_code="")
             .values_list("country_code", flat=True)
-        )
+        }
         if allowed:
             countries = [c for c in countries if (c.code or "").upper() in allowed]
+        if is_single_country_shop(shop):
+            default_cc = (shop.default_country_code or "LT").strip().upper()
+            countries = [c for c in countries if (c.code or "").upper() == default_cc]
 
     out: list[ShippingCountryOut] = []
     for c in countries:

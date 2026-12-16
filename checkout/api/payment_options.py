@@ -33,11 +33,13 @@ def checkout_consents(request):
 
 
 @router.get("/payment-methods", response=list[PaymentMethodOut], auth=_auth)
-def payment_methods(request, country_code: str = "LT",
+def payment_methods(request, country_code: str | None = None,
                     shipping_method: str = ""):
+    from api.shop_context import get_request_country_code
+
     _ensure_shop_context_if_strict(request)
     _require_user(request)
-    country_code = (country_code or "").strip().upper() or "LT"
+    country_code = get_request_country_code(request, country_code)
     shipping_method = (shipping_method or "").strip()
     try:
         from payments.models import PaymentMethod
@@ -128,12 +130,14 @@ def payment_methods(request, country_code: str = "LT",
 
 
 @router.get("/payment-options", response=list[PaymentOptionOut], auth=_auth)
-def payment_options(request, country_code: str = "LT",
+def payment_options(request, country_code: str | None = None,
                     shipping_method: str = ""):
+    from api.shop_context import get_request_country_code
+
     _ensure_shop_context_if_strict(request)
     _require_user(request)
     shop_id = _request_shop_id(request)
-    country_code = (country_code or "").strip().upper() or "LT"
+    country_code = get_request_country_code(request, country_code)
 
     # 1) Base payment methods from DB (or fallback)
     base = payment_methods(request, country_code=country_code,
@@ -329,10 +333,12 @@ def _inbank_options(pay_method) -> list[PaymentOptionOut]:
 
 
 @router.get("/shipping-methods", response=list[ShippingMethodOut], auth=_auth)
-def shipping_methods(request, country_code: str = "LT"):
+def shipping_methods(request, country_code: str | None = None):
+    from api.shop_context import get_request_country_code
+
     _ensure_shop_context_if_strict(request)
     _require_user(request)
-    country_code = (country_code or "").strip().upper()
+    country_code = get_request_country_code(request, country_code)
     if len(country_code) != 2:
         raise HttpError(400, "Invalid country_code")
 

@@ -284,3 +284,103 @@ class CurrencyConversionTests(TestCase):
         self.assertLess(rows[0]["price"]["net"], Decimal("60.00"))
         self.assertIsNotNone(rows[0]["price_to"])
         self.assertEqual(rows[0]["price_to"]["net"], Decimal("120.00"))
+
+    def test_shop_default_country_code_and_single_country_shipping(self):
+        from shipping.models import ShippingCountry
+
+        ShippingCountry.objects.get_or_create(code="LT", defaults={"is_active": True})
+        ShippingCountry.objects.get_or_create(code="PL", defaults={"is_active": True})
+        ShippingCountry.objects.get_or_create(code="DE", defaults={"is_active": True})
+        TaxRate.objects.create(
+            tax_class=self.tax_std,
+            country_code="DE",
+            rate=Decimal("0.19"),
+            valid_from=date(2020, 1, 1),
+            is_active=True,
+        )
+        en_shop = Shop.objects.create(
+            code="test_en",
+            name="iFisher EU",
+            primary_domain="eu-test.local",
+            default_language_code="en",
+            default_country_code="LT",
+            currency="EUR",
+            is_active=True,
+        )
+        with self.settings(ALLOWED_HOSTS=["*"]):
+            # PL shop config exposes default_country_code=PL and disallows country selection
+            cfg_pl = self.client.get("/api/v1/shop/config", HTTP_HOST="test-pl.local").json()
+            self.assertEqual(cfg_pl["default_country_code"], "PL")
+            self.assertEqual(cfg_pl["currency"], "PLN")
+            self.assertFalse(cfg_pl["allow_country_selection"])
+
+            # EN shop allows country selection
+            cfg_en = self.client.get("/api/v1/shop/config", HTTP_HOST="eu-test.local").json()
+            self.assertTrue(cfg_en["allow_country_selection"])
+
+            # PL catalog without ?country_code uses PL 23% VAT automatically
+            res_pl = self.client.get("/api/v1/catalog/products", HTTP_HOST="test-pl.local").json()
+            self.assertEqual(res_pl["items"][0]["price"]["currency"], "PLN")
+            self.assertEqual(res_pl["items"][0]["price"]["vat_rate"], "0.23000")
+
+            # EN catalog with explicit ?country_code=DE uses DE 19% VAT
+            res_en_de = self.client.get(
+                "/api/v1/catalog/products?country_code=DE", HTTP_HOST="eu-test.local"
+            ).json()
+            self.assertEqual(res_en_de["items"][0]["price"]["vat_rate"], "0.19000")
+
+            # Single-country PL shop returns ONLY PL in /shipping/countries; EN shop returns all active
+            pl_countries = [
+                c["code"]
+                for c in self.client.get("/api/v1/shipping/countries", HTTP_HOST="test-pl.local").json()
+            ]
+            self.assertEqual(pl_countries, ["PL"])
+            en_countries = {
+                c["code"]
+                for c in self.client.get("/api/v1/shipping/countries", HTTP_HOST="eu-test.local").json()
+            }
+            self.assertTrue({"LT", "PL", "DE"}.issubset(en_countries))
+
+    def test_single_country_shop_rejects_foreign_shipping_address_and_invalid_postal(self):
+        from accounts.api import _validate_postal_code
+        from ninja.errors import HttpError
+
+        self.assertEqual(_validate_postal_code("PL", "00-001"), "00-001")
+        self.assertEqual(_validate_postal_code("PL", "00001"), "00-001")
+        with self.assertRaises(HttpError):
+            _validate_postal_code("PL", "LT-01100")
+        with self.assertRaises(HttpError):
+            _validate_postal_code("PL", "1234")
+        self.assertEqual(_validate_postal_code("LT", "LT-01100"), "LT-01100")
+        self.assertEqual(_validate_postal_code("LV", "LV-1001"), "LV-1001")
+
+        from accounts.models import User, UserAddress
+        from checkout.api.checkout import checkout_preview
+        from checkout.models import Cart, CartItem
+        from checkout.schemas import CheckoutPreviewIn
+        from django.test import RequestFactory
+
+        user = User.objects.create_user(email="pl-addr@test.local", password="x")
+        lt_addr = UserAddress.objects.create(
+            user=user,
+            full_name="Test User",
+            line1="Gedimino pr. 1",
+            city="Vilnius",
+            postal_code="LT-01100",
+            country_code="LT",
+        )
+        cart = Cart.objects.create(user=user, shop=self.pl_shop)
+        CartItem.objects.create(cart=cart, variant=self.variant, qty=1)
+        rf = RequestFactory()
+        req = rf.post("/api/v1/checkout/preview", HTTP_HOST="test-pl.local")
+        req.user = user
+        req.auth = user
+        req.shop = self.pl_shop
+        payload = CheckoutPreviewIn(
+            shipping_address_id=lt_addr.id,
+            shipping_method="dpd_courier",
+            payment_method="montonio",
+        )
+        with self.assertRaises(HttpError) as ctx:
+            checkout_preview(req, payload)
+        self.assertEqual(ctx.exception.status_code, 400)

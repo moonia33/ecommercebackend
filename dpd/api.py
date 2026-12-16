@@ -14,14 +14,16 @@ router = Router(tags=["DPD"])  # mounted under /dpd
 @router.get("/lockers", response=list[LockerOut])
 def list_lockers(
     request,
-    country_code: str = "LT",
+    country_code: str | None = None,
     city: str | None = None,
     search: str | None = None,
     locker_type: str | None = None,
     postal_code: str | None = None,
     limit: int | None = 1000,
 ):
-    cc = (country_code or "").strip().upper()
+    from api.shop_context import get_request_country_code
+
+    cc = get_request_country_code(request, country_code)
     if len(cc) != 2:
         raise HttpError(400, "Invalid country_code")
 

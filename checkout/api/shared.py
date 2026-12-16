@@ -407,10 +407,10 @@ def _get_cart_for_request(request, *, create: bool) -> Cart | None:
     return cart
 
 
-def _country_code_from_address(addr: UserAddress) -> str:
+def _country_code_from_address(addr: UserAddress, default: str = "LT") -> str:
     cc = (addr.country_code or "").strip().upper()
     if len(cc) != 2:
-        return "LT"
+        return (default or "LT").strip().upper() or "LT"
     return cc
 
 

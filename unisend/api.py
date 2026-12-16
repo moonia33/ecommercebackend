@@ -14,14 +14,16 @@ router = Router(tags=["Unisend"])  # mounted under /unisend
 @router.get("/terminals", response=list[TerminalOut])
 def list_terminals(
     request,
-    country_code: str = "LT",
+    country_code: str | None = None,
     locality: str | None = None,
     city: str | None = None,
     search: str | None = None,
     postal_code: str | None = None,
     limit: int | None = 1000,
 ):
-    cc = (country_code or "").strip().upper()
+    from api.shop_context import get_request_country_code
+
+    cc = get_request_country_code(request, country_code)
     if len(cc) != 2:
         raise HttpError(400, "Invalid country_code")
 
