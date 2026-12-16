@@ -132,6 +132,7 @@ def payment_options(request, country_code: str = "LT",
                     shipping_method: str = ""):
     _ensure_shop_context_if_strict(request)
     _require_user(request)
+    shop_id = _request_shop_id(request)
     country_code = (country_code or "").strip().upper() or "LT"
 
     # 1) Base payment methods from DB (or fallback)
