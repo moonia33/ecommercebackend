@@ -437,7 +437,9 @@ class Order(models.Model):
         # Shipping
         if self.shipping_net_manual is not None:
             shipping_net = Decimal(self.shipping_net_manual)
+            shipping_is_manual = True
         else:
+            shipping_is_manual = False
             try:
                 shipping_net = get_shipping_net(
                     shipping_method=self.shipping_method,
@@ -456,6 +458,16 @@ class Order(models.Model):
             vat_rate = Decimal("0")
         if self.reverse_charge:
             vat_rate = Decimal("0")
+
+        if not shipping_is_manual and shipping_net and currency != "EUR":
+            from pricing.currency import convert_eur_net_to_currency
+
+            shipping_net = convert_eur_net_to_currency(
+                unit_net_eur=shipping_net,
+                currency=currency,
+                vat_rate=vat_rate,
+                apply_rounding=False,
+            )
 
         shipping_money = money_from_net(
             currency=currency,

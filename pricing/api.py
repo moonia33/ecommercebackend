@@ -45,6 +45,21 @@ def quote(request, variant_id: int, country_code: str, qty: int = 1):
     except ValueError as exc:
         raise HttpError(400, str(exc))
 
+    from api.shop_context import get_request_shop
+    from pricing.currency import convert_eur_net_to_currency, get_shop_currency, get_variant_shop_override
+
+    shop = get_request_shop(request)
+    currency = get_shop_currency(shop)
+    override_net = get_variant_shop_override(
+        variant_id=variant.id, shop_id=(int(shop.id) if shop else None)
+    )
+    if override_net is not None:
+        unit_net = override_net
+    else:
+        unit_net = convert_eur_net_to_currency(
+            unit_net_eur=unit_net, currency=currency, vat_rate=vat_rate, apply_rounding=True
+        )
+
     breakdown = compute_vat(unit_net=unit_net, vat_rate=vat_rate, qty=qty)
 
     return {

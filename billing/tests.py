@@ -375,17 +375,17 @@ class GiftCardInvoiceTests(InvoiceBase):
         self.assertIsNone(issue_invoice_task.apply(args=[order.id]).get())
         self.assertFalse(Invoice.objects.filter(order=order).exists())
 
-    def test_discount_scaled_to_physical_share(self):
+    def test_discount_fully_on_invoiced_lines(self):
+        """Nuolaidos dovanų kortelėms netaikomos – visa nuolaida tenka prekėms."""
         from checkout.models import OrderDiscount
         self._add_gc_line(self.order)  # 50.00 gross vs product 12.10
         OrderDiscount.objects.create(
             order=self.order, kind=OrderDiscount.Kind.COUPON, code="X",
-            name="Kuponas", net=Decimal("10.00"), vat=Decimal("2.10"),
-            gross=Decimal("12.10"))
+            name="Kuponas", net=Decimal("1.00"), vat=Decimal("0.21"),
+            gross=Decimal("1.21"))
         inv = issue_invoice_for_order(self.order)
         disc = inv.lines.get(line_type="discount")
-        # 12.10 × 12.10 / 62.10 = 2.36
-        self.assertEqual(disc.total_gross, Decimal("-2.36"))
+        self.assertEqual(disc.total_gross, Decimal("-1.21"))
 
     def test_gift_card_act_issued_once_with_masked_codes(self):
         from billing.services import issue_gift_card_act_for_order

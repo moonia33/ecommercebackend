@@ -5,7 +5,7 @@ from django.contrib import admin
 
 from api.admin_i18n import apply_language_code_choices
 
-from .models import Shop, ShopConfig, ShopEmailConfig, ShopLanguage
+from .models import CurrencyRate, Shop, ShopConfig, ShopEmailConfig, ShopLanguage, ShopPlunkConfig
 
 
 class ShopConfigInline(admin.StackedInline):
@@ -16,6 +16,12 @@ class ShopConfigInline(admin.StackedInline):
 
 class ShopEmailConfigInline(admin.StackedInline):
     model = ShopEmailConfig
+    extra = 0
+    max_num = 1
+
+
+class ShopPlunkConfigInline(admin.StackedInline):
+    model = ShopPlunkConfig
     extra = 0
     max_num = 1
 
@@ -55,7 +61,7 @@ class ShopAdmin(admin.ModelAdmin):
     list_filter = ("is_active", "default_country_code", "currency")
     search_fields = ("code", "name", "primary_domain", "additional_domains")
     ordering = ("code",)
-    inlines = (ShopLanguageInline, ShopConfigInline, ShopEmailConfigInline)
+    inlines = (ShopLanguageInline, ShopConfigInline, ShopEmailConfigInline, ShopPlunkConfigInline)
 
     fieldsets = (
         ("Identity", {"fields": ("code", "name", "is_active")}),
@@ -97,5 +103,37 @@ class ShopEmailConfigAdmin(admin.ModelAdmin):
     list_display = ("shop", "is_active", "from_email", "smtp_host", "smtp_port", "updated_at")
     list_filter = ("is_active", "smtp_use_tls", "smtp_use_ssl")
     search_fields = ("shop__code", "shop__name", "from_email", "smtp_host")
+    autocomplete_fields = ("shop",)
+    readonly_fields = ("created_at", "updated_at")
+
+
+@admin.register(CurrencyRate)
+class CurrencyRateAdmin(admin.ModelAdmin):
+    list_display = (
+        "currency",
+        "effective_rate_display",
+        "ecb_rate",
+        "ecb_rate_date",
+        "buffer_percent",
+        "manual_rate",
+        "rounding_mode",
+        "is_active",
+        "updated_at",
+    )
+    list_filter = ("is_active", "rounding_mode")
+    search_fields = ("currency",)
+    readonly_fields = ("effective_rate_display", "updated_at")
+
+    @admin.display(description="Effective rate")
+    def effective_rate_display(self, obj: CurrencyRate) -> str:
+        r = obj.effective_rate()
+        return f"{r:.6f}" if r is not None else "—"
+
+
+@admin.register(ShopPlunkConfig)
+class ShopPlunkConfigAdmin(admin.ModelAdmin):
+    list_display = ("shop", "is_active", "api_url", "double_optin", "updated_at")
+    list_filter = ("is_active", "double_optin")
+    search_fields = ("shop__code", "shop__name")
     autocomplete_fields = ("shop",)
     readonly_fields = ("created_at", "updated_at")

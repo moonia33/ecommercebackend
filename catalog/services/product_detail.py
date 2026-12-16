@@ -20,8 +20,9 @@ from catalog.localization import (
 from catalog.models import InventoryItem, Warehouse
 from catalog.shop_pricing import resolve_shop_variant_price
 from catalog.services.image_out import image_out
-from catalog.services.money import effective_offer_unit_net, money_out, price_offer
+from catalog.services.money import effective_offer_unit_net, money_out, price_offer, shop_money_out
 from catalog.services.price_history import omnibus_compare, variant_price_rows
+from pricing.currency import get_shop_currency_by_id, get_variant_shop_overrides
 from pricing.services import get_vat_rate
 from promotions.services import apply_promo_to_unit_net, load_active_promo_rules
 from shipping.services import estimate_delivery_window
@@ -100,6 +101,8 @@ def build_product_detail_payload(
     best_delivery_min = None
     promo_rules = load_active_promo_rules(channel=channel, shop_id=shop_id)
     price_rows = variant_price_rows([v.id for v in variants_qs], shop_id=shop_id, channel=channel)
+    shop_currency = get_shop_currency_by_id(shop_id)
+    shop_overrides = get_variant_shop_overrides(variant_ids=[v.id for v in variants_qs], shop_id=shop_id)
     store_code_list = tuple(getattr(settings, "STORE_WAREHOUSE_CODES", ("default", "local"))) or ("default",)
     store_codes = set(store_code_list)
     # Visi naudojami vietiniai sandėliai rodomi kiekviename variante (ir su 0).
@@ -236,6 +239,7 @@ def build_product_detail_payload(
             allow_additional_promotions=bool(getattr(pricing_offer, "allow_additional_promotions", False)) if pricing_offer else False,
             is_discounted_offer=is_discounted_offer,
             rules=promo_rules,
+            is_gift_card=bool(product.is_gift_card),
         )
 
         prior_net = (price_rows.get(v.id) or (None, None))[1]
@@ -280,9 +284,30 @@ def build_product_detail_payload(
                 "name": v.name,
                 "is_active": bool(v.is_active),
                 "stock_available": int(stock),
-                "price": money_out(currency="EUR", unit_net=sale_unit_net, vat_rate=Decimal(vat_rate)),
-                "compare_at_price": (money_out(currency="EUR", unit_net=compare_net, vat_rate=Decimal(vat_rate)) if compare_net is not None else None),
-                "prior_price": (money_out(currency="EUR", unit_net=prior_net, vat_rate=Decimal(vat_rate)) if prior_net is not None else None),
+                "price": shop_money_out(
+                    currency=shop_currency,
+                    unit_net_eur=sale_unit_net,
+                    vat_rate=Decimal(vat_rate),
+                    override_unit_net=shop_overrides.get(v.id),
+                ),
+                "compare_at_price": (
+                    shop_money_out(
+                        currency=shop_currency,
+                        unit_net_eur=compare_net,
+                        vat_rate=Decimal(vat_rate),
+                    )
+                    if compare_net is not None and v.id not in shop_overrides
+                    else None
+                ),
+                "prior_price": (
+                    shop_money_out(
+                        currency=shop_currency,
+                        unit_net_eur=prior_net,
+                        vat_rate=Decimal(vat_rate),
+                    )
+                    if prior_net is not None and v.id not in shop_overrides
+                    else None
+                ),
                 "offer_id": (int(best_offer.id) if best_offer else None),
                 "offer_label": (best_offer.offer_label if best_offer else ""),
                 "condition_grade": (best_offer.condition_grade if best_offer else ""),
@@ -294,7 +319,11 @@ def build_product_detail_payload(
                 "pack_unit": v.pack_unit or "",
                 "pack_barcode": v.pack_barcode or "",
                 "pack_price": (
-                    money_out(currency="EUR", unit_net=Decimal(v.pack_price_eur), vat_rate=Decimal(vat_rate))
+                    shop_money_out(
+                        currency=shop_currency,
+                        unit_net_eur=Decimal(v.pack_price_eur),
+                        vat_rate=Decimal(vat_rate),
+                    )
                     if v.pack_price_eur is not None
                     else None
                 ),

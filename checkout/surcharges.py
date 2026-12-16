@@ -500,6 +500,7 @@ def request_montonio_refund(*, surcharge: Surcharge, user=None) -> Surcharge:
         order_uuid=order_uuid,
         amount=surcharge.amount_gross,
         idempotency_key=idem,
+        shop_id=order.shop_id,
     )
     raw["refund_response"] = body
     raw["order_uuid"] = order_uuid

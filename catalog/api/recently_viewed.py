@@ -35,12 +35,14 @@ from ..services.image_out import image_out
 @router.get("/recently-viewed", response=list[ProductListOut])
 def recently_viewed(
     request,
-    country_code: str = "LT",
+    country_code: str | None = None,
     channel: str = "normal",
     limit: int | None = None,
 ):
+    from api.shop_context import get_request_country_code
+
     country_code, channel = _validate_country_and_channel(
-        country_code=country_code, channel=channel
+        country_code=get_request_country_code(request, country_code), channel=channel
     )
 
     try:
@@ -136,9 +138,11 @@ def recently_viewed(
     priors = product_prior_nets(
         [p.id for p in ordered], shop_id=(int(shop.id) if shop else None), channel=channel
     )
-    from catalog.services.money import listing_price_nets
+    from catalog.services.money import listing_price_nets, shop_money_out
+    from pricing.currency import get_shop_currency
 
     price_nets = listing_price_nets(ordered, channel=channel)
+    shop_currency = get_shop_currency(shop)
     out: list[ProductListOut] = []
     for p in ordered:
         product_loc = localize_product(p, language_code=language_code)
@@ -164,6 +168,7 @@ def recently_viewed(
             customer_group_id=None,
             allow_additional_promotions=allow_additional_promotions,
             is_discounted_offer=is_discounted_offer,
+            is_gift_card=bool(p.is_gift_card),
         )
 
         compare_at_price = None
@@ -171,11 +176,11 @@ def recently_viewed(
             list_net=list_net, sale_net=Decimal(sale_net), prior_net=priors.get(p.id),
             pct_fn=_discount_percent)
         if compare_net is not None:
-            compare_at_price = _money_out(
-                currency="EUR", unit_net=compare_net, vat_rate=rate)
+            compare_at_price = shop_money_out(
+                currency=shop_currency, unit_net_eur=compare_net, vat_rate=rate)
 
         price_to = (
-            _money_out(currency="EUR", unit_net=to_net, vat_rate=rate) if to_net > base_net else None
+            shop_money_out(currency=shop_currency, unit_net_eur=to_net, vat_rate=rate) if to_net > base_net else None
         )
 
         imgs = list(p.images.all())
@@ -212,11 +217,11 @@ def recently_viewed(
                 if p.category and category_loc
                 else None,
                 "images": images_out,
-                "price": _money_out(currency="EUR", unit_net=Decimal(sale_net), vat_rate=rate),
+                "price": shop_money_out(currency=shop_currency, unit_net_eur=Decimal(sale_net), vat_rate=rate),
                 "price_to": price_to,
                 "compare_at_price": compare_at_price,
                 "prior_price": (
-                    _money_out(currency="EUR", unit_net=priors[p.id], vat_rate=rate)
+                    shop_money_out(currency=shop_currency, unit_net_eur=priors[p.id], vat_rate=rate)
                     if p.id in priors
                     else None
                 ),

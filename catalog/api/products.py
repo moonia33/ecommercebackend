@@ -5,6 +5,8 @@ from decimal import Decimal
 from django.db.models import Case, Count, F, IntegerField, Min, Q, Value, When
 from ninja.errors import HttpError
 
+from api.shop_context import get_request_country_code
+
 from .shared import (
     _discount_percent,
     _money_out,
@@ -210,7 +212,7 @@ def _resolve_activity(code: str | None):
 @router.get("/products", response=ProductPageOut)
 def products(
     request,
-    country_code: str = "LT",
+    country_code: str | None = None,
     channel: str = "normal",
     language_code: str | None = None,
     q: str | None = None,
@@ -228,7 +230,7 @@ def products(
     page_size: int = 20,
 ):
     country_code, channel = _validate_country_and_channel(
-        country_code=country_code, channel=channel
+        country_code=get_request_country_code(request, country_code), channel=channel
     )
     if language_code is None:
         language_code = get_request_language_code(request)
@@ -407,7 +409,7 @@ def products(
 def product_suggest(
     request,
     q: str,
-    country_code: str = "LT",
+    country_code: str | None = None,
     channel: str = "normal",
     language_code: str | None = None,
 ):
@@ -418,7 +420,7 @@ def product_suggest(
     if len(q) < 2:
         return []
     country_code, channel = _validate_country_and_channel(
-        country_code=country_code, channel=channel
+        country_code=get_request_country_code(request, country_code), channel=channel
     )
     if language_code is None:
         language_code = get_request_language_code(request)
@@ -474,9 +476,11 @@ def product_suggest(
     from catalog.services.price_history import omnibus_compare, product_prior_nets
 
     priors = product_prior_nets([p.id for p in ordered], shop_id=shop_id, channel=channel)
-    from catalog.services.money import listing_price_nets
+    from catalog.services.money import listing_price_nets, shop_money_out
+    from pricing.currency import get_shop_currency_by_id
 
     price_nets = listing_price_nets(ordered, channel=channel)
+    shop_currency = get_shop_currency_by_id(shop_id)
     out: list[SuggestItemOut] = []
     for p in ordered:
         product_loc = localize_product(p, language_code=language_code)
@@ -502,15 +506,16 @@ def product_suggest(
                 is_discounted_offer=discounted_offer,
                 rules=promo_rules,
                 shop_id=shop_id,
+                is_gift_card=bool(p.is_gift_card),
             )
             rate = _rate(p)
-            price = _money_out(currency="EUR", unit_net=Decimal(sale_net), vat_rate=rate)
+            price = shop_money_out(currency=shop_currency, unit_net_eur=Decimal(sale_net), vat_rate=rate)
             compare_net, discount_percent = omnibus_compare(
                 list_net=list_net, sale_net=Decimal(sale_net), prior_net=priors.get(p.id),
                 pct_fn=_discount_percent,
             )
             if compare_net is not None:
-                compare_at_price = _money_out(currency="EUR", unit_net=compare_net, vat_rate=rate)
+                compare_at_price = shop_money_out(currency=shop_currency, unit_net_eur=compare_net, vat_rate=rate)
         out.append(SuggestItemOut(
             id=p.id,
             slug=product_loc["slug"],
@@ -526,7 +531,7 @@ def product_suggest(
             price=price,
             compare_at_price=compare_at_price,
             prior_price=(
-                _money_out(currency="EUR", unit_net=priors[p.id], vat_rate=_rate(p))
+                shop_money_out(currency=shop_currency, unit_net_eur=priors[p.id], vat_rate=_rate(p))
                 if p.id in priors and p._min_variant_price is not None
                 else None
             ),
@@ -538,7 +543,7 @@ def product_suggest(
 @router.get("/products/facets", response=CatalogFacetsOut)
 def product_facets(
     request,
-    country_code: str = "LT",
+    country_code: str | None = None,
     channel: str = "normal",
     language_code: str | None = None,
     q: str | None = None,
@@ -551,7 +556,7 @@ def product_facets(
     activity: str | None = None,
 ):
     country_code, channel = _validate_country_and_channel(
-        country_code=country_code, channel=channel
+        country_code=get_request_country_code(request, country_code), channel=channel
     )
     if language_code is None:
         language_code = get_request_language_code(request)
@@ -733,7 +738,7 @@ def cached_product_facets(
 def category_products(
     request,
     slug: str,
-    country_code: str = "LT",
+    country_code: str | None = None,
     channel: str = "normal",
     language_code: str | None = None,
     q: str | None = None,
@@ -772,7 +777,7 @@ def category_products(
 def brand_products(
     request,
     slug: str,
-    country_code: str = "LT",
+    country_code: str | None = None,
     channel: str = "normal",
     language_code: str | None = None,
     q: str | None = None,
@@ -809,7 +814,7 @@ def brand_products(
 def product_group_products(
     request,
     code: str,
-    country_code: str = "LT",
+    country_code: str | None = None,
     channel: str = "normal",
     language_code: str | None = None,
     q: str | None = None,
@@ -846,12 +851,12 @@ def product_group_products(
 def product_detail(
     request,
     slug: str,
-    country_code: str = "LT",
+    country_code: str | None = None,
     channel: str = "normal",
     language_code: str | None = None,
 ):
     country_code, channel = _validate_country_and_channel(
-        country_code=country_code, channel=channel
+        country_code=get_request_country_code(request, country_code), channel=channel
     )
     if language_code is None:
         language_code = get_request_language_code(request)

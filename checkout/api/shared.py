@@ -410,10 +410,10 @@ def _get_cart_for_request(request, *, create: bool) -> Cart | None:
     return cart
 
 
-def _country_code_from_address(addr: UserAddress) -> str:
+def _country_code_from_address(addr: UserAddress, default: str = "LT") -> str:
     cc = (addr.country_code or "").strip().upper()
     if len(cc) != 2:
-        return "LT"
+        return (default or "LT").strip().upper() or "LT"
     return cc
 
 
@@ -599,20 +599,42 @@ def _cart_item_money(
         is_discounted_offer=is_discounted_offer,
         rules=promo_rules,
         shop_id=shop_id,
+        is_gift_card=bool(product.is_gift_card),
     )
 
-    unit = money_from_net(currency="EUR", unit_net=unit_net,
+    from pricing.currency import (
+        convert_eur_net_to_currency,
+        get_shop_currency_by_id,
+        get_variant_shop_override,
+    )
+
+    shop_currency = get_shop_currency_by_id(shop_id)
+    override_net = get_variant_shop_override(variant_id=v.id, shop_id=shop_id)
+    if override_net is not None:
+        unit_net_cur = override_net
+    else:
+        unit_net_cur = convert_eur_net_to_currency(
+            unit_net_eur=unit_net,
+            currency=shop_currency,
+            vat_rate=vat_rate,
+            apply_rounding=True,
+        )
+
+    unit = money_from_net(currency=shop_currency, unit_net=unit_net_cur,
                           vat_rate=vat_rate, qty=1)
     total = money_from_net(
-        currency="EUR", unit_net=unit_net, vat_rate=vat_rate, qty=int(item.qty))
+        currency=shop_currency, unit_net=unit_net_cur, vat_rate=vat_rate, qty=int(item.qty))
 
     from catalog.services.price_history import omnibus_compare, variant_price_rows
 
     compare_at = None
     prior_net = None
-    if omnibus and not customer_group_id:
+    if omnibus and not customer_group_id and override_net is None:
         prior_net = (variant_price_rows([v.id], shop_id=shop_id, channel=channel).get(v.id) or (None, None))[1]
-    if omnibus:
+    if override_net is not None:
+        disc_pct = None
+        compare_net = None
+    elif omnibus:
         compare_net, disc_pct = omnibus_compare(
             list_net=list_unit_net, sale_net=unit_net, prior_net=prior_net, pct_fn=_discount_percent
         )
@@ -620,7 +642,13 @@ def _cart_item_money(
         disc_pct = _discount_percent(list_unit_net=list_unit_net, sale_unit_net=unit_net)
         compare_net = list_unit_net if disc_pct is not None else None
     if compare_net is not None:
-        base = money_from_net(currency="EUR", unit_net=compare_net, vat_rate=vat_rate, qty=1)
+        compare_net_cur = convert_eur_net_to_currency(
+            unit_net_eur=compare_net,
+            currency=shop_currency,
+            vat_rate=vat_rate,
+            apply_rounding=True,
+        )
+        base = money_from_net(currency=shop_currency, unit_net=compare_net_cur, vat_rate=vat_rate, qty=1)
         compare_at = MoneyOut(currency=base.currency, net=base.net, vat_rate=base.vat_rate, vat=base.vat, gross=base.gross)
 
     return (
@@ -770,8 +798,10 @@ def _serialize_cart_items(
                 agg_max = dw.max_date
             agg_meta = dw_out
 
+    from pricing.currency import get_shop_currency_by_id
+
     items_total = MoneyOut(
-        currency="EUR",
+        currency=get_shop_currency_by_id(shop_id),
         net=total_net,
         vat_rate=Decimal("0"),
         vat=total_vat,

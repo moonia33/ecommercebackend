@@ -256,9 +256,13 @@ def _strip_tags(text: str) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
 
+_FOLD_MAP = str.maketrans({"ł": "l", "Ł": "L", "ß": "ss"})
+
+
 def _norm(text: str) -> str:
-    """Diacritic-folded + split punctuation for the LT fallback field."""
-    text = unicodedata.normalize("NFKD", text or "")
+    """Diacritic-folded + split punctuation for the multilingual fallback field."""
+    text = (text or "").translate(_FOLD_MAP)
+    text = unicodedata.normalize("NFKD", text)
     text = "".join(c for c in text if not unicodedata.combining(c))
     text = re.sub(r"[^0-9A-Za-zÀ-ž ]+", " ", text)
     return re.sub(r"\s+", " ", text).strip().lower()
@@ -367,7 +371,12 @@ def _shop_ids_for_product(product_id: int) -> list[int]:
 
 
 def product_document(
-    product, *, numeric_codes=None, popularity: int = 0, shop_scope=None
+    product,
+    *,
+    numeric_codes=None,
+    popularity: int = 0,
+    shop_scope=None,
+    cat_tr_by_id: dict[int, list[str]] | None = None,
 ) -> dict | None:
     """Build the Typesense document for a product; None if not indexable."""
     from catalog.api.shared import _effective_offer_unit_net
@@ -447,24 +456,99 @@ def product_document(
                     f"{vov.option_type.code}:{g.code}" for g in vov.option_value.groups.all()
                 )
 
-    search_bits = [
-        p.name, p.sku,
+    ancestors = list(p.category.get_ancestors()) if p.category_id else []
+    product_translations = list(p.translations.all())
+
+    def _cat_tr_names(cat) -> list[str]:
+        if cat is None:
+            return []
+        if cat_tr_by_id is not None:
+            return cat_tr_by_id.get(int(cat.id), [])
+        return [tr.name for tr in cat.translations.all() if tr.name]
+
+    translated_cat_names = [
+        *_cat_tr_names(p.category),
+        *(name for c in ancestors for name in _cat_tr_names(c)),
+    ]
+    translated_attr_values = [
+        *(
+            tr.value
+            for pfv in p.feature_values.all()
+            for tr in pfv.feature_value.translations.all()
+            if tr.value
+        ),
+        *(
+            tr.value
+            for v in variants
+            for vfv in v.feature_values.all()
+            for tr in vfv.feature_value.translations.all()
+            if tr.value
+        ),
+        *(
+            tr.label
+            for v in variants
+            for vov in v.option_values.all()
+            for tr in vov.option_value.translations.all()
+            if tr.label
+        ),
+    ]
+
+    def _dedup(bits: Iterable[str]) -> str:
+        seen: set[str] = set()
+        out: list[str] = []
+        for bit in bits:
+            b = (bit or "").strip()
+            if not b:
+                continue
+            key = b.lower()
+            if key not in seen:
+                seen.add(key)
+                out.append(b)
+        return " ".join(out)
+
+    head_text = _dedup([
+        p.name,
+        *(tr.name for tr in product_translations if tr.name),
+        p.sku,
         *(v.sku for v in variants),
         p.brand.name if p.brand else "",
         p.category.name if p.category else "",
-        *(c.name for c in (p.category.get_ancestors() if p.category else [])),
-        *(pfv.feature_value.value for pfv in p.feature_values.select_related("feature_value")),
+        *(c.name for c in ancestors),
+        *translated_cat_names,
+        *(pfv.feature_value.value for pfv in p.feature_values.all()),
         *(vfv.feature_value.value for v in variants for vfv in v.feature_values.all()),
-        _strip_tags(getattr(p, "description", ""))[:2000],
-    ]
-    search_text = " ".join(b for b in search_bits if b)
-    norm_text = _norm(search_text)
-    if norm_text and norm_text not in search_text.lower():
-        search_text = f"{search_text} {norm_text}"
+        *(vov.option_value.label for v in variants for vov in v.option_values.all()),
+        *translated_attr_values,
+    ])
+    head_norm = _norm(head_text)
+    head_block = (
+        f"{head_text} {head_norm}"
+        if head_norm and head_norm not in head_text.lower()
+        else head_text
+    )
+
+    desc_text = _dedup([
+        _strip_tags(getattr(p, "description", ""))[:1200],
+        *(_strip_tags(tr.description)[:400] for tr in product_translations if tr.description),
+    ])
+    remaining = max(0, 6000 - len(head_block) - 1)
+    if desc_text and remaining > 0:
+        desc_norm = _norm(desc_text)
+        if desc_norm and desc_norm not in desc_text.lower():
+            if len(desc_text) + 1 + len(desc_norm) <= remaining:
+                desc_block = f"{desc_text} {desc_norm}"
+            else:
+                half = max(0, (remaining - 1) // 2)
+                desc_block = f"{desc_text[:half]} {desc_norm[:half]}".strip()
+        else:
+            desc_block = desc_text[:remaining]
+        search_text = f"{head_block} {desc_block}".strip()
+    else:
+        search_text = head_block
 
     category_ids = []
     if p.category_id:
-        category_ids = [c.id for c in p.category.get_ancestors()] + [p.category_id]
+        category_ids = [c.id for c in ancestors] + [p.category_id]
 
     # F4: numeric attribute values -> num_<code> float[] fields, enabling
     # `range=` filter_by clauses. ALL values are indexed (product-level +
@@ -569,18 +653,21 @@ def _live_badge_codes(p) -> list[str]:
 
 
 _DOC_QS_SELECT = ("brand", "category")
-_DOC_QS_PREFETCH = ("variants", "badge_links", "badge_links__badge",
+_DOC_QS_PREFETCH = ("translations", "variants", "badge_links", "badge_links__badge",
                     "activity_links", "activity_links__activity",
                     "activity_links__activity__parent", "variants__inventory_items",
                     "variants__feature_values", "variants__feature_values__feature",
                     "variants__feature_values__feature_value",
                     "variants__feature_values__feature_value__groups",
+                    "variants__feature_values__feature_value__translations",
                     "variants__option_values", "variants__option_values__option_type",
                     "variants__option_values__option_value",
                     "variants__option_values__option_value__groups",
+                    "variants__option_values__option_value__translations",
                     "feature_values", "feature_values__feature",
                     "feature_values__feature_value",
-                    "feature_values__feature_value__groups")
+                    "feature_values__feature_value__groups",
+                    "feature_values__feature_value__translations")
 
 
 def index_products(product_ids: Iterable[int]) -> int:
@@ -625,6 +712,15 @@ def index_products(product_ids: Iterable[int]) -> int:
         shop_scope = _shop_scope_context()
     except Exception:
         shop_scope = None
+    from catalog.models import CategoryTranslation
+
+    cat_tr_by_id: dict[int, list[str]] = {}
+    for cid, cname in (
+        CategoryTranslation.objects.exclude(name="")
+        .values_list("category_id", "name")
+    ):
+        cat_tr_by_id.setdefault(int(cid), []).append(cname)
+
     for p in qs:
         seen_ids.add(p.id)
         doc = product_document(
@@ -632,6 +728,7 @@ def index_products(product_ids: Iterable[int]) -> int:
             numeric_codes=numeric_codes,
             popularity=popularity_by_pid.get(int(p.id), 0),
             shop_scope=shop_scope,
+            cat_tr_by_id=cat_tr_by_id,
         )
         if doc:
             docs.append(doc)

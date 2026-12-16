@@ -134,22 +134,6 @@ def order_needs_sales_invoice(order: Order) -> bool:
     return not lines or any(not _is_gift_card_line(ln) for ln in lines)
 
 
-def _discount_share(order: Order, physical: list) -> Decimal:
-    """Share of order-level discounts attributable to invoiced lines.
-
-    Kuponas skaičiuojamas nuo viso prekių krepšelio; jei jame buvo ir
-    dovanų kortelių, sąskaitoje paliekama tik fizinėms prekėms tenkanti
-    nuolaidos dalis (proporcingai bruto sumai).
-    """
-    all_gross = sum((Decimal(ln.total_gross) for ln in order.lines.all()),
-                    Decimal("0.00"))
-    phys_gross = sum((Decimal(ln.total_gross) for ln in physical),
-                     Decimal("0.00"))
-    if all_gross <= 0 or phys_gross >= all_gross:
-        return Decimal("1")
-    return phys_gross / all_gross
-
-
 def _build_lines(invoice: Invoice, order: Order) -> list[InvoiceLine]:
     lines: list[InvoiceLine] = []
     physical = _invoiceable_order_lines(order)
@@ -184,12 +168,9 @@ def _build_lines(invoice: Invoice, order: Order) -> list[InvoiceLine]:
             total_gross=fee.gross, sort_order=sort,
         ))
         sort += 1
-    share = _discount_share(order, physical)
-    cent = Decimal("0.01")
+    # Nuolaidos dovanų kortelėms netaikomos – visa nuolaida tenka sąskaitos prekėms.
     for disc in order.discounts.all():
-        d_net = (Decimal(disc.net) * share).quantize(cent)
-        d_vat = (Decimal(disc.vat) * share).quantize(cent)
-        d_gross = d_net + d_vat if share != 1 else Decimal(disc.gross)
+        d_net, d_vat, d_gross = Decimal(disc.net), Decimal(disc.vat), Decimal(disc.gross)
         if d_gross == 0 and disc.gross:
             continue
         lines.append(InvoiceLine(

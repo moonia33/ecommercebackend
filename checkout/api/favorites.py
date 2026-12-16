@@ -175,17 +175,21 @@ def favorites_ids(request):
 
 
 @router.get("/favorites", response=FavoritesOut)
-def favorites_list(request, country_code: str = "LT", channel: str = "normal"):
+def favorites_list(request, country_code: str | None = None, channel: str = "normal"):
+    from api.shop_context import get_request_country_code
+
     country_code, channel = _validate_country_and_channel(
-        country_code=country_code, channel=channel
+        country_code=get_request_country_code(request, country_code), channel=channel
     )
     return _serialize_favorites(request, country_code=country_code, channel=channel)
 
 
 @router.post("/favorites", response=FavoritesOut)
-def favorites_add(request, payload: FavoriteAddIn, country_code: str = "LT", channel: str = "normal"):
+def favorites_add(request, payload: FavoriteAddIn, country_code: str | None = None, channel: str = "normal"):
+    from api.shop_context import get_request_country_code
+
     country_code, channel = _validate_country_and_channel(
-        country_code=country_code, channel=channel
+        country_code=get_request_country_code(request, country_code), channel=channel
     )
     user = _user_from_cookie_if_present(request)
     shop_id = _request_shop_id(request)
@@ -223,19 +227,23 @@ def favorites_add(request, payload: FavoriteAddIn, country_code: str = "LT", cha
 
 
 @router.delete("/favorites/{variant_id}", response=FavoritesOut)
-def favorites_remove(request, variant_id: int, country_code: str = "LT", channel: str = "normal"):
+def favorites_remove(request, variant_id: int, country_code: str | None = None, channel: str = "normal"):
+    from api.shop_context import get_request_country_code
+
     country_code, channel = _validate_country_and_channel(
-        country_code=country_code, channel=channel
+        country_code=get_request_country_code(request, country_code), channel=channel
     )
     _favorites_qs(request).filter(variant_id=int(variant_id)).delete()
     return _serialize_favorites(request, country_code=country_code, channel=channel)
 
 
 @router.delete("/favorites/product/{product_id}", response=FavoritesOut)
-def favorites_remove_product(request, product_id: int, country_code: str = "LT", channel: str = "normal"):
+def favorites_remove_product(request, product_id: int, country_code: str | None = None, channel: str = "normal"):
     """Kortelės untoggle — pašalina visus produkto variantus iš mėgstamų."""
+    from api.shop_context import get_request_country_code
+
     country_code, channel = _validate_country_and_channel(
-        country_code=country_code, channel=channel
+        country_code=get_request_country_code(request, country_code), channel=channel
     )
     _favorites_qs(request).filter(variant__product_id=int(product_id)).delete()
     return _serialize_favorites(request, country_code=country_code, channel=channel)

@@ -57,7 +57,7 @@ class Coupon(models.Model):
             return False
         return True
 
-    def get_discount_net_for(self, *, eligible_items_net: Decimal) -> Decimal:
+    def get_discount_net_for(self, *, eligible_items_net: Decimal, currency: str = "EUR") -> Decimal:
         eligible_items_net = Decimal(eligible_items_net or 0)
         if eligible_items_net <= 0:
             return Decimal("0.00")
@@ -71,6 +71,15 @@ class Coupon(models.Model):
             amt = Decimal(self.amount_off_net_eur)
             if amt <= 0:
                 return Decimal("0.00")
+            cur = (currency or "EUR").strip().upper()
+            if cur != "EUR":
+                from pricing.currency import convert_eur_net_to_currency
+
+                amt = convert_eur_net_to_currency(
+                    unit_net_eur=amt,
+                    currency=cur,
+                    apply_rounding=False,
+                )
             return min(eligible_items_net, amt).quantize(Decimal("0.01"))
 
         return Decimal("0.00")

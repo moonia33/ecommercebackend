@@ -40,11 +40,11 @@ class OutboundEmailAdmin(admin.ModelAdmin):
 
 @admin.register(PlunkEvent)
 class PlunkEventAdmin(admin.ModelAdmin):
-    list_display = ("event", "email", "status", "attempts", "created_at", "sent_at")
-    list_filter = ("status", "event")
+    list_display = ("event", "email", "shop", "status", "attempts", "created_at", "sent_at")
+    list_filter = ("status", "event", "shop")
     search_fields = ("email", "event", "dedupe_key")
     ordering = ("-id",)
-    readonly_fields = ("uuid", "event", "email", "subscribed", "data", "dedupe_key", "collapse_key",
+    readonly_fields = ("uuid", "shop", "event", "email", "subscribed", "data", "dedupe_key", "collapse_key",
                        "status", "attempts", "next_attempt_at", "last_error", "created_at", "sent_at")
 
     def has_add_permission(self, request):

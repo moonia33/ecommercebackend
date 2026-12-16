@@ -33,8 +33,10 @@ Rules (reused from `checkout/returns.py`):
 
 ## Newsletter — `notifications/api.py` (`/newsletter`)
 
-`NewsletterSubscriber(email unique, user FK null, source, is_active,
-subscribed_at, unsubscribed_at)`. One row per lowercased email; the row
+`NewsletterSubscriber(email, shop FK, user FK null, source, is_active,
+subscribed_at, unsubscribed_at)`. One row per lowercased email **per shop**
+(`request.shop`): each shop has its own list and Plunk project, so
+subscribing or opting out at one shop does not touch another. The row
 is kept on unsubscribe as a suppression record.
 
 | Route | Auth | Description |
