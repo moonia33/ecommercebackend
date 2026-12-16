@@ -493,7 +493,20 @@ def product_document(
         ),
     ]
 
-    raw_bits = [
+    def _dedup(bits: Iterable[str]) -> str:
+        seen: set[str] = set()
+        out: list[str] = []
+        for bit in bits:
+            b = (bit or "").strip()
+            if not b:
+                continue
+            key = b.lower()
+            if key not in seen:
+                seen.add(key)
+                out.append(b)
+        return " ".join(out)
+
+    head_text = _dedup([
         p.name,
         *(tr.name for tr in product_translations if tr.name),
         p.sku,
@@ -506,23 +519,29 @@ def product_document(
         *(vfv.feature_value.value for v in variants for vfv in v.feature_values.all()),
         *(vov.option_value.label for v in variants for vov in v.option_values.all()),
         *translated_attr_values,
+    ])
+    head_norm = _norm(head_text)
+    head_block = (
+        f"{head_text} {head_norm}"
+        if head_norm and head_norm not in head_text.lower()
+        else head_text
+    )
+
+    desc_text = _dedup([
         _strip_tags(getattr(p, "description", ""))[:1200],
         *(_strip_tags(tr.description)[:400] for tr in product_translations if tr.description),
-    ]
-    seen_bits: set[str] = set()
-    search_bits: list[str] = []
-    for bit in raw_bits:
-        b = (bit or "").strip()
-        if not b:
-            continue
-        key = b.lower()
-        if key not in seen_bits:
-            seen_bits.add(key)
-            search_bits.append(b)
-    search_text = " ".join(search_bits)
-    norm_text = _norm(search_text)
-    if norm_text and norm_text not in search_text.lower():
-        search_text = f"{search_text} {norm_text}"
+    ])
+    remaining = max(0, 6000 - len(head_block) - 1)
+    if desc_text and remaining > 0:
+        desc_norm = _norm(desc_text)
+        if desc_norm and desc_norm not in desc_text.lower():
+            half = max(0, (remaining - 1) // 2)
+            desc_block = f"{desc_text[:half]} {desc_norm[:half]}".strip()
+        else:
+            desc_block = desc_text[:remaining]
+        search_text = f"{head_block} {desc_block}".strip()
+    else:
+        search_text = head_block
 
     category_ids = []
     if p.category_id:

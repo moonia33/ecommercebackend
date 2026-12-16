@@ -635,3 +635,36 @@ class MultilingualSearchDocumentTests(TestCase):
         self.assertIn("kolowrotki", st)
         self.assertIn("wedkarstwo", st)
         self.assertIn("wedka", st)
+
+    def test_long_multilingual_descriptions_do_not_truncate_folded_terms(self):
+        from catalog.models import ProductTranslation
+
+        p = Product.objects.create(
+            sku="ML-LONG",
+            name="Meškerė ilga",
+            slug="meskere-ilga-ml",
+            description="x " * 1500,
+            is_active=True,
+        )
+        for lang in ("en", "de", "lv", "et"):
+            ProductTranslation.objects.create(
+                product=p,
+                language_code=lang,
+                name=f"Rod {lang}",
+                slug=f"rod-{lang}-ml-long",
+                description=f"{lang} " * 400,
+            )
+        ProductTranslation.objects.create(
+            product=p,
+            language_code="pl",
+            name="Wędka karpiowa z kołowrotkiem",
+            slug="wedka-karpiowa-ml-long",
+            description="Szybka akcja wędki i kołowrotek " * 30,
+        )
+
+        doc = product_document(p)
+        self.assertIsNotNone(doc)
+        st = doc["search_text"]
+        self.assertLessEqual(len(st), 6000)
+        self.assertIn("wedka karpiowa z kolowrotkiem", st)
+        self.assertIn("meskere ilga", st)
