@@ -210,6 +210,79 @@ class CatalogImportTestCase(TestCase):
         self.assertEqual(fv.label, "2.5 m")
         self.assertEqual(fv.feature.name, "Handle Length")
 
+    def test_feature_lt_translation_replaces_feed_text_not_curated(self):
+        def item(name_tr, value_tr):
+            return {
+                "code": "lure", "tax_class": "standard", "price_net": "5.00",
+                "translations": {"lt": {"name": "Vobleris"}},
+                "features": [
+                    {"code": "lure-buoyancy", "value": "sinking",
+                     "name_translations": name_tr, "value_translations": value_tr},
+                    {"code": "action", "value": "fast",
+                     "name_translations": {"en": "Action", "lt": "Veikimas"},
+                     "value_translations": {"en": "Fast", "lt": "Greitas", "pl": "Szybka"}},
+                ],
+            }
+
+        self._run([item({"en": "Buoyancy"}, {"en": "Sinking"})])
+        rows = {
+            r.feature.code: r
+            for r in Product.objects.get(sku="lure").feature_values.select_related(
+                "feature", "feature_value"
+            )
+        }
+        self.assertEqual(rows["action"].feature.name, "Veikimas")
+        self.assertEqual(rows["action"].feature_value.label, "Greitas")
+        self.assertEqual(
+            rows["action"].feature_value.translations.get(language_code="pl").value, "Szybka"
+        )
+        buoyancy = rows["lure-buoyancy"]
+        buoyancy.feature.name = "Masalo tipas"
+        buoyancy.feature.save()
+        self.assertEqual(buoyancy.feature_value.label, "Sinking")
+
+        run = self._run([item({"en": "Buoyancy", "lt": "Plūdrumas"},
+                              {"en": "Sinking", "lt": "Skęstantis"})])
+        self.assertEqual(run.status, ImportRun.Status.DONE)
+        buoyancy.feature.refresh_from_db()
+        buoyancy.feature_value.refresh_from_db()
+        self.assertEqual(buoyancy.feature.name, "Masalo tipas")
+        self.assertEqual(buoyancy.feature_value.label, "Skęstantis")
+
+    def test_option_translations(self):
+        def item():
+            return {
+                "code": "jig", "tax_class": "standard", "price_net": "5.00",
+                "translations": {"lt": {"name": "Džigas"}},
+                "option_labels": {"color": {"black": "Black"}, "rod-type": {"spin": "Spin"}},
+                "option_label_translations": {
+                    "color": {"black": {"lt": "Juoda", "pl": "Czarny"}},
+                },
+                "option_type_translations": {
+                    "color": {"lt": "Spalva", "pl": "Kolor"},
+                    "rod-type": {"lt": "Meškerės tipas"},
+                },
+                "variants": [{"code": "jig-b", "price_net": "5.00",
+                              "options": {"color": "black", "rod-type": "spin"}}],
+            }
+
+        from catalog.models import OptionType
+
+        OptionType.objects.create(code="rod-type", name="Tipas (admin)")
+        run = self._run([item()])
+        self.assertEqual(run.status, ImportRun.Status.DONE)
+        value = OptionValue.objects.get(option_type__code="color", code="black")
+        self.assertEqual(value.label, "Juoda")
+        self.assertEqual(value.translations.get(language_code="pl").label, "Czarny")
+        self.assertEqual(value.option_type.name, "Spalva")
+        self.assertEqual(value.option_type.translations.get(language_code="pl").name, "Kolor")
+        self.assertEqual(OptionType.objects.get(code="rod-type").name, "Tipas (admin)")
+        self.assertEqual(
+            OptionValue.objects.get(option_type__code="rod-type", code="spin").label, "Spin"
+        )
+        self.assertEqual(self._run([item()]).status, ImportRun.Status.DONE)
+        self.assertEqual(value.translations.count(), 1)
+
     def test_variant_features_are_imported_per_variant(self):
         run = self._run([
             {
