@@ -289,6 +289,14 @@ class CatalogImportTestCase(TestCase):
         self.assertEqual(self._run([item()]).status, ImportRun.Status.DONE)
         self.assertEqual(value.translations.count(), 2)
 
+        # kita prekė su ta pačia reikšme, bet be vertimų – lt tekstas lieka
+        plain = item()
+        plain.update(code="jig2", option_label_translations={}, option_type_translations={})
+        plain["variants"][0]["code"] = "jig2-b"
+        self.assertEqual(self._run([plain]).status, ImportRun.Status.DONE)
+        value.refresh_from_db()
+        self.assertEqual(value.label, "Juoda")
+
     def test_variant_features_are_imported_per_variant(self):
         run = self._run([
             {

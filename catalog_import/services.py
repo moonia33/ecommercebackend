@@ -1040,7 +1040,18 @@ def _sync_variant_options(
             defaults={"label": label},
         )
         dirty = []
-        if not created and opt_value.label != label:
+        # Feed'as be bazinės kalbos vertimo nenuima anksčiau feed'o išversto teksto
+        # (bazinės kalbos eilutė = paskutinis feed'o vertimas).
+        if (
+            not created
+            and opt_value.label != label
+            and (
+                (value_tr.get(base_lang) or "").strip()
+                or not opt_value.translations.filter(
+                    language_code=base_lang, label=opt_value.label
+                ).exists()
+            )
+        ):
             opt_value.label = label
             dirty.append("label")
         if value_meta:
