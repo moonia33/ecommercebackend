@@ -5342,3 +5342,285 @@ class OpsPurchaseOrderTests(TestCase):
         self.assertEqual(part["status"], "to_order")
         self.assertEqual(part["next_actions"][0], "add_to_cart")
         self.assertEqual(self._to_order()[0]["qty_total"], 2)
+
+
+class SplitShippingTests(CheckoutProviderConfirmTests):
+    """BZ-43: siuntimas kartu / atskirai (local + remote sandėliai)."""
+
+    def setUp(self):
+        super().setUp()
+        from catalog.models import Product, TaxClass, Variant
+        from checkout.models import CartItem
+        from shipping.models import ShippingMethod, ShippingRate
+
+        tax = TaxClass.objects.get(code="standard")
+        remote_wh = Warehouse.objects.create(
+            code="sup_wh", name="Tiekėjas", kind="remote", country_code="LT",
+            is_active=True)
+        product = Product.objects.create(
+            sku="P-R", name="Tiekėjo prekė", slug="tiekejo-preke",
+            tax_class=tax, is_active=True)
+        self.remote_variant = Variant.objects.create(
+            product=product, sku="SKU-R", name="Vnt",
+            price_eur="20.00", is_active=True)
+        self.remote_offer = InventoryItem.objects.create(
+            variant=self.remote_variant, warehouse=remote_wh,
+            qty_on_hand=5, qty_reserved=0)
+        cart = self.user.carts.get(shop=self.shop)
+        self.remote_item = CartItem.objects.create(
+            cart=cart, variant=self.remote_variant,
+            offer=self.remote_offer, qty=1)
+        self.local_item = CartItem.objects.filter(cart=cart).exclude(
+            id=self.remote_item.id).get()
+
+        sm, _ = ShippingMethod.objects.get_or_create(
+            code="dpd_courier", defaults={
+                "name": "DPD courier", "carrier_code": "dpd",
+                "is_active": True})
+        sm.is_active = True
+        sm.save()
+        self.rate, _ = ShippingRate.objects.update_or_create(
+            method=sm, country_code="LT",
+            defaults={"net_eur": "5.00", "is_active": True})
+
+    def _preview(self, **extra):
+        import json
+        return self.client.post(
+            "/api/v1/checkout/preview",
+            data=json.dumps({
+                "shipping_address_id": self.addr.id,
+                "shipping_method": "dpd_courier",
+                "payment_method": "bank_transfer",
+                **extra,
+            }),
+            content_type="application/json", HTTP_HOST="ops.local")
+
+    def _confirm_split(self, payment_method="bank_transfer", preference="split"):
+        import json
+        return self.client.post(
+            "/api/v1/checkout/confirm",
+            data=json.dumps({
+                "shipping_address_id": self.addr.id,
+                "shipping_method": "dpd_courier",
+                "payment_method": payment_method,
+                "shipping_preference": preference,
+                "consents": [
+                    {"kind": "terms", "document_version": "v1"},
+                    {"kind": "privacy", "document_version": "v1"},
+                ],
+            }),
+            content_type="application/json", HTTP_HOST="ops.local")
+
+    def test_cart_lists_groups(self):
+        res = self.client.get("/api/v1/checkout/cart", HTTP_HOST="ops.local")
+        self.assertEqual(res.status_code, 200, res.content[:400])
+        out = res.json()
+        self.assertTrue(out["split_available"])
+        groups = {g["key"]: g for g in out["shipping_groups"]}
+        self.assertEqual(groups["local"]["item_ids"], [self.local_item.id])
+        self.assertEqual(groups["remote"]["item_ids"], [self.remote_item.id])
+        self.assertEqual(
+            groups["remote"]["delivery_window"]["rule_code"], "remote-default")
+
+    def test_preview_together_charges_one_parcel(self):
+        res = self._preview()
+        self.assertEqual(res.status_code, 200, res.content[:400])
+        out = res.json()
+        self.assertEqual(out["shipping_preference"], "together")
+        self.assertTrue(out["split_available"])
+        self.assertEqual(out["shipments_count"], 1)
+        self.assertEqual(out["shipping_total"]["net"], "5.00")
+        self.assertTrue(all(g["shipping"] is None for g in out["shipping_groups"]))
+
+    def test_preview_split_charges_each_parcel(self):
+        out = self._preview(shipping_preference="split").json()
+        self.assertEqual(out["shipping_preference"], "split")
+        self.assertEqual(out["shipments_count"], 2)
+        self.assertEqual(out["shipping_total"]["net"], "10.00")
+        self.assertEqual(
+            [g["shipping"]["net"] for g in out["shipping_groups"]],
+            ["5.00", "5.00"])
+
+    def test_preview_split_non_eur_parcels_sum_to_total(self):
+        from datetime import date
+        from api.models import CurrencyRate
+
+        CurrencyRate.objects.update_or_create(currency="PLN", defaults={
+            "ecb_rate": Decimal("4.333000"), "ecb_rate_date": date(2026, 12, 15),
+            "buffer_percent": Decimal("0"), "manual_rate": None,
+            "rounding_mode": CurrencyRate.RoundingMode.EXACT, "is_active": True})
+        self.shop.currency = "PLN"
+        self.shop.save(update_fields=["currency"])
+        out = self._preview(shipping_preference="split").json()
+        self.assertEqual(out["shipping_total"]["currency"], "PLN")
+        groups = [g["shipping"] for g in out["shipping_groups"]]
+        self.assertEqual([g["net"] for g in groups], ["21.67", "21.67"])
+        for key in ("net", "vat", "gross"):
+            self.assertEqual(
+                sum(Decimal(g[key]) for g in groups),
+                Decimal(out["shipping_total"][key]), key)
+
+    def test_split_parcel_vat_sums_to_total(self):
+        self.rate.net_eur = Decimal("5.02")
+        self.rate.save()
+        out = self._preview(shipping_preference="split").json()
+        groups = [g["shipping"] for g in out["shipping_groups"]]
+        for key in ("net", "vat", "gross"):
+            self.assertEqual(
+                sum(Decimal(g[key]) for g in groups),
+                Decimal(out["shipping_total"][key]), key)
+
+    def test_free_shipping_coupon_needs_no_rate_with_fixed_prices(self):
+        from api.models import CurrencyRate
+        from catalog.models import VariantShopPrice
+        from promotions.models import Coupon
+
+        CurrencyRate.objects.filter(currency="PLN").delete()
+        self.shop.currency = "PLN"
+        self.shop.save(update_fields=["currency"])
+        for variant in (self.local_item.variant, self.remote_variant):
+            VariantShopPrice.objects.create(
+                shop=self.shop, variant=variant, net_amount=Decimal("40.00"),
+                source=VariantShopPrice.Source.MANUAL)
+        Coupon.objects.create(code="ship0", free_shipping=True, is_active=True)
+        res = self._preview(shipping_preference="split", coupon_code="ship0")
+        self.assertEqual(res.status_code, 200, res.content[:400])
+        self.assertEqual(res.json()["shipping_total"]["net"], "0.00")
+
+    def test_free_threshold_split_one_free_parcel(self):
+        # Prekės: 10 + 20 neto → 36.30 su PVM ≥ 30.
+        self.rate.free_over_gross_eur = Decimal("30.00")
+        self.rate.save()
+        out = self._preview(shipping_preference="split").json()
+        self.assertEqual(out["shipping_total"]["net"], "5.00")
+        self.assertEqual(
+            [g["shipping"]["net"] for g in out["shipping_groups"]],
+            ["0.00", "5.00"])
+        together = self._preview().json()
+        self.assertEqual(together["shipping_total"]["net"], "0.00")
+
+    def test_free_threshold_not_reached(self):
+        self.rate.free_over_gross_eur = Decimal("100.00")
+        self.rate.save()
+        out = self._preview(shipping_preference="split").json()
+        self.assertEqual(out["shipping_total"]["net"], "10.00")
+
+    def test_split_unavailable_falls_back_to_together(self):
+        self.remote_item.delete()
+        out = self._preview(shipping_preference="split").json()
+        self.assertFalse(out["split_available"])
+        self.assertEqual(out["shipping_preference"], "together")
+        self.assertEqual(out["shipping_total"]["net"], "5.00")
+
+    def test_confirm_split_persists_groups_and_totals(self):
+        res = self._confirm_split()
+        self.assertEqual(res.status_code, 200, res.content[:400])
+        order = Order.objects.get(id=res.json()["order_id"])
+        self.assertEqual(order.shipping_preference, "split")
+        self.assertEqual(order.shipping_charged_parcels, 2)
+        self.assertEqual(order.shipping_net, Decimal("10.00"))
+        lines = {ln.sku: ln.id for ln in order.lines.all()}
+        self.assertEqual(
+            [(g["key"], g["line_ids"]) for g in order.shipping_groups],
+            [("local", [lines["SKU-C"]]), ("remote", [lines["SKU-R"]])])
+        order.recalculate_totals()
+        self.assertEqual(order.shipping_net, Decimal("10.00"))
+
+        detail = self.client.get(
+            f"/api/v1/checkout/orders/{order.id}", HTTP_HOST="ops.local").json()
+        self.assertEqual(detail["shipping_preference"], "split")
+        self.assertEqual(
+            [g["shipping"]["net"] for g in detail["shipping_groups"]],
+            ["5.00", "5.00"])
+
+    def test_confirm_split_rejects_cod(self):
+        res = self._confirm_split(payment_method="cod")
+        self.assertEqual(res.status_code, 400, res.content[:400])
+        self.assertFalse(Order.objects.exists())
+        ok = self._confirm_split(payment_method="cod", preference="together")
+        self.assertEqual(ok.status_code, 200, ok.content[:400])
+
+    def test_payment_options_hide_cod_for_split(self):
+        base = "/api/v1/checkout/payment-options?country_code=LT&shipping_method=dpd_courier"
+        ids = [o["id"] for o in self.client.get(base, HTTP_HOST="ops.local").json()]
+        self.assertIn("cod", ids)
+        ids = [o["id"] for o in self.client.get(
+            base + "&shipping_preference=split", HTTP_HOST="ops.local").json()]
+        self.assertNotIn("cod", ids)
+
+    def test_charged_parcels_rule(self):
+        from checkout.shipping_split import charged_parcels
+        self.assertEqual(charged_parcels(
+            preference="split", groups_count=2,
+            physical_gross=Decimal("50"), free_over_gross=None), 2)
+        self.assertEqual(charged_parcels(
+            preference="split", groups_count=2,
+            physical_gross=Decimal("50"), free_over_gross=Decimal("50")), 1)
+        self.assertEqual(charged_parcels(
+            preference="together", groups_count=2,
+            physical_gross=Decimal("50"), free_over_gross=Decimal("50")), 0)
+        self.assertEqual(charged_parcels(
+            preference="together", groups_count=0,
+            physical_gross=Decimal("0"), free_over_gross=None), 0)
+
+    def test_split_order_label_shipment_carries_only_available_lines(self):
+        from checkout.fulfillment import sync_fulfillment_parts
+        from checkout.ops.shared import _get_or_create_primary_shipment
+        res = self._confirm_split()
+        order = Order.objects.get(id=res.json()["order_id"])
+        sync_fulfillment_parts(order)
+        shipment = _get_or_create_primary_shipment(order)
+        carried = {sl.order_line.sku: sl.qty for sl in shipment.lines.select_related("order_line")}
+        self.assertEqual(carried, {"SKU-C": 1})
+
+    def _remove_line_and_recalc(self, order, sku):
+        order.lines.filter(sku=sku).delete()
+        order.recalculate_totals()
+        return order
+
+    def test_removed_split_group_no_longer_charged(self):
+        order = Order.objects.get(id=self._confirm_split().json()["order_id"])
+        self._remove_line_and_recalc(order, "SKU-R")
+        self.assertEqual(order.shipping_net, Decimal("5.00"))
+
+    def test_removed_paid_group_keeps_free_parcel(self):
+        self.rate.free_over_gross_eur = Decimal("30.00")
+        self.rate.save()
+        order = Order.objects.get(id=self._confirm_split().json()["order_id"])
+        self.assertEqual(order.shipping_net, Decimal("5.00"))
+        self._remove_line_and_recalc(order, "SKU-R")
+        self.assertEqual(order.shipping_net, Decimal("0.00"))
+
+    def test_method_change_recomputes_free_parcels(self):
+        from checkout.shipping_split import recompute_charged_parcels
+        from shipping.models import ShippingMethod, ShippingRate
+        self.rate.free_over_gross_eur = Decimal("30.00")
+        self.rate.save()
+        order = Order.objects.get(
+            id=self._confirm_split(preference="together").json()["order_id"])
+        self.assertEqual(order.shipping_charged_parcels, 0)
+        locker, _ = ShippingMethod.objects.get_or_create(
+            code="dpd_locker", defaults={"name": "DPD locker", "is_active": True})
+        ShippingRate.objects.update_or_create(
+            method=locker, country_code="LT",
+            defaults={"net_eur": "2.00", "is_active": True})
+        order.shipping_method = "dpd_locker"
+        self.assertEqual(recompute_charged_parcels(order), 1)
+        order.shipping_method = "dpd_courier"
+        self.assertEqual(recompute_charged_parcels(order), 0)
+
+    def test_replaced_split_item_keeps_parcel_charge(self):
+        order = Order.objects.get(id=self._confirm_split().json()["order_id"])
+        old = order.lines.get(sku="SKU-R")
+        OrderLine.objects.create(
+            order=order, sku="SKU-R2", name="Replacement", variant=self.remote_variant,
+            offer=self.remote_offer, unit_net=old.unit_net, vat_rate=old.vat_rate, qty=1)
+        self._remove_line_and_recalc(order, "SKU-R")
+        self.assertEqual(order.shipping_net, Decimal("10.00"))
+
+    def test_warehouse_reclassification_keeps_parcel_charge(self):
+        from catalog.models import Warehouse
+        order = Order.objects.get(id=self._confirm_split().json()["order_id"])
+        Warehouse.objects.filter(code="sup_wh").update(kind="local")
+        order.recalculate_totals()
+        self.assertEqual(order.shipping_net, Decimal("10.00"))

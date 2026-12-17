@@ -384,3 +384,19 @@ class CurrencyConversionTests(TestCase):
         with self.assertRaises(HttpError) as ctx:
             checkout_preview(req, payload)
         self.assertEqual(ctx.exception.status_code, 400)
+
+    def test_free_shipping_threshold_converted_to_shop_currency(self):
+        from checkout.services import get_free_shipping_threshold
+        from shipping.models import ShippingMethod, ShippingRate
+
+        sm, _ = ShippingMethod.objects.get_or_create(code="pl-courier", defaults={"name": "Kurjeris"})
+        ShippingRate.objects.update_or_create(
+            method=sm, country_code="PL",
+            defaults={"net_eur": Decimal("5.00"), "free_over_gross_eur": Decimal("100.00"), "is_active": True},
+        )
+        self.assertEqual(
+            get_free_shipping_threshold(shipping_method="pl-courier", country_code="PL"),
+            Decimal("100.00"))
+        self.assertEqual(
+            get_free_shipping_threshold(shipping_method="pl-courier", country_code="PL", currency="PLN"),
+            convert_eur_net_to_currency(unit_net_eur=Decimal("100.00"), currency="PLN", apply_rounding=False))

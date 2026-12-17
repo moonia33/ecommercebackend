@@ -353,16 +353,38 @@ def checkout_preview(request, payload: CheckoutPreviewIn):
         if discount_net <= 0 and (is_digital or not coupon.is_free_shipping_for(shipping_method=shipping_method)):
             raise HttpError(400, "Coupon is not applicable to cart items")
 
-    if is_digital:
-        shipping_net = Decimal("0.00")
-    else:
+    from checkout.shipping_split import (
+        PREF_SPLIT, build_shipping_groups, charged_parcels, resolve_preference,
+        split_available)
+
+    groups = [] if is_digital else build_shipping_groups(items=items, out_items=out_items)
+    can_split = split_available(groups)
+    shipping_preference = resolve_preference(
+        getattr(payload, "shipping_preference", None), groups)
+    parcels = 0
+    unit_shipping_net = Decimal("0.00")
+    shop_currency = items_total.currency or "EUR"
+    if not is_digital:
         try:
-            shipping_net = get_shipping_net(shipping_method=shipping_method, country_code=country_code)
+            unit_shipping_net = get_shipping_net(shipping_method=shipping_method, country_code=country_code)
         except ValueError:
             raise HttpError(400, "Unsupported shipping_method")
+        physical_gross = sum(
+            (Decimal(o.line_total.gross) for o in out_items if not o.is_gift_card),
+            Decimal("0.00"))
+        parcels = charged_parcels(
+            preference=shipping_preference,
+            groups_count=len(groups),
+            physical_gross=physical_gross,
+            free_over_gross=get_free_shipping_threshold(
+                shipping_method=shipping_method, country_code=country_code,
+                currency=shop_currency),
+        )
 
+    charged = parcels
     if coupon and coupon.is_free_shipping_for(shipping_method=shipping_method):
-        shipping_net = Decimal("0.00")
+        parcels = 0
+    shipping_net = unit_shipping_net * parcels
     tax_class = get_shipping_tax_class()
     if not tax_class or reverse_charge:
         shipping_vat_rate = Decimal("0")
@@ -371,15 +393,31 @@ def checkout_preview(request, payload: CheckoutPreviewIn):
             country_code=country_code, tax_class=tax_class)
     from pricing.currency import convert_eur_net_to_currency
 
-    shop_currency = items_total.currency or "EUR"
-    shipping_net_cur = convert_eur_net_to_currency(
-        unit_net_eur=shipping_net,
+    unit_shipping_net_cur = convert_eur_net_to_currency(
+        unit_net_eur=unit_shipping_net,
         currency=shop_currency,
         vat_rate=shipping_vat_rate,
         apply_rounding=False,
-    )
+    ) if parcels else Decimal("0.00")
     shipping_money = money_from_net(
-        currency=shop_currency, unit_net=shipping_net_cur, vat_rate=shipping_vat_rate, qty=1)
+        currency=shop_currency, unit_net=unit_shipping_net_cur,
+        vat_rate=shipping_vat_rate, qty=max(parcels, 1))
+
+    shipments_count = 0 if is_digital else (
+        len(groups) if shipping_preference == PREF_SPLIT else min(1, len(groups)))
+    group_out: list[ShippingGroupOut] = []
+    # Split: nemokama(-os) siunta(-os) – pirmosios (local), likusios mokamos.
+    free_groups = max(0, shipments_count - parcels)
+    for idx, g in enumerate(groups):
+        group_shipping = None
+        if shipping_preference == PREF_SPLIT:
+            m = money_from_net(
+                currency=shop_currency,
+                unit_net=(Decimal("0.00") if idx < free_groups else unit_shipping_net_cur),
+                vat_rate=shipping_vat_rate, qty=1)
+            group_shipping = MoneyOut(
+                currency=shop_currency, net=m.net, vat_rate=m.vat_rate, vat=m.vat, gross=m.gross)
+        group_out.append(ShippingGroupOut(**g, shipping=group_shipping))
 
     fee_pairs = calculate_fees(
         currency=shop_currency,
@@ -438,6 +476,11 @@ def checkout_preview(request, payload: CheckoutPreviewIn):
         is_digital=is_digital,
         items=out_items,
         delivery_window=delivery_window,
+        shipping_preference=shipping_preference,
+        split_available=can_split,
+        shipments_count=shipments_count,
+        charged_parcels=charged,
+        shipping_groups=group_out,
         items_total=items_total,
         discount_total=discount_total,
         shipping_total=shipping_total,
@@ -612,10 +655,16 @@ def checkout_confirm(request, payload: CheckoutConfirmIn):
             payment_method=payment_method,
             channel=channel,
             coupon_code=coupon_code,
+            shipping_preference=(payload.shipping_preference or "together"),
         ),
     )
 
     country_code = preview.country_code
+    if (preview.shipping_preference == Order.ShippingPreference.SPLIT
+            and provider == PaymentIntent.Provider.COD):
+        # Dvi siuntos = dvi išperkamosios sumos — COD siunčiant atskirai nesiūlomas.
+        raise HttpError(
+            400, "Payment method not available for split shipping")
 
     # Tas pats sprendimas kaip preview — persistuojam order'yje, kad
     # recalculate_totals()/sąskaitos/RMA liktų deterministiniai.
@@ -677,6 +726,8 @@ def checkout_confirm(request, payload: CheckoutConfirmIn):
             reverse_charge=reverse_charge,
             customer_vat_no=((addr.company_vat_no or "").strip() if addr else ""),
             shipping_method=shipping_method,
+            shipping_preference=preview.shipping_preference,
+            shipping_charged_parcels=preview.charged_parcels,
             delivery_min_date=dw_min,
             delivery_max_date=dw_max,
             delivery_eta_kind=dw_kind,
@@ -777,6 +828,21 @@ def checkout_confirm(request, payload: CheckoutConfirmIn):
             )
 
         OrderLine.objects.bulk_create(lines)
+        line_id_by_item = {
+            int(it.id): int(ln.id) for it, ln in zip(items, lines)}
+        order.shipping_groups = [
+            {
+                "key": g.key,
+                "line_ids": [line_id_by_item[i] for i in g.item_ids
+                             if i in line_id_by_item],
+                "delivery_window": (
+                    g.delivery_window.model_dump() if g.delivery_window else None),
+                "shipping": (
+                    {k: str(v) for k, v in g.shipping.model_dump().items()}
+                    if g.shipping else None),
+            }
+            for g in preview.shipping_groups
+        ]
 
         try:
             reserve_inventory_for_order(order_id=order.id)
@@ -832,6 +898,7 @@ def checkout_confirm(request, payload: CheckoutConfirmIn):
 
         order.recalculate_totals()
         order.save(update_fields=[
+            "shipping_groups",
             "items_net",
             "items_vat",
             "items_gross",

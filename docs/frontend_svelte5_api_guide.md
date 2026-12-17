@@ -204,6 +204,31 @@ Idempotency:
 
 - `checkout/confirm` siųsti su `Idempotency-Key` header.
 
+### Siuntimas kartu / atskirai (BZ-43)
+
+Fizinės prekės skirstomos į grupes pagal sandėlį: `local` (savas / centrinis
+sandėlis) ir `remote` (tiekėjų sandėliai). Dovanų kortelės į grupes nepatenka.
+
+- `GET /checkout/cart` ir `POST /checkout/preview` grąžina
+  `shipping_groups: [{key, item_ids, delivery_window, shipping}]` ir
+  `split_available`. Grupės terminas – vėliausias jos prekių terminas.
+- `split_available=true`, kai yra abi grupės ir nuotolinės prekės atvyks
+  vėliau. Tada checkout'e rodyti pasirinkimą:
+  - `together` (numatytasis) – viena siunta, terminas = vėliausias
+    (`delivery_window`), viena pristatymo kaina;
+  - `split` – kiekviena grupė atskira siunta su savo terminu ir pilna
+    pristatymo kaina (`shipping_groups[].shipping`).
+- `shipping_preference` siųsti į `preview` ir `confirm` (tą pačią reikšmę).
+  Jei split negalimas, BE grąžina `shipping_preference="together"`.
+- Nemokamo pristatymo riba (`ShippingRate.free_over_gross_eur`, prekių suma
+  su PVM, prieš kuponą): `together` – siunta nemokama; `split` – viena siunta
+  nemokama (pirmoji, `local`), kita mokama.
+- `split` atveju COD nesiūlomas: `payment-options` / `payment-methods`
+  kviesti su `&shipping_preference=split`; `confirm` su `cod` → 400.
+- Preview taip pat grąžina `shipments_count` ir `charged_parcels`.
+- Užsakymo detalė (`GET /checkout/orders/{id}`): `shipping_preference`,
+  `shipping_groups: [{key, line_ids, delivery_window, shipping}]`.
+
 ### Online mokėjimas (Montonio)
 
 `payment_method` reikšmės `checkout/confirm` payload'e:

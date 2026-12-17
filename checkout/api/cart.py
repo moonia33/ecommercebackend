@@ -61,11 +61,16 @@ def get_cart(request, country_code: str | None = None, channel: str = "normal"):
         shop_id=_request_shop_id(request),
         language_code=get_request_language_code(request),
     )
+    from checkout.shipping_split import build_shipping_groups, split_available
+
+    groups = build_shipping_groups(items=items, out_items=out_items)
     return CartOut(
         country_code=country_code,
         items=out_items,
         items_total=items_total,
         delivery_window=delivery_window,
+        shipping_groups=[ShippingGroupOut(**g) for g in groups],
+        split_available=split_available(groups),
     )
 
 
