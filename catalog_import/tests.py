@@ -249,6 +249,12 @@ class CatalogImportTestCase(TestCase):
         self.assertEqual(buoyancy.feature.name, "Masalo tipas")
         self.assertEqual(buoyancy.feature_value.label, "Skęstantis")
 
+        # pataisytas feed'o lt vertimas pakeičia ankstesnį (automatinį) tekstą
+        self._run([item({"en": "Buoyancy", "lt": "Plūdrumas"},
+                         {"en": "Sinking", "lt": "Skęstantis masalas"})])
+        buoyancy.feature_value.refresh_from_db()
+        self.assertEqual(buoyancy.feature_value.label, "Skęstantis masalas")
+
     def test_option_translations(self):
         def item():
             return {
@@ -281,7 +287,7 @@ class CatalogImportTestCase(TestCase):
             OptionValue.objects.get(option_type__code="rod-type", code="spin").label, "Spin"
         )
         self.assertEqual(self._run([item()]).status, ImportRun.Status.DONE)
-        self.assertEqual(value.translations.count(), 1)
+        self.assertEqual(value.translations.count(), 2)
 
     def test_variant_features_are_imported_per_variant(self):
         run = self._run([
