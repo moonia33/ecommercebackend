@@ -131,6 +131,9 @@ Klaidos visada per `GET /ops/imports/runs/{id}/items?status=error` — ten `row_
 | `weight_g`, `length_cm`, `width_cm`, `height_cm` | int | ne | Logistika (default variante). |
 | `translations` | object | **taip** | `translations.lt` **privaloma** (`name` negali būti tuščias). `lt` → baziniai `Product` laukai; kitos kalbos → `ProductTranslation`. `slug` siunčiamas kaip hint'as — platforma užtikrina unikalumą (suffix `-2`, `-3`...). |
 | `features` | array | ne | Spec. charakteristikos (filtrams). `Feature`/`FeatureValue` auto-create pagal `code`/`value`. **Failas yra source of truth**: prekės feature'ai, kurių nėra faile, ištrinami. |
+| `option_labels` | object | ne | Option value rodomi pavadinimai: `{"size": {"2xl": "2XL"}}` → `OptionValue.label`. |
+| `option_label_translations` | object | ne | Option value vertimai: `{"color": {"black": {"lt": "Juoda", "pl": "Czarny"}}}`. Bazinės kalbos (`lt`) vertimas tampa `OptionValue.label` (pirmenybė prieš `option_labels`), kitos kalbos → `OptionValueTranslation`. |
+| `option_type_translations` | object | ne | Option tipo vertimai: `{"color": {"lt": "Spalva", "pl": "Kolor"}}`. `lt` keičia `OptionType.name` tik kai jis automatinis (iš kodo ar ankstesnio feed'o) – admine taisytas neperrašomas; kitos kalbos → `OptionTypeTranslation`. |
 | `images` | array | ne | `url` privalomas → sukuriamas `ProductImage` su `image_url`; Celery `ingest_product_image_task` atsiunčia originalą į object storage (R2) ir generuoja AVIF/WebP renditions. Rekomenduota: ≥1200px kraštinė, ≤8MB, JPEG/PNG/WebP. **Bendra galerija** — rodoma visoms variantams. |
 | `stock` | object | ne | `{"<warehouse_code>": <qty>}` → `qty_on_hand` default variantui. Nežinomas warehouse → item ERROR. `qty >= 0`. |
 | `offers` | object | ne | `{"<warehouse_code>": {"price_net", "cost_net", "discount_percent"}}` → default varianto `InventoryItem` (žr. 3.3). |
@@ -231,7 +234,7 @@ Item būsenos: `ok` / `error` / `skipped` (dry-run metu).
 3. `code` turi būti stabilus tarp run'ų — tai upsert raktas. Kodai keičiantis = naujos prekės + senos lieka (upsert režime).
 4. `price_net` — string su tašku (`"19.99"`), be PVM, EUR.
 5. `product_group_code`: bazinė prekė + visi jos variantai turi tą patį kodą (pvz. `xxxx`, variantai `xxxx-M`/`xxxx-L` su `product_group_code: "xxxx"`). Front'e tai naudojama vienai kortelei su min–max kaina.
-6. Feature/option kodai — stabilūs slug'ai (`"size"`, `"color"`, `"m"`, `"red"`), ne laisvi tekstai. Vertimus siųsti per `name_translations`/`value_translations`.
+6. Feature/option kodai — stabilūs slug'ai (`"size"`, `"color"`, `"m"`, `"red"`), ne laisvi tekstai. Vertimus siųsti per `name_translations`/`value_translations`. Bazinės kalbos (`lt`) vertimas tampa `Feature.name` / `FeatureValue.label`, jei dabartinis tekstas automatinis (kodas arba ankstesnė feed'o reikšmė); admine taisyti tekstai neperrašomi.
 7. `full_sync` režimą naudoti tik kai failas tikrai yra **pilnas** to `source` katalogas.
 8. Dideli failai (>~10k prekių) — skaldyti į kelis dokumentus arba `apply_async=1`.
 

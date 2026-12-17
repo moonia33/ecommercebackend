@@ -135,6 +135,11 @@ class ImportProductIn(Schema):
     option_labels: dict[str, dict[str, str]] = {}
     # option value numeric meta: {"casting-weight": {"10-40-g": {num,num_max,unit}}}
     option_value_meta: dict[str, dict[str, OptionValueMetaIn]] = {}
+    # option value vertimai: {"color": {"black": {"lt": "Juoda", "pl": "Czarny"}}};
+    # bazinės kalbos (lt) vertimas tampa OptionValue.label
+    option_label_translations: dict[str, dict[str, dict[str, str]]] = {}
+    # option tipo vertimai: {"color": {"lt": "Spalva", "pl": "Kolor"}}
+    option_type_translations: dict[str, dict[str, str]] = {}
     images: list[ImportImageIn] = []
     videos: list[ImportVideoIn] = []
     # warehouse_code -> qty (product-level stock goes to the default variant)

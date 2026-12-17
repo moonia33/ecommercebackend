@@ -596,10 +596,13 @@ def _humanize(code: str) -> str:
 
 
 def _first_translation(translations: dict[str, str]) -> str:
-    """Pick the display string: 'en' first, then any non-empty value."""
-    en = (translations.get("en") or "").strip()
-    if en:
-        return en
+    """Bazinė kalba (lt), tada en, tada bet kuri netuščia reikšmė."""
+    from api.i18n import get_default_language_code
+
+    for lang in (get_default_language_code(), "en"):
+        value = (translations.get(lang) or "").strip()
+        if value:
+            return value
     for t in translations.values():
         t = (t or "").strip()
         if t:
@@ -607,7 +610,23 @@ def _first_translation(translations: dict[str, str]) -> str:
     return ""
 
 
+def _feed_texts(translations: dict[str, str]) -> set[str]:
+    """Visos feed'o vertimų reikšmės – automatiniai (ne admine taisyti) tekstai."""
+    return {t.strip() for t in translations.values() if t and t.strip()}
+
+
+def _keeps_feed_base_text(obj, translations: dict[str, str], base_lang: str, field: str, current: str) -> bool:
+    """Feed'as be bazinės kalbos vertimo nenuima anksčiau feed'o išversto teksto
+    (bazinės kalbos vertimo eilutė = paskutinis feed'o vertimas)."""
+    return not (translations.get(base_lang) or "").strip() and obj.translations.filter(
+        language_code=base_lang, **{field: current}
+    ).exists()
+
+
 def _upsert_feature_value(f: ImportFeatureIn) -> tuple[Feature, FeatureValue]:
+    from api.i18n import get_default_language_code
+
+    base_lang = get_default_language_code()
     # Canonical code: feeds send both 'ball_bearings' and 'ball-bearings'
     # for the same attribute; normalize so they share one Feature row.
     code = f.code.strip().lower().replace("_", "-")
@@ -616,12 +635,18 @@ def _upsert_feature_value(f: ImportFeatureIn) -> tuple[Feature, FeatureValue]:
         code=code, defaults={"name": humanized}
     )
     name_from_feed = _first_translation(f.name_translations)
-    # Refresh the display name only when it is still the raw/auto code —
-    # names curated in the admin are never overwritten by imports.
-    if name_from_feed and (
+    # Refresh the display name only when it is still the raw/auto code or an
+    # earlier feed text (stored translation rows) — admin-curated names stay.
+    if name_from_feed and feature.name != name_from_feed and (
         created
         or not feature.name.strip()
-        or feature.name in {f.code, code, humanized}
+        or (
+            feature.name in {
+                f.code, code, humanized, *_feed_texts(f.name_translations),
+                *feature.translations.values_list("name", flat=True),
+            }
+            and not _keeps_feed_base_text(feature, f.name_translations, base_lang, "name", feature.name)
+        )
     ):
         feature.name = name_from_feed
         feature.save(update_fields=["name"])
@@ -655,8 +680,16 @@ def _upsert_feature_value(f: ImportFeatureIn) -> tuple[Feature, FeatureValue]:
     if f.unit and value.unit != f.unit:
         value.unit = f.unit
         value_dirty.append("unit")
-    if label_from_feed and (
-        v_created or not value.label.strip() or value.label == value.value
+    if label_from_feed and value.label != label_from_feed and (
+        v_created
+        or not value.label.strip()
+        or (
+            value.label in {
+                value.value, _humanize(f.value), *_feed_texts(f.value_translations),
+                *value.translations.values_list("value", flat=True),
+            }
+            and not _keeps_feed_base_text(value, f.value_translations, base_lang, "value", value.label)
+        )
     ):
         value.label = label_from_feed
         value_dirty.append("label")
@@ -863,7 +896,8 @@ def _sync_variants(
         variant.save()
         _sync_variant_options(
             product, variant, spec.options, item.option_labels,
-            item.option_value_meta,
+            item.option_value_meta, item.option_label_translations,
+            item.option_type_translations,
         )
         _sync_variant_features(variant, spec)
         img_keep_ids.extend(_sync_variant_images(product, variant, spec))
@@ -969,7 +1003,11 @@ def _sync_variant_options(
     options: dict[str, str],
     option_labels: dict[str, dict[str, str]] | None = None,
     option_value_meta: dict | None = None,
+    label_translations: dict[str, dict[str, dict[str, str]]] | None = None,
+    type_translations: dict[str, dict[str, str]] | None = None,
 ) -> None:
+    from api.i18n import get_default_language_code
+
     if not options:
         # Produkto options dingo (n -> 0 importas): išvalom senas
         # varianto option eilutes, kad filtruose nesimatytų.
@@ -977,6 +1015,9 @@ def _sync_variant_options(
         return
     labels = option_labels or {}
     meta = option_value_meta or {}
+    label_tr = label_translations or {}
+    type_tr = type_translations or {}
+    base_lang = get_default_language_code()
     value_ids = []
     for raw_type_code, value_code in options.items():
         type_code = raw_type_code.strip().lower().replace("_", "-")
@@ -990,9 +1031,24 @@ def _sync_variant_options(
         if value_meta and value_meta.unit and opt_type.unit != value_meta.unit:
             opt_type.unit = value_meta.unit
             opt_type.save(update_fields=["unit"])
+        names = type_tr.get(type_code) or type_tr.get(raw_type_code) or {}
+        base_name = (names.get(base_lang) or "").strip()
+        # Admine taisytas pavadinimas neperrašomas – tik automatinis (iš kodo,
+        # feed'o ar ankstesnio feed'o vertimo eilučių).
+        if base_name and opt_type.name != base_name and opt_type.name in {
+            _humanize(type_code).title(), *_feed_texts(names),
+            *opt_type.translations.values_list("name", flat=True),
+        }:
+            opt_type.name = base_name
+            opt_type.save(update_fields=["name"])
+        _sync_label_translations(opt_type, names, "name")
         ProductOptionType.objects.get_or_create(product=product, option_type=opt_type)
+        value_tr = (
+            label_tr.get(type_code) or label_tr.get(raw_type_code) or {}
+        ).get(value_code) or {}
         label = (
-            (labels.get(type_code) or labels.get(raw_type_code) or {}).get(value_code)
+            (value_tr.get(base_lang) or "").strip()
+            or (labels.get(type_code) or labels.get(raw_type_code) or {}).get(value_code)
             or _humanize(value_code).title()
         )
         opt_value, created = OptionValue.objects.get_or_create(
@@ -1001,7 +1057,11 @@ def _sync_variant_options(
             defaults={"label": label},
         )
         dirty = []
-        if not created and opt_value.label != label:
+        if (
+            not created
+            and opt_value.label != label
+            and not _keeps_feed_base_text(opt_value, value_tr, base_lang, "label", opt_value.label)
+        ):
             opt_value.label = label
             dirty.append("label")
         if value_meta:
@@ -1016,6 +1076,7 @@ def _sync_variant_options(
                 dirty.append("unit")
         if dirty:
             opt_value.save(update_fields=dirty)
+        _sync_label_translations(opt_value, value_tr, "label")
         VariantOptionValue.objects.update_or_create(
             variant=variant,
             option_type=opt_type,
@@ -1025,6 +1086,21 @@ def _sync_variant_options(
     VariantOptionValue.objects.filter(variant=variant).exclude(
         option_value_id__in=value_ids
     ).delete()
+
+
+def _sync_label_translations(obj, translations: dict[str, str], field: str) -> None:
+    """Feed'o vertimų eilutės (ir bazinės kalbos – žymi paskutinį feed'o tekstą); tik pasikeitę."""
+    wanted = {
+        lang: text.strip() for lang, text in translations.items() if text and text.strip()
+    }
+    if not wanted:
+        return
+    current = dict(
+        obj.translations.filter(language_code__in=wanted).values_list("language_code", field)
+    )
+    for lang, text in wanted.items():
+        if current.get(lang) != text:
+            obj.translations.update_or_create(language_code=lang, defaults={field: text})
 
 
 def _sync_stock(product: Product, variants: list[Variant], item: ImportProductIn) -> None:
