@@ -615,7 +615,18 @@ def _feed_texts(translations: dict[str, str]) -> set[str]:
     return {t.strip() for t in translations.values() if t and t.strip()}
 
 
+def _keeps_feed_base_text(obj, translations: dict[str, str], base_lang: str, field: str, current: str) -> bool:
+    """Feed'as be bazinės kalbos vertimo nenuima anksčiau feed'o išversto teksto
+    (bazinės kalbos vertimo eilutė = paskutinis feed'o vertimas)."""
+    return not (translations.get(base_lang) or "").strip() and obj.translations.filter(
+        language_code=base_lang, **{field: current}
+    ).exists()
+
+
 def _upsert_feature_value(f: ImportFeatureIn) -> tuple[Feature, FeatureValue]:
+    from api.i18n import get_default_language_code
+
+    base_lang = get_default_language_code()
     # Canonical code: feeds send both 'ball_bearings' and 'ball-bearings'
     # for the same attribute; normalize so they share one Feature row.
     code = f.code.strip().lower().replace("_", "-")
@@ -629,10 +640,13 @@ def _upsert_feature_value(f: ImportFeatureIn) -> tuple[Feature, FeatureValue]:
     if name_from_feed and feature.name != name_from_feed and (
         created
         or not feature.name.strip()
-        or feature.name in {
-            f.code, code, humanized, *_feed_texts(f.name_translations),
-            *feature.translations.values_list("name", flat=True),
-        }
+        or (
+            feature.name in {
+                f.code, code, humanized, *_feed_texts(f.name_translations),
+                *feature.translations.values_list("name", flat=True),
+            }
+            and not _keeps_feed_base_text(feature, f.name_translations, base_lang, "name", feature.name)
+        )
     ):
         feature.name = name_from_feed
         feature.save(update_fields=["name"])
@@ -669,10 +683,13 @@ def _upsert_feature_value(f: ImportFeatureIn) -> tuple[Feature, FeatureValue]:
     if label_from_feed and value.label != label_from_feed and (
         v_created
         or not value.label.strip()
-        or value.label in {
-            value.value, _humanize(f.value), *_feed_texts(f.value_translations),
-            *value.translations.values_list("value", flat=True),
-        }
+        or (
+            value.label in {
+                value.value, _humanize(f.value), *_feed_texts(f.value_translations),
+                *value.translations.values_list("value", flat=True),
+            }
+            and not _keeps_feed_base_text(value, f.value_translations, base_lang, "value", value.label)
+        )
     ):
         value.label = label_from_feed
         value_dirty.append("label")
@@ -1040,17 +1057,10 @@ def _sync_variant_options(
             defaults={"label": label},
         )
         dirty = []
-        # Feed'as be bazinės kalbos vertimo nenuima anksčiau feed'o išversto teksto
-        # (bazinės kalbos eilutė = paskutinis feed'o vertimas).
         if (
             not created
             and opt_value.label != label
-            and (
-                (value_tr.get(base_lang) or "").strip()
-                or not opt_value.translations.filter(
-                    language_code=base_lang, label=opt_value.label
-                ).exists()
-            )
+            and not _keeps_feed_base_text(opt_value, value_tr, base_lang, "label", opt_value.label)
         ):
             opt_value.label = label
             dirty.append("label")

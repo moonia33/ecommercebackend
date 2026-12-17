@@ -255,6 +255,13 @@ class CatalogImportTestCase(TestCase):
         buoyancy.feature_value.refresh_from_db()
         self.assertEqual(buoyancy.feature_value.label, "Skęstantis masalas")
 
+        # kita prekė be lt vertimo (tik en / be vertimų) – lt tekstai lieka
+        self._run([item({"en": "Buoyancy"}, {"en": "Sinking"})])
+        self._run([item({}, {})])
+        buoyancy.feature_value.refresh_from_db()
+        buoyancy.feature_value.feature.refresh_from_db()
+        self.assertEqual(buoyancy.feature_value.label, "Skęstantis masalas")
+
     def test_option_translations(self):
         def item():
             return {
