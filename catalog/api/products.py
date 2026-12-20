@@ -421,7 +421,8 @@ def _highlight_localized_name(text: str, query: str) -> str:
     """Safely highlight query tokens in a localized product name with <mark>."""
     if not text:
         return ""
-    tokens = [t for t in (query or "").strip().split() if len(t) >= 2]
+    text = unicodedata.normalize("NFC", text)
+    tokens = [t for t in unicodedata.normalize("NFC", query or "").strip().split() if len(t) >= 2]
     if not tokens:
         return html.escape(text)
     folded_text = "".join(_fold_char(ch) for ch in text)

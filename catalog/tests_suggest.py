@@ -40,6 +40,11 @@ class LocalizedSuggestTests(TestCase):
             _highlight_localized_name("Ładowarka samochodowa", "ładowarka"),
             "<mark>Ładowarka</mark> samochodowa",
         )
+        # NFD decomposed accent (e + combining ogonek)
+        self.assertEqual(
+            _highlight_localized_name("We\u0328dka spinningowa", "wedka"),
+            "<mark>Wędka</mark> spinningowa",
+        )
 
     @patch("search.services.search_suggest")
     def test_suggest_uses_localized_name_html_instead_of_typesense_lt_name(self, mock_suggest):
