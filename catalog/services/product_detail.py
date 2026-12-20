@@ -6,6 +6,7 @@ from django.conf import settings
 from django.utils import timezone
 from ninja.errors import HttpError
 
+from api.i18n import translation_lookup_languages
 from catalog.content_blocks import get_content_blocks_for_product
 from catalog.localization import (
     slug_alternates,
@@ -17,7 +18,7 @@ from catalog.localization import (
     localize_option_value,
     localize_product,
 )
-from catalog.models import InventoryItem, Warehouse
+from catalog.models import InventoryItem, Warehouse, WarehouseTranslation
 from catalog.shop_pricing import resolve_shop_variant_price
 from catalog.services.image_out import image_out
 from catalog.services.money import effective_offer_unit_net, money_out, price_offer, shop_money_out
@@ -112,6 +113,31 @@ def build_product_detail_payload(
         .distinct()
         .order_by("sort_order", "code")
     )
+    local_wh_ids = {int(w.id) for w in shown_local}
+    for v in variants_qs:
+        for ii in v.inventory_items.all():
+            w = ii.warehouse
+            if getattr(w, "kind", "local") == "local" and w.code not in store_codes and w.is_active:
+                local_wh_ids.add(int(w.id))
+    wh_localized_names: dict[int, str] = {}
+    if local_wh_ids:
+        langs = translation_lookup_languages(language_code)
+        if langs:
+            order_idx = {lang: i for i, lang in enumerate(langs)}
+            best_wh: dict[int, tuple[int, str]] = {}
+            for tr in WarehouseTranslation.objects.filter(
+                warehouse_id__in=local_wh_ids,
+                language_code__in=langs,
+            ).only("warehouse_id", "language_code", "name"):
+                tname = (tr.name or "").strip()
+                if not tname:
+                    continue
+                idx = order_idx.get((tr.language_code or "").lower(), 10_000)
+                wid = int(tr.warehouse_id)
+                prev = best_wh.get(wid)
+                if prev is None or idx < prev[0]:
+                    best_wh[wid] = (idx, tname)
+            wh_localized_names = {wid: val[1] for wid, val in best_wh.items()}
     for v in variants_qs:
         inv_all = list(v.inventory_items.all())
         visibility = InventoryItem.OfferVisibility.OUTLET if channel == "outlet" else InventoryItem.OfferVisibility.NORMAL
@@ -205,7 +231,12 @@ def build_product_detail_payload(
                     named.setdefault(w.id, (w, []))[1].append(ii)
             lines = [{"code": store_code_list[0], "name": "", "is_store": True, **_stock_line("local", store)}]
             for w, items in sorted(named.values(), key=lambda r: (r[0].sort_order, r[0].code)):
-                lines.append({"code": w.code, "name": w.name, "is_store": False, **_stock_line("local", items)})
+                lines.append({
+                    "code": w.code,
+                    "name": wh_localized_names.get(int(w.id), w.name),
+                    "is_store": False,
+                    **_stock_line("local", items),
+                })
             return lines
 
         price_res = resolve_shop_variant_price(

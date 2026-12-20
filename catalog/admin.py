@@ -63,6 +63,7 @@ from .models import (
     VariantOptionValue,
     VariantPriceHistory,
     Warehouse,
+    WarehouseTranslation,
 )
 from .widgets import TableEditorWidget, ToastUIMarkdownWidget
 
@@ -953,6 +954,24 @@ class VariantAdmin(admin.ModelAdmin):
         return 0
 
 
+class WarehouseTranslationInline(admin.TabularInline):
+    model = WarehouseTranslation
+    extra = 0
+
+    class Form(forms.ModelForm):
+        language_code = forms.ChoiceField(choices=())
+
+        class Meta:
+            model = WarehouseTranslation
+            fields = "__all__"
+
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            apply_language_code_choices(self, exclude_default=True)
+
+    form = Form
+
+
 @admin.register(Warehouse)
 class WarehouseAdmin(admin.ModelAdmin):
     list_display = (
@@ -969,6 +988,7 @@ class WarehouseAdmin(admin.ModelAdmin):
     list_filter = ("is_active", "kind", "fulfillment_route", "country_code")
     search_fields = ("code", "name", "city")
     ordering = ("sort_order", "code")
+    inlines = (WarehouseTranslationInline,)
 
 
 @admin.register(InventoryItem)

@@ -3,7 +3,7 @@ from __future__ import annotations
 from ninja import Router
 from ninja.errors import HttpError
 
-from api.i18n import get_request_language_code, translation_fallback_chain
+from api.i18n import get_request_language_code, translation_fallback_chain, translation_lookup_languages
 from api.shop_context import (
     get_request_country_code,
     get_request_shop,
@@ -12,11 +12,48 @@ from api.shop_context import (
     shop_context_strict,
 )
 
-from .models import ShippingCountry, ShippingCountryTranslation, ShopShippingMethodPolicy
+from .models import (
+    ShippingCountry,
+    ShippingCountryTranslation,
+    ShippingMethodTranslation,
+    ShopShippingMethodPolicy,
+)
 from .schemas import ShippingCountryOut, ShippingMethodPublicOut, ShippingMoneyOut
 
 
 router = Router(tags=["shipping"])
+
+
+def localize_shipping_method_names(
+    methods: list,
+    *,
+    language_code: str,
+    shop=None,
+) -> dict[int, str]:
+    if not methods:
+        return {}
+    langs = translation_lookup_languages(language_code, shop=shop)
+    if not langs:
+        return {int(m.id): m.name for m in methods}
+    order_index = {lang: i for i, lang in enumerate(langs)}
+    method_ids = [int(m.id) for m in methods]
+    best_by_id: dict[int, tuple[int, str]] = {}
+    for tr in ShippingMethodTranslation.objects.filter(
+        shipping_method_id__in=method_ids,
+        language_code__in=langs,
+    ).only("shipping_method_id", "language_code", "name"):
+        name = (tr.name or "").strip()
+        if not name:
+            continue
+        idx = order_index.get((tr.language_code or "").lower(), 10_000)
+        mid = int(tr.shipping_method_id)
+        prev = best_by_id.get(mid)
+        if prev is None or idx < prev[0]:
+            best_by_id[mid] = (idx, name)
+    return {
+        int(m.id): (best_by_id[int(m.id)][1] if int(m.id) in best_by_id else m.name)
+        for m in methods
+    }
 
 
 def _pick_best_translation(*, country_id: int, language_code: str, shop=None) -> ShippingCountryTranslation | None:
@@ -94,6 +131,10 @@ def shipping_methods_public(request, country_code: str | None = None):
             is_active=True, method__in=methods, country_code=country_code
         )
     }
+    language_code = get_request_language_code(request)
+    localized_names = localize_shipping_method_names(
+        methods, language_code=language_code, shop=shop
+    )
 
     out: list[ShippingMethodPublicOut] = []
     for m in methods:
@@ -122,7 +163,7 @@ def shipping_methods_public(request, country_code: str | None = None):
         out.append(
             ShippingMethodPublicOut(
                 code=m.code,
-                name=m.name,
+                name=localized_names.get(int(m.id), m.name),
                 carrier_code=m.carrier_code or "",
                 requires_pickup_point=bool(m.requires_pickup_point),
                 price=ShippingMoneyOut(

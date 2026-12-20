@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+from django.core.exceptions import ValidationError
 from django.db import models
+
+from api.i18n import get_supported_language_codes, validate_supported_language_code
 
 
 class PaymentMethod(models.Model):
@@ -48,28 +51,108 @@ class PaymentMethod(models.Model):
     def __str__(self) -> str:
         return self.code
 
-    def instructions_for_order(self, *, order_id: int | None = None) -> str:
+    def instructions_for_order(
+        self,
+        *,
+        order_id: int | None = None,
+        language_code: str = "",
+        shop=None,
+    ) -> str:
+        from api.i18n import normalize_language_code, translation_lookup_languages
+
+        lang = normalize_language_code(language_code)
+        if lang and self.pk:
+            langs = translation_lookup_languages(lang, shop=shop)
+            if langs:
+                order_idx = {c: i for i, c in enumerate(langs)}
+                best: tuple[int, str] | None = None
+                for tr in PaymentMethodTranslation.objects.filter(
+                    payment_method_id=self.pk,
+                    language_code__in=langs,
+                ).only("language_code", "instructions"):
+                    txt = (tr.instructions or "").strip()
+                    if not txt:
+                        continue
+                    idx = order_idx.get((tr.language_code or "").lower(), 10_000)
+                    if best is None or idx < best[0]:
+                        best = (idx, txt)
+                if best is not None:
+                    txt = best[1]
+                    if order_id is not None:
+                        txt = txt.replace("{order_id}", str(order_id))
+                    return txt
+
         base = (self.instructions or "").strip()
         if base:
+            if order_id is not None:
+                base = base.replace("{order_id}", str(order_id))
             return base
+
+        labels = {
+            "lt": ("Gavėjas", "Bankas", "Paskirtis"),
+            "pl": ("Odbiorca", "Bank", "Tytuł przelewu"),
+            "en": ("Beneficiary", "Bank", "Payment reference"),
+            "lv": ("Saņēmējs", "Banka", "Maksājuma mērķis"),
+        }
+        beneficiary_lbl, bank_lbl, purpose_lbl = labels.get(lang) or labels["lt"]
 
         parts: list[str] = []
         if (self.bank_account_beneficiary or "").strip():
-            parts.append(f"Gavėjas: {self.bank_account_beneficiary.strip()}")
+            parts.append(f"{beneficiary_lbl}: {self.bank_account_beneficiary.strip()}")
         if (self.bank_account_iban or "").strip():
             parts.append(f"IBAN: {self.bank_account_iban.strip()}")
         if (self.bank_account_bic or "").strip():
             parts.append(f"BIC/SWIFT: {self.bank_account_bic.strip()}")
         if (self.bank_account_bank_name or "").strip():
-            parts.append(f"Bankas: {self.bank_account_bank_name.strip()}")
+            parts.append(f"{bank_lbl}: {self.bank_account_bank_name.strip()}")
 
         purpose = (self.bank_account_purpose_template or "").strip()
         if purpose and order_id is not None:
             purpose = purpose.replace("{order_id}", str(order_id))
         if purpose:
-            parts.append(f"Paskirtis: {purpose}")
+            parts.append(f"{purpose_lbl}: {purpose}")
 
         return "\n".join(parts).strip()
+
+
+class PaymentMethodTranslation(models.Model):
+    payment_method = models.ForeignKey(
+        PaymentMethod,
+        on_delete=models.CASCADE,
+        related_name="translations",
+    )
+    language_code = models.CharField(max_length=8)
+    name = models.CharField(max_length=200, blank=True, default="")
+    instructions = models.TextField(blank=True, default="")
+
+    class Meta:
+        unique_together = ("payment_method", "language_code")
+        indexes = [
+            models.Index(fields=["payment_method", "language_code"]),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.payment_method.code} [{self.language_code}]"
+
+    def clean(self):
+        super().clean()
+        code = (self.language_code or "").strip().lower()
+        if self.pk:
+            prev = (
+                PaymentMethodTranslation.objects.filter(pk=self.pk)
+                .values_list("language_code", flat=True)
+                .first()
+            )
+            if prev and prev.strip().lower() == code:
+                self.language_code = code
+                return
+        try:
+            self.language_code = validate_supported_language_code(self.language_code)
+        except ValueError:
+            allowed = get_supported_language_codes()
+            raise ValidationError(
+                {"language_code": f"Neleistinas language_code '{code}'. Leidziami: {', '.join(sorted(allowed))}"}
+            )
 
 
 class ShopPaymentMethodPolicy(models.Model):

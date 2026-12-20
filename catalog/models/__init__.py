@@ -18,7 +18,7 @@ from .features import (
     VariantFeatureValue,
 )
 from .legacy import LegacyRedirect
-from .inventory import InventoryAdjustment, InventoryItem, Warehouse
+from .inventory import InventoryAdjustment, InventoryItem, Warehouse, WarehouseTranslation
 from .price_history import VariantPriceHistory
 from .pricing_rules import ShopAssortmentRule, ShopPriceList, ShopPriceRule, VariantShopPrice
 from .product import (
@@ -96,4 +96,5 @@ __all__ = [
     "Variant",
     "VariantOptionValue",
     "Warehouse",
+    "WarehouseTranslation",
 ]
