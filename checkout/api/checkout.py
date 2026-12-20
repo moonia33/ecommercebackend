@@ -769,6 +769,11 @@ def checkout_confirm(request, payload: CheckoutConfirmIn):
                 order.shipping_net_manual = Decimal("0.00")
                 order.save(update_fields=["shipping_net_manual"])
 
+        from catalog.localization import localize_product
+
+        order_line_lang = getattr(order, "language_code", "") or get_request_language_code(request)
+        models.prefetch_related_objects(items, "variant__product__translations")
+
         lines: list[OrderLine] = []
         for it in items:
             v = it.variant
@@ -783,13 +788,19 @@ def checkout_confirm(request, payload: CheckoutConfirmIn):
                 reverse_charge=reverse_charge,
             )
 
+            line_name = (
+                localize_product(v.product, language_code=order_line_lang)["name"]
+                if v.product_id
+                else v.sku
+            )
+
             lines.append(
                 OrderLine(
                     order=order,
                     variant=v,
                     offer=(it.offer if getattr(it, "offer_id", None) else None),
                     sku=v.sku,
-                    name=(v.product.name if v.product_id else v.sku),
+                    name=line_name,
                     unit_net=unit_price.net,
                     vat_rate=vat_rate,
                     unit_vat=unit_price.vat,
