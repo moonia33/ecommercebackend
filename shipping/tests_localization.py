@@ -170,3 +170,8 @@ class MultiLanguageStorefrontLocalizationTests(TestCase):
         rule = FeeRule.objects.create(code="packing_fee_test", name="Pakavimo mokestis", amount_net=Decimal("1.00"))
         tr = FeeRuleTranslation.objects.create(fee_rule=rule, language_code="pl", name="Opłata za pakowanie")
         self.assertEqual(str(tr), "packing_fee_test [pl]")
+
+    @override_settings(SUPPORTED_LANGUAGE_CODES=["lt", "pl"])
+    def test_disabled_language_existing_translation_clean_allowed(self):
+        tr = ShippingMethodTranslation.objects.get(shipping_method=self.dpd_courier, language_code="lv")
+        tr.full_clean()  # unchanged disabled language row must not block admin saves

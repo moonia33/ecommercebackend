@@ -1000,10 +1000,19 @@ class FeeRuleTranslation(models.Model):
         from django.core.exceptions import ValidationError
         from api.i18n import get_supported_language_codes, validate_supported_language_code
 
+        code = (self.language_code or "").strip().lower()
+        if self.pk:
+            prev = (
+                FeeRuleTranslation.objects.filter(pk=self.pk)
+                .values_list("language_code", flat=True)
+                .first()
+            )
+            if prev and prev.strip().lower() == code:
+                self.language_code = code
+                return
         try:
             self.language_code = validate_supported_language_code(self.language_code)
         except ValueError:
-            code = (self.language_code or "").strip().lower()
             allowed = get_supported_language_codes()
             raise ValidationError(
                 {"language_code": f"Neleistinas language_code '{code}'. Leidziami: {', '.join(sorted(allowed))}"}
