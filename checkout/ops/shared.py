@@ -1000,6 +1000,17 @@ class OpsProductTranslationIn(Schema):
     seo_keywords: str = ""
 
 
+class OpsProductTranslateIn(Schema):
+    target_languages: list[str]
+    overwrite: bool = False
+
+
+class OpsProductTranslateOut(Schema):
+    translated: list[str] = []
+    skipped: list[str] = []
+    translations: list[OpsProductTranslationOut] = []
+
+
 class OpsProductUpdateIn(Schema):
     name: str | None = None
     slug: str | None = None
