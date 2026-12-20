@@ -14,6 +14,7 @@ from dataclasses import dataclass
 
 import requests
 from django.conf import settings
+from django.db import transaction
 
 from catalog.models import Product, ProductTranslation
 from catalog.services.slugs import assign_translation_slug
@@ -164,6 +165,7 @@ def translate_product_to_languages(
 
     translated: list[str] = []
     skipped: list[str] = []
+    pending: list[tuple[str, str, str, str, str, str]] = []
 
     for code in langs:
         cur = existing.get(code)
@@ -182,23 +184,27 @@ def translate_product_to_languages(
         tr_seo_title = str(parsed.get("seo_title") or "").strip() if (product.seo_title or "").strip() else ""
         tr_seo_desc = str(parsed.get("seo_description") or "").strip() if (product.seo_description or "").strip() else ""
         tr_seo_kw = str(parsed.get("seo_keywords") or "").strip() if (product.seo_keywords or "").strip() else ""
+        pending.append((code, tr_name, tr_desc, tr_seo_title, tr_seo_desc, tr_seo_kw))
 
-        obj, _created = ProductTranslation.objects.get_or_create(
-            product=product, language_code=code
-        )
-        obj.name = tr_name[:255]
-        if overwrite or not (obj.description or "").strip():
-            obj.description = tr_desc
-        if overwrite or not (obj.seo_title or "").strip():
-            obj.seo_title = tr_seo_title[:255]
-        if overwrite or not (obj.seo_description or "").strip():
-            obj.seo_description = tr_seo_desc[:320]
-        if overwrite or not (obj.seo_keywords or "").strip():
-            obj.seo_keywords = tr_seo_kw[:255]
-        if not (obj.slug or "").strip() or overwrite:
-            assign_translation_slug(obj, obj.name)
-        obj.save()
-        translated.append(code)
+    if pending:
+        with transaction.atomic():
+            for code, tr_name, tr_desc, tr_seo_title, tr_seo_desc, tr_seo_kw in pending:
+                obj, _created = ProductTranslation.objects.get_or_create(
+                    product=product, language_code=code
+                )
+                obj.name = tr_name[:255]
+                if overwrite or not (obj.description or "").strip():
+                    obj.description = tr_desc
+                if overwrite or not (obj.seo_title or "").strip():
+                    obj.seo_title = tr_seo_title[:255]
+                if overwrite or not (obj.seo_description or "").strip():
+                    obj.seo_description = tr_seo_desc[:320]
+                if overwrite or not (obj.seo_keywords or "").strip():
+                    obj.seo_keywords = tr_seo_kw[:255]
+                if not (obj.slug or "").strip() or overwrite:
+                    assign_translation_slug(obj, obj.name)
+                obj.save()
+                translated.append(code)
 
     all_trs = list(ProductTranslation.objects.filter(product=product).order_by("language_code"))
     return TranslateResult(translated=translated, skipped=skipped, translations=all_trs)

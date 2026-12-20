@@ -151,3 +151,75 @@ class ProductTranslationServiceTests(TestCase):
         self.assertIn("ok=1", out2.getvalue())
         tr = ProductTranslation.objects.get(product=self.product, language_code="pl")
         self.assertEqual(tr.name, "Kołowrotek Shimano Stradic 2500")
+
+    @override_settings(OPENAI_API_KEY="sk-test-key")
+    @patch("catalog.services.translation.requests.post")
+    def test_truncates_seo_fields_to_model_limits(self, mock_post):
+        self.product.seo_description = "LT seo desc"
+        self.product.seo_keywords = "LT kw"
+        self.product.save(update_fields=["seo_description", "seo_keywords"])
+
+        mock_post.return_value = _mock_openai_response(
+            {
+                "name": "Kołowrotek",
+                "description": "<p>Opis</p>",
+                "seo_title": "T" * 300,
+                "seo_description": "D" * 450,
+                "seo_keywords": "K" * 400,
+            }
+        )
+        translate_product_to_languages(self.product, ["pl"])
+        tr = ProductTranslation.objects.get(product=self.product, language_code="pl")
+        self.assertEqual(len(tr.seo_title), 255)
+        self.assertEqual(len(tr.seo_description), 320)
+        self.assertEqual(len(tr.seo_keywords), 255)
+
+    @override_settings(OPENAI_API_KEY="sk-test-key")
+    @patch("catalog.services.translation.requests.post")
+    def test_preserves_existing_fields_when_name_blank_and_no_overwrite(self, mock_post):
+        ProductTranslation.objects.create(
+            product=self.product,
+            language_code="pl",
+            name="",
+            description="<p>Staff PL description</p>",
+            seo_description="Staff PL SEO desc",
+        )
+        mock_post.return_value = _mock_openai_response(
+            {
+                "name": "kołowrotek Shimano",
+                "description": "<p>AI description</p>",
+                "seo_title": "AI SEO title",
+                "seo_description": "AI SEO desc",
+                "seo_keywords": "",
+            }
+        )
+        translate_product_to_languages(self.product, ["pl"], overwrite=False)
+        tr = ProductTranslation.objects.get(product=self.product, language_code="pl")
+        self.assertEqual(tr.name, "Kołowrotek Shimano")
+        self.assertEqual(tr.description, "<p>Staff PL description</p>")
+        self.assertEqual(tr.seo_description, "Staff PL SEO desc")
+        self.assertEqual(tr.seo_title, "AI SEO title")
+
+    @override_settings(OPENAI_API_KEY="sk-test-key")
+    @patch("catalog.services.translation.requests.post")
+    def test_failed_later_language_does_not_persist_earlier_language(self, mock_post):
+        bad_resp = MagicMock()
+        bad_resp.status_code = 500
+        bad_resp.text = "Internal error"
+        mock_post.side_effect = [
+            _mock_openai_response(
+                {
+                    "name": "Kołowrotek PL",
+                    "description": "<p>PL</p>",
+                    "seo_title": "PL",
+                    "seo_description": "",
+                    "seo_keywords": "",
+                }
+            ),
+            bad_resp,
+        ]
+        from catalog.services.translation import TranslationError
+
+        with self.assertRaises(TranslationError):
+            translate_product_to_languages(self.product, ["pl", "en"])
+        self.assertFalse(ProductTranslation.objects.filter(product=self.product, language_code="pl").exists())
