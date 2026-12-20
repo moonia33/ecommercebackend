@@ -189,8 +189,8 @@ def translate_product_to_languages(
         obj.name = tr_name[:255]
         obj.description = tr_desc
         obj.seo_title = tr_seo_title[:255]
-        obj.seo_description = tr_seo_desc[:500]
-        obj.seo_keywords = tr_seo_kw[:500]
+        obj.seo_description = tr_seo_desc[:320]
+        obj.seo_keywords = tr_seo_kw[:255]
         if not (obj.slug or "").strip() or overwrite:
             assign_translation_slug(obj, obj.name)
         obj.save()
