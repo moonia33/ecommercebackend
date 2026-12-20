@@ -117,10 +117,16 @@ def _serialize_favorites(request, *, country_code: str, channel: str) -> Favorit
         )
     }
 
+    from catalog.localization import localize_option_value
+
     # Visi aktyvūs favoritų produktų variantai (select'ui) + likučiai.
     variants = list(
         Variant.objects.filter(product_id__in=product_ids, is_active=True)
-        .prefetch_related("inventory_items")
+        .prefetch_related(
+            "inventory_items",
+            "option_values__option_type",
+            "option_values__option_value__translations",
+        )
     )
     stock_by_variant: dict[int, int] = {}
     for v in variants:
@@ -132,10 +138,22 @@ def _serialize_favorites(request, *, country_code: str, channel: str) -> Favorit
 
     variants_by_product: dict[int, list[FavoriteVariantOut]] = {}
     for v in variants:
+        opt_rows = sorted(
+            v.option_values.all(),
+            key=lambda r: (r.option_type.sort_order, r.option_type.code),
+        )
+        opt_label = " / ".join(
+            lbl
+            for lbl in (
+                localize_option_value(r.option_value, language_code=language_code)
+                for r in opt_rows
+            )
+            if lbl
+        )
         variants_by_product.setdefault(int(v.product_id), []).append(
             FavoriteVariantOut(
                 id=int(v.id),
-                label=v.name or v.sku,
+                label=opt_label or v.name or v.sku,
                 sku=v.sku,
                 in_stock=stock_by_variant.get(int(v.id), 0) > 0,
             )

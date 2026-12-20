@@ -200,3 +200,65 @@ class MultiLanguageStorefrontLocalizationTests(TestCase):
         en_text = pm.instructions_for_order(order_id=42, language_code="en")
         self.assertIn("Beneficiary: MB Zvejuba", en_text)
         self.assertIn("Payment reference: Order #42", en_text)
+
+    def test_cart_items_localized_product_name_slug_and_variant(self):
+        from catalog.models import Category, Product, ProductTranslation, TaxClass, TaxRate, Variant
+        from checkout.api.shared import _serialize_cart_items
+        from checkout.models import Cart, CartItem
+
+        tc, _ = TaxClass.objects.get_or_create(code="std_cart_loc", defaults={"name": "Standard"})
+        TaxRate.objects.update_or_create(
+            tax_class=tc,
+            country_code="PL",
+            valid_from=date(2020, 1, 1),
+            defaults={"rate": Decimal("0.23")},
+        )
+        cat, _ = Category.objects.get_or_create(slug="cat-cart-loc", defaults={"name": "Cat"})
+        prod = Product.objects.create(
+            sku="DELPHIN-LB",
+            name="Apsauginė švino ir šėryklėlės tvirtinimo juosta Delphin LeadBARRIER",
+            slug="apsaugine-juosta-delphin-leadbarrier",
+            category=cat,
+            tax_class=tc,
+            is_active=True,
+        )
+        ProductTranslation.objects.create(
+            product=prod,
+            language_code="pl",
+            name="Opaska ochronna Delphin LeadBARRIER",
+            slug="delphin-leadbarrier",
+        )
+        ProductTranslation.objects.create(
+            product=prod,
+            language_code="lv",
+            name="Aizsargjosla Delphin LeadBARRIER",
+            slug="delphin-leadbarrier-lv",
+        )
+        variant = Variant.objects.create(
+            product=prod,
+            sku="DELPHIN-LB-1",
+            name=prod.name,
+            price_eur=Decimal("10.00"),
+            is_active=True,
+        )
+        cart = Cart.objects.create(session_key="test-cart-loc")
+        item = CartItem.objects.create(cart=cart, variant=variant, qty=1)
+
+        out_pl, _, _ = _serialize_cart_items(
+            items=[item], country_code="PL", language_code="pl"
+        )
+        self.assertEqual(out_pl[0].name, "Opaska ochronna Delphin LeadBARRIER")
+        self.assertEqual(out_pl[0].product_slug, "delphin-leadbarrier")
+        self.assertEqual(out_pl[0].variant_name, "")
+
+        out_lv, _, _ = _serialize_cart_items(
+            items=[item], country_code="PL", language_code="lv"
+        )
+        self.assertEqual(out_lv[0].name, "Aizsargjosla Delphin LeadBARRIER")
+        self.assertEqual(out_lv[0].product_slug, "delphin-leadbarrier-lv")
+
+        out_lt, _, _ = _serialize_cart_items(
+            items=[item], country_code="PL", language_code="lt"
+        )
+        self.assertEqual(out_lt[0].name, prod.name)
+        self.assertEqual(out_lt[0].product_slug, prod.slug)
