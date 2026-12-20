@@ -192,6 +192,9 @@ def translate_product_to_languages(
                 obj, _created = ProductTranslation.objects.get_or_create(
                     product=product, language_code=code
                 )
+                if not overwrite and (obj.name or "").strip():
+                    skipped.append(code)
+                    continue
                 obj.name = tr_name[:255]
                 if overwrite or not (obj.description or "").strip():
                     obj.description = tr_desc
