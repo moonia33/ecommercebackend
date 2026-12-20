@@ -3,27 +3,55 @@ from __future__ import annotations
 from .shared import *
 
 
+_FALLBACK_CONSENT_LABELS: dict[str, dict[str, str]] = {
+    "terms": {
+        "lt": "Pirkimo sąlygos",
+        "pl": "Regulamin",
+        "en": "Terms and conditions",
+        "lv": "Pirkuma noteikumi",
+    },
+    "privacy": {
+        "lt": "Privatumo politika",
+        "pl": "Polityka prywatności",
+        "en": "Privacy policy",
+        "lv": "Privātuma politika",
+    },
+}
+
+_FALLBACK_BANK_TRANSFER_LABELS: dict[str, str] = {
+    "lt": "Paprastas pavedimas",
+    "pl": "Przelew bankowy",
+    "en": "Bank transfer",
+    "lv": "Bankas pārskaitījums",
+}
+
+
+def _pick_lang_label(labels: dict[str, str], language_code: str, fallback: str) -> str:
+    lang = (language_code or "").split("-")[0].strip().lower()
+    return labels.get(lang) or labels.get("en") or labels.get("lt") or fallback
+
+
 @router.get("/consents", response=list[ConsentDefinitionOut], auth=_auth)
 def checkout_consents(request):
     _require_user(request)
     from legal.services import checkout_definitions
 
-    defs = checkout_definitions(
-        get_request_shop(request), get_request_language_code(request))
+    lang = get_request_language_code(request)
+    defs = checkout_definitions(get_request_shop(request), lang)
     if defs is not None:
         return [ConsentDefinitionOut(**{k: v for k, v in d.items() if k != "version_obj"})
                 for d in defs]
     return [
         ConsentDefinitionOut(
             kind="terms",
-            name="Pirkimo sąlygos",
+            name=_pick_lang_label(_FALLBACK_CONSENT_LABELS["terms"], lang, "Terms and conditions"),
             document_version=getattr(settings, "CHECKOUT_TERMS_VERSION", "v1"),
             required=True,
             url=getattr(settings, "CHECKOUT_TERMS_URL", "/terms"),
         ),
         ConsentDefinitionOut(
             kind="privacy",
-            name="Privatumo politika",
+            name=_pick_lang_label(_FALLBACK_CONSENT_LABELS["privacy"], lang, "Privacy policy"),
             document_version=getattr(
                 settings, "CHECKOUT_PRIVACY_VERSION", "v1"),
             required=True,
@@ -41,8 +69,11 @@ def payment_methods(request, country_code: str | None = None,
     _require_user(request)
     country_code = get_request_country_code(request, country_code)
     shipping_method = (shipping_method or "").strip()
+    language_code = get_request_language_code(request)
+    shop = get_request_shop(request)
+    overridden_ids: set[int] = set()
     try:
-        from payments.models import PaymentMethod
+        from payments.models import PaymentMethod, PaymentMethodTranslation
         from payments.models import ShopPaymentMethodPolicy
 
         shop_id = _request_shop_id(request)
@@ -83,6 +114,7 @@ def payment_methods(request, country_code: str | None = None,
                     p = policy_by_method_id.get(int(m.id))
                     if p and (p.name_override or "").strip():
                         m.name = p.name_override
+                        overridden_ids.add(int(m.id))
                 methods.sort(key=lambda m: (
                     int(
                         policy_by_method_id.get(int(m.id)).sort_order_override
@@ -91,6 +123,33 @@ def payment_methods(request, country_code: str | None = None,
                     ),
                     m.code,
                 ))
+        if methods:
+            from api.i18n import translation_lookup_languages
+
+            langs = translation_lookup_languages(language_code, shop=shop)
+            if langs:
+                order_idx = {lang: i for i, lang in enumerate(langs)}
+                method_ids = [int(m.id) for m in methods]
+                best_name: dict[int, tuple[int, str]] = {}
+                best_instr: dict[int, tuple[int, str]] = {}
+                for tr in PaymentMethodTranslation.objects.filter(
+                    payment_method_id__in=method_ids,
+                    language_code__in=langs,
+                ).only("payment_method_id", "language_code", "name", "instructions"):
+                    idx = order_idx.get((tr.language_code or "").lower(), 10_000)
+                    mid = int(tr.payment_method_id)
+                    tname = (tr.name or "").strip()
+                    if tname and (mid not in best_name or idx < best_name[mid][0]):
+                        best_name[mid] = (idx, tname)
+                    tinstr = (tr.instructions or "").strip()
+                    if tinstr and (mid not in best_instr or idx < best_instr[mid][0]):
+                        best_instr[mid] = (idx, tinstr)
+                for m in methods:
+                    mid = int(m.id)
+                    if mid not in overridden_ids and mid in best_name:
+                        m.name = best_name[mid][1]
+                    if mid in best_instr:
+                        m.instructions = best_instr[mid][1]
     except Exception:
         methods = []
 
@@ -120,7 +179,7 @@ def payment_methods(request, country_code: str | None = None,
     return [
         PaymentMethodOut(
             code="bank_transfer",
-            name="Paprastas pavedimas",
+            name=_pick_lang_label(_FALLBACK_BANK_TRANSFER_LABELS, language_code, "Bank transfer"),
             kind="offline",
             provider="bank_transfer",
             instructions=instructions,
@@ -165,7 +224,12 @@ def payment_options(request, country_code: str | None = None,
             opt_payload["calculator_url"] = (
                 "/api/v1/payments/inbank/calculation")
         if prov == "montonio":
-            expanded = _montonio_options(m, country_code=country_code, shop_id=shop_id)
+            expanded = _montonio_options(
+                m,
+                country_code=country_code,
+                shop_id=shop_id,
+                language_code=get_request_language_code(request),
+            )
             if expanded:
                 options.extend(expanded)
                 continue
@@ -215,19 +279,67 @@ def payment_options(request, country_code: str | None = None,
     return options
 
 
-# Montonio metodų pavadinimai UI'ui (bankams naudojami jų vardai)
-_MONTONIO_METHOD_LABELS = {
-    "cardPayments": "Banko kortelė",
-    "applePay": "Apple Pay",
-    "googlePay": "Google Pay",
-    "mobilePay": "MobilePay",
-    "blik": "BLIK",
-    "bnpl": "Pirkti dabar, mokėti vėliau",
-    "hirePurchase": "Išsimokėtinai",
+# Montonio metodų pavadinimai UI'ui pagal kalbą (bankams naudojami jų vardai)
+_MONTONIO_METHOD_LABELS: dict[str, dict[str, str]] = {
+    "cardPayments": {
+        "lt": "Banko kortelė",
+        "pl": "Karta płatnicza",
+        "en": "Bank card",
+        "lv": "Bankas karte",
+    },
+    "applePay": {
+        "lt": "Apple Pay",
+        "pl": "Apple Pay",
+        "en": "Apple Pay",
+        "lv": "Apple Pay",
+    },
+    "googlePay": {
+        "lt": "Google Pay",
+        "pl": "Google Pay",
+        "en": "Google Pay",
+        "lv": "Google Pay",
+    },
+    "mobilePay": {
+        "lt": "MobilePay",
+        "pl": "MobilePay",
+        "en": "MobilePay",
+        "lv": "MobilePay",
+    },
+    "blik": {
+        "lt": "BLIK",
+        "pl": "BLIK",
+        "en": "BLIK",
+        "lv": "BLIK",
+    },
+    "bnpl": {
+        "lt": "Pirkti dabar, mokėti vėliau",
+        "pl": "Kup teraz, zapłać później",
+        "en": "Buy now, pay later",
+        "lv": "Pērc tagad, maksā vēlāk",
+    },
+    "hirePurchase": {
+        "lt": "Išsimokėtinai",
+        "pl": "Raty",
+        "en": "Installments",
+        "lv": "Nomaksa",
+    },
 }
 
 
-def _montonio_options(pay_method, *, country_code: str, shop_id: int | None = None) -> list[PaymentOptionOut]:
+def _montonio_method_label(mkey: str, language_code: str = "") -> str:
+    labels = _MONTONIO_METHOD_LABELS.get(mkey)
+    if not labels:
+        return mkey
+    return _pick_lang_label(labels, language_code, mkey)
+
+
+def _montonio_options(
+    pay_method,
+    *,
+    country_code: str,
+    shop_id: int | None = None,
+    language_code: str = "",
+) -> list[PaymentOptionOut]:
     """Išskleidžia 'montonio' metodą į konkrečius bankus + kitus metodus.
 
     Grąžina [] kai API nepasiekiamas — caller tada palieka bendrą opciją.
@@ -279,7 +391,7 @@ def _montonio_options(pay_method, *, country_code: str, shop_id: int | None = No
         out.append(PaymentOptionOut(
             id=f"montonio:{mkey}",
             kind="method",
-            title=_MONTONIO_METHOD_LABELS.get(mkey, mkey),
+            title=_montonio_method_label(mkey, language_code),
             provider="montonio",
             logo_url=str(minfo.get("logoUrl") or ""),
             payload={**base_payload, "montonio_method": mkey},
@@ -381,6 +493,13 @@ def shipping_methods(request, country_code: str | None = None):
             is_active=True, method__in=methods, country_code=country_code
         ).select_related("method")
     }
+    from shipping.api import localize_shipping_method_names
+
+    localized_names = localize_shipping_method_names(
+        methods,
+        language_code=get_request_language_code(request),
+        shop=get_request_shop(request),
+    )
 
     out: list[ShippingMethodOut] = []
     for m in methods:
@@ -432,7 +551,7 @@ def shipping_methods(request, country_code: str | None = None):
         out.append(
             ShippingMethodOut(
                 code=m.code,
-                name=m.name,
+                name=localized_names.get(int(m.id), m.name),
                 carrier_code=getattr(m, "carrier_code", "") or "",
                 requires_pickup_point=bool(
                     getattr(m, "requires_pickup_point", False)),

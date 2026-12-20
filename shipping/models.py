@@ -92,6 +92,36 @@ class ShippingMethod(models.Model):
         return f"{self.code} - {self.name}"
 
 
+class ShippingMethodTranslation(models.Model):
+    shipping_method = models.ForeignKey(
+        ShippingMethod,
+        on_delete=models.CASCADE,
+        related_name="translations",
+    )
+    language_code = models.CharField(max_length=8)
+    name = models.CharField(max_length=200, blank=True, default="")
+
+    class Meta:
+        unique_together = ("shipping_method", "language_code")
+        indexes = [
+            models.Index(fields=["shipping_method", "language_code"]),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.shipping_method.code} [{self.language_code}]"
+
+    def clean(self):
+        super().clean()
+        try:
+            self.language_code = validate_supported_language_code(self.language_code)
+        except ValueError:
+            code = (self.language_code or "").strip().lower()
+            allowed = get_supported_language_codes()
+            raise ValidationError(
+                {"language_code": f"Neleistinas language_code '{code}'. Leidziami: {', '.join(sorted(allowed))}"}
+            )
+
+
 class ShippingRate(models.Model):
     method = models.ForeignKey(
         ShippingMethod, on_delete=models.CASCADE, related_name="rates"

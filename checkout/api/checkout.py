@@ -392,6 +392,31 @@ def checkout_preview(request, payload: CheckoutPreviewIn):
     fees_net = Decimal("0.00")
     fees_vat = Decimal("0.00")
     fees_gross = Decimal("0.00")
+    fee_names: dict[int, str] = {}
+    if fee_pairs:
+        from api.i18n import translation_lookup_languages
+        from checkout.models import FeeRuleTranslation
+
+        langs = translation_lookup_languages(
+            get_request_language_code(request), shop=get_request_shop(request)
+        )
+        if langs:
+            order_idx = {lang: i for i, lang in enumerate(langs)}
+            rule_ids = [int(rule.id) for rule, _m in fee_pairs if getattr(rule, "id", None)]
+            best_fee: dict[int, tuple[int, str]] = {}
+            for tr in FeeRuleTranslation.objects.filter(
+                fee_rule_id__in=rule_ids,
+                language_code__in=langs,
+            ).only("fee_rule_id", "language_code", "name"):
+                tname = (tr.name or "").strip()
+                if not tname:
+                    continue
+                idx = order_idx.get((tr.language_code or "").lower(), 10_000)
+                rid = int(tr.fee_rule_id)
+                prev = best_fee.get(rid)
+                if prev is None or idx < prev[0]:
+                    best_fee[rid] = (idx, tname)
+            fee_names = {rid: val[1] for rid, val in best_fee.items()}
     for rule, m in fee_pairs:
         fees_net += m.net
         fees_vat += m.vat
@@ -399,7 +424,7 @@ def checkout_preview(request, payload: CheckoutPreviewIn):
         fees_out.append(
             FeeOut(
                 code=rule.code,
-                name=rule.name,
+                name=fee_names.get(int(rule.id), rule.name) if getattr(rule, "id", None) else rule.name,
                 amount=MoneyOut(
                     currency=m.currency,
                     net=m.net,

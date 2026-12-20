@@ -977,6 +977,39 @@ class FeeRule(models.Model):
         return self.code
 
 
+class FeeRuleTranslation(models.Model):
+    fee_rule = models.ForeignKey(
+        FeeRule,
+        on_delete=models.CASCADE,
+        related_name="translations",
+    )
+    language_code = models.CharField(max_length=8)
+    name = models.CharField(max_length=200, blank=True, default="")
+
+    class Meta:
+        unique_together = ("fee_rule", "language_code")
+        indexes = [
+            models.Index(fields=["fee_rule", "language_code"]),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.fee_rule.code} [{self.language_code}]"
+
+    def clean(self):
+        super().clean()
+        from django.core.exceptions import ValidationError
+        from api.i18n import get_supported_language_codes, validate_supported_language_code
+
+        try:
+            self.language_code = validate_supported_language_code(self.language_code)
+        except ValueError:
+            code = (self.language_code or "").strip().lower()
+            allowed = get_supported_language_codes()
+            raise ValidationError(
+                {"language_code": f"Neleistinas language_code '{code}'. Leidziami: {', '.join(sorted(allowed))}"}
+            )
+
+
 class OrderFee(models.Model):
     order = models.ForeignKey(
         Order, on_delete=models.CASCADE, related_name="fees"

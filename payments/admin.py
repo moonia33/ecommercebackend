@@ -1,8 +1,33 @@
 from __future__ import annotations
 
+from django import forms
 from django.contrib import admin
 
-from .models import PaymentMethod, ShopMontonioConfig, ShopPaymentMethodPolicy
+from api.admin_i18n import apply_language_code_choices
+from .models import (
+    PaymentMethod,
+    PaymentMethodTranslation,
+    ShopMontonioConfig,
+    ShopPaymentMethodPolicy,
+)
+
+
+class PaymentMethodTranslationInline(admin.TabularInline):
+    model = PaymentMethodTranslation
+    extra = 0
+
+    class Form(forms.ModelForm):
+        language_code = forms.ChoiceField(choices=())
+
+        class Meta:
+            model = PaymentMethodTranslation
+            fields = "__all__"
+
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            apply_language_code_choices(self, exclude_default=True)
+
+    form = Form
 
 
 @admin.register(PaymentMethod)
@@ -22,6 +47,7 @@ class PaymentMethodAdmin(admin.ModelAdmin):
     search_fields = ("code", "name")
     ordering = ("sort_order", "code")
     filter_horizontal = ("allowed_shipping_methods",)
+    inlines = (PaymentMethodTranslationInline,)
 
 
 @admin.register(ShopPaymentMethodPolicy)

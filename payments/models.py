@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+from django.core.exceptions import ValidationError
 from django.db import models
+
+from api.i18n import get_supported_language_codes, validate_supported_language_code
 
 
 class PaymentMethod(models.Model):
@@ -70,6 +73,37 @@ class PaymentMethod(models.Model):
             parts.append(f"Paskirtis: {purpose}")
 
         return "\n".join(parts).strip()
+
+
+class PaymentMethodTranslation(models.Model):
+    payment_method = models.ForeignKey(
+        PaymentMethod,
+        on_delete=models.CASCADE,
+        related_name="translations",
+    )
+    language_code = models.CharField(max_length=8)
+    name = models.CharField(max_length=200, blank=True, default="")
+    instructions = models.TextField(blank=True, default="")
+
+    class Meta:
+        unique_together = ("payment_method", "language_code")
+        indexes = [
+            models.Index(fields=["payment_method", "language_code"]),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.payment_method.code} [{self.language_code}]"
+
+    def clean(self):
+        super().clean()
+        try:
+            self.language_code = validate_supported_language_code(self.language_code)
+        except ValueError:
+            code = (self.language_code or "").strip().lower()
+            allowed = get_supported_language_codes()
+            raise ValidationError(
+                {"language_code": f"Neleistinas language_code '{code}'. Leidziami: {', '.join(sorted(allowed))}"}
+            )
 
 
 class ShopPaymentMethodPolicy(models.Model):
