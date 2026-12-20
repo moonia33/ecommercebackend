@@ -924,6 +924,7 @@ def checkout_confirm(request, payload: CheckoutConfirmIn):
         CartItem.objects.filter(cart=cart).delete()
 
         payment_instructions = ""
+        order_lang = getattr(order, "language_code", "") or get_request_language_code(request)
         if provider in {
             PaymentIntent.Provider.MONTONIO, PaymentIntent.Provider.INBANK,
         }:
@@ -931,14 +932,14 @@ def checkout_confirm(request, payload: CheckoutConfirmIn):
         elif pay_method is not None:
             payment_instructions = pay_method.instructions_for_order(
                 order_id=order.id,
-                language_code=lang,
+                language_code=order_lang,
                 shop=order.shop,
             )
         elif provider == PaymentIntent.Provider.BANK_TRANSFER:
             payment_instructions = _bank_transfer_instructions_for(
                 order_id=order.id,
                 country_code=order.country_code,
-                language_code=lang,
+                language_code=order_lang,
                 shop=order.shop,
             )
 
