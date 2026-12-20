@@ -201,6 +201,9 @@ class ShopConfig(models.Model):
 
     site_name = models.CharField(max_length=200, blank=True, default="")
     logo = models.ImageField(upload_to="shops/%Y/%m/", null=True, blank=True)
+    favicon = models.ImageField(
+        upload_to="shops/%Y/%m/", null=True, blank=True,
+        help_text="Kvadratinis PNG (min. 512×512): naršyklės skirtukas ir apple-touch-icon.")
     default_title = models.CharField(max_length=255, blank=True, default="")
     default_description = models.TextField(blank=True, default="")
 
