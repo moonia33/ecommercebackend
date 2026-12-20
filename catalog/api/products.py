@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from decimal import Decimal
+import html
+import unicodedata
 
 from django.db.models import Case, Count, F, IntegerField, Min, Q, Value, When
 from ninja.errors import HttpError
@@ -405,6 +407,65 @@ def products(
     )
 
 
+_POLISH_FOLD = str.maketrans({"ł": "l", "Ł": "l"})
+
+
+def _fold_char(ch: str) -> str:
+    c = ch.translate(_POLISH_FOLD)
+    decomposed = unicodedata.normalize("NFD", c)
+    base = "".join(x for x in decomposed if unicodedata.category(x) != "Mn")
+    return (base[0] if base else c).lower()
+
+
+def _highlight_localized_name(text: str, query: str) -> str:
+    """Safely highlight query tokens in a localized product name with <mark>."""
+    if not text:
+        return ""
+    tokens = [t for t in (query or "").strip().split() if len(t) >= 2]
+    if not tokens:
+        return html.escape(text)
+    folded_text = "".join(_fold_char(ch) for ch in text)
+    folded_tokens = sorted(
+        {"".join(_fold_char(ch) for ch in tok) for tok in tokens if tok},
+        key=len,
+        reverse=True,
+    )
+    folded_tokens = [t for t in folded_tokens if len(t) >= 2]
+    if not folded_tokens:
+        return html.escape(text)
+
+    spans: list[tuple[int, int]] = []
+    for tok in folded_tokens:
+        start = 0
+        while True:
+            idx = folded_text.find(tok, start)
+            if idx == -1:
+                break
+            spans.append((idx, idx + len(tok)))
+            start = idx + len(tok)
+    if not spans:
+        return html.escape(text)
+
+    spans.sort()
+    merged: list[tuple[int, int]] = []
+    for s, e in spans:
+        if merged and s <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], e))
+        else:
+            merged.append((s, e))
+
+    parts: list[str] = []
+    pos = 0
+    for s, e in merged:
+        if s > pos:
+            parts.append(html.escape(text[pos:s]))
+        parts.append(f"<mark>{html.escape(text[s:e])}</mark>")
+        pos = e
+    if pos < len(text):
+        parts.append(html.escape(text[pos:]))
+    return "".join(parts)
+
+
 @router.get("/suggest", response=list[SuggestItemOut])
 def product_suggest(
     request,
@@ -449,11 +510,14 @@ def product_suggest(
         ordered = [by_id[i] for i in ids if i in by_id]
         html_by_id = {h["id"]: h for h in hits}
     else:
-        # ORM fallback kai Typesense down — paprastas icontains.
+        # ORM fallback kai Typesense down — paprastas icontains (įskaitant vertimus).
         ordered = list(
             apply_shop_product_scope(
                 qs=qs_base.filter(
-                    Q(name__icontains=q) | Q(sku__icontains=q)),
+                    Q(name__icontains=q)
+                    | Q(sku__icontains=q)
+                    | Q(translations__name__icontains=q)
+                ).distinct(),
                 shop_id=shop_id,
             ).order_by("name")[:8]
         )
@@ -516,11 +580,16 @@ def product_suggest(
             )
             if compare_net is not None:
                 compare_at_price = shop_money_out(currency=shop_currency, unit_net_eur=compare_net, vat_rate=rate)
+        loc_name = product_loc["name"]
+        if loc_name == p.name and h.get("name_html"):
+            name_html = h["name_html"]
+        else:
+            name_html = _highlight_localized_name(loc_name, q)
         out.append(SuggestItemOut(
             id=p.id,
             slug=product_loc["slug"],
-            name=product_loc["name"],
-            name_html=(h.get("name_html") or product_loc["name"]),
+            name=loc_name,
+            name_html=name_html,
             sku=(h.get("sku") or p.sku or ""),
             sku_html=(h.get("sku_html") or ""),
             brand_name=(
