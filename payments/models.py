@@ -51,26 +51,66 @@ class PaymentMethod(models.Model):
     def __str__(self) -> str:
         return self.code
 
-    def instructions_for_order(self, *, order_id: int | None = None) -> str:
+    def instructions_for_order(
+        self,
+        *,
+        order_id: int | None = None,
+        language_code: str = "",
+        shop=None,
+    ) -> str:
+        from api.i18n import normalize_language_code, translation_lookup_languages
+
+        lang = normalize_language_code(language_code)
+        if lang and self.pk:
+            langs = translation_lookup_languages(lang, shop=shop)
+            if langs:
+                order_idx = {c: i for i, c in enumerate(langs)}
+                best: tuple[int, str] | None = None
+                for tr in PaymentMethodTranslation.objects.filter(
+                    payment_method_id=self.pk,
+                    language_code__in=langs,
+                ).only("language_code", "instructions"):
+                    txt = (tr.instructions or "").strip()
+                    if not txt:
+                        continue
+                    idx = order_idx.get((tr.language_code or "").lower(), 10_000)
+                    if best is None or idx < best[0]:
+                        best = (idx, txt)
+                if best is not None:
+                    txt = best[1]
+                    if order_id is not None:
+                        txt = txt.replace("{order_id}", str(order_id))
+                    return txt
+
         base = (self.instructions or "").strip()
         if base:
+            if order_id is not None:
+                base = base.replace("{order_id}", str(order_id))
             return base
+
+        labels = {
+            "lt": ("Gavėjas", "Bankas", "Paskirtis"),
+            "pl": ("Odbiorca", "Bank", "Tytuł przelewu"),
+            "en": ("Beneficiary", "Bank", "Payment reference"),
+            "lv": ("Saņēmējs", "Banka", "Maksājuma mērķis"),
+        }
+        beneficiary_lbl, bank_lbl, purpose_lbl = labels.get(lang) or labels["lt"]
 
         parts: list[str] = []
         if (self.bank_account_beneficiary or "").strip():
-            parts.append(f"Gavėjas: {self.bank_account_beneficiary.strip()}")
+            parts.append(f"{beneficiary_lbl}: {self.bank_account_beneficiary.strip()}")
         if (self.bank_account_iban or "").strip():
             parts.append(f"IBAN: {self.bank_account_iban.strip()}")
         if (self.bank_account_bic or "").strip():
             parts.append(f"BIC/SWIFT: {self.bank_account_bic.strip()}")
         if (self.bank_account_bank_name or "").strip():
-            parts.append(f"Bankas: {self.bank_account_bank_name.strip()}")
+            parts.append(f"{bank_lbl}: {self.bank_account_bank_name.strip()}")
 
         purpose = (self.bank_account_purpose_template or "").strip()
         if purpose and order_id is not None:
             purpose = purpose.replace("{order_id}", str(order_id))
         if purpose:
-            parts.append(f"Paskirtis: {purpose}")
+            parts.append(f"{purpose_lbl}: {purpose}")
 
         return "\n".join(parts).strip()
 

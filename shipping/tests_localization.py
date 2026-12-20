@@ -175,3 +175,28 @@ class MultiLanguageStorefrontLocalizationTests(TestCase):
     def test_disabled_language_existing_translation_clean_allowed(self):
         tr = ShippingMethodTranslation.objects.get(shipping_method=self.dpd_courier, language_code="lv")
         tr.full_clean()  # unchanged disabled language row must not block admin saves
+
+    def test_payment_method_instructions_for_order_localized(self):
+        pm, _ = PaymentMethod.objects.get_or_create(
+            code="bank_transfer_loc_test",
+            defaults={
+                "name": "Paprastas pavedimas",
+                "kind": "offline",
+                "provider": "bank_transfer",
+                "bank_account_beneficiary": "MB Zvejuba",
+                "bank_account_iban": "LT123",
+                "bank_account_purpose_template": "Order #{order_id}",
+            },
+        )
+        PaymentMethodTranslation.objects.update_or_create(
+            payment_method=pm,
+            language_code="pl",
+            defaults={"name": "Przelew", "instructions": "Przelej na konto dla #{order_id}"},
+        )
+        self.assertEqual(
+            pm.instructions_for_order(order_id=42, language_code="pl"),
+            "Przelej na konto dla #42",
+        )
+        en_text = pm.instructions_for_order(order_id=42, language_code="en")
+        self.assertIn("Beneficiary: MB Zvejuba", en_text)
+        self.assertIn("Payment reference: Order #42", en_text)

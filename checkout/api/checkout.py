@@ -930,10 +930,16 @@ def checkout_confirm(request, payload: CheckoutConfirmIn):
             pass  # redirect url created below, outside the transaction
         elif pay_method is not None:
             payment_instructions = pay_method.instructions_for_order(
-                order_id=order.id)
+                order_id=order.id,
+                language_code=lang,
+                shop=order.shop,
+            )
         elif provider == PaymentIntent.Provider.BANK_TRANSFER:
             payment_instructions = _bank_transfer_instructions_for(
-                order_id=order.id, country_code=order.country_code
+                order_id=order.id,
+                country_code=order.country_code,
+                language_code=lang,
+                shop=order.shop,
             )
 
     if pi.provider == PaymentIntent.Provider.MONTONIO:
