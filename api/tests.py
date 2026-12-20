@@ -4179,6 +4179,7 @@ class ShopConfigEndpointTests(TestCase):
         self.assertEqual(body["code"], "a")
         self.assertEqual(body["name"], "Shop A")
         self.assertIsNone(body["logo_url"])
+        self.assertIsNone(body["favicon_url"])
 
     def test_config_reflects_saved_changes(self):
         from api.models import ShopConfig
