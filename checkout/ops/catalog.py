@@ -677,6 +677,49 @@ def ops_catalog_update_product(request, product_id: int, payload: OpsProductUpda
     return _serialize_product_detail(_get_product_or_404(product_id))
 
 
+@router.post("/catalog/products/{product_id}/translate", response=OpsProductTranslateOut, auth=_auth)
+def ops_catalog_translate_product(request, product_id: int, payload: OpsProductTranslateIn):
+    _ensure_shop_context_if_strict(request)
+    _require_ops_user(request)
+    product = _get_product_or_404(product_id)
+
+    from catalog.services.translation import (
+        TranslationConfigError,
+        TranslationError,
+        translate_product_to_languages,
+    )
+
+    try:
+        result = translate_product_to_languages(
+            product,
+            payload.target_languages,
+            overwrite=bool(payload.overwrite),
+        )
+    except TranslationConfigError as exc:
+        raise HttpError(503, str(exc))
+    except ValueError as exc:
+        raise HttpError(400, str(exc))
+    except TranslationError as exc:
+        raise HttpError(502, str(exc))
+
+    return OpsProductTranslateOut(
+        translated=result.translated,
+        skipped=result.skipped,
+        translations=[
+            OpsProductTranslationOut(
+                language_code=tr.language_code,
+                name=tr.name or "",
+                slug=tr.slug or "",
+                description=tr.description or "",
+                seo_title=tr.seo_title or "",
+                seo_description=tr.seo_description or "",
+                seo_keywords=tr.seo_keywords or "",
+            )
+            for tr in result.translations
+        ],
+    )
+
+
 @router.post("/catalog/products/{product_id}/images", response=OpsProductImageOut, auth=_auth)
 def ops_catalog_upload_image(request, product_id: int, file: UploadedFile):
     _ensure_shop_context_if_strict(request)
