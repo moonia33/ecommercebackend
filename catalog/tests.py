@@ -339,6 +339,20 @@ class FeatureValueGroupTests(TestCase):
         )
         self.assertEqual(list(qs.values_list("id", flat=True)), [self.p2.id])
 
+    def test_feature_pairs_are_and_combined_without_duplicates(self):
+        qs, _ = apply_catalog_filters(
+            qs=Product.objects.filter(is_active=True),
+            feature="casting_weight:20-100,casting_weight:green",
+        )
+        self.assertEqual(list(qs.values_list("id", flat=True)), [self.p2.id])
+
+    def test_too_many_filter_pairs_rejected(self):
+        from ninja.errors import HttpError
+
+        feature = ",".join(f"casting_weight:v{i}" for i in range(13))
+        with self.assertRaises(HttpError):
+            apply_catalog_filters(qs=Product.objects.filter(is_active=True), feature=feature)
+
     def test_facets_emit_group_instead_of_member_values(self):
         auto_assign_feature_group(self.group)
         payload = build_facets_payload(

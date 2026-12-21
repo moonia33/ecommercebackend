@@ -15,6 +15,7 @@ services:
     environment:
       DJANGO_SETTINGS_MODULE: config.settings_prod
       RUN_MIGRATIONS: "1"
+      DB_STATEMENT_TIMEOUT_MS: "60000"
     cpu_shares: 2048
     expose:
       - "8000"
