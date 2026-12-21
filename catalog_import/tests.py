@@ -1154,3 +1154,32 @@ class CategoryRefinementTestCase(TestCase):
         self._import("skysti-kvapai")
         self._import("kita")
         self.assertEqual(Product.objects.get(sku="cr1").category, self.other)
+
+
+class ImportLanguagesApiTests(TestCase):
+    def test_lists_active_languages_of_active_shops(self):
+        from accounts.jwt_utils import issue_access_token
+        from accounts.models import User
+        from api.models import Shop, ShopLanguage
+
+        lt = Shop.objects.create(code="lt_shop", name="LT", primary_domain="lt.example.com")
+        pl = Shop.objects.create(code="pl_shop", name="PL", primary_domain="pl.example.com")
+        off = Shop.objects.create(
+            code="off_shop", name="Off", primary_domain="off.example.com", is_active=False)
+        ShopLanguage.objects.create(shop=lt, language_code="lt", is_default=True)
+        ShopLanguage.objects.create(shop=lt, language_code="en", is_active=False)
+        ShopLanguage.objects.create(shop=pl, language_code="pl", is_default=True)
+        ShopLanguage.objects.create(shop=pl, language_code="lt")
+        ShopLanguage.objects.create(shop=off, language_code="lv", is_default=True)
+
+        res = self.client.get("/api/v1/ops/imports/languages")
+        self.assertEqual(res.status_code, 401)
+
+        staff = User.objects.create_user(email="ops@example.com", password="x", is_staff=True)
+        self.client.cookies["access_token"] = issue_access_token(user_id=staff.id)
+        res = self.client.get("/api/v1/ops/imports/languages")
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.json(), [
+            {"code": "lt", "shops": ["lt_shop", "pl_shop"]},
+            {"code": "pl", "shops": ["pl_shop"]},
+        ])
