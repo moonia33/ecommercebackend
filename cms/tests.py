@@ -328,3 +328,18 @@ class PromoMessageTests(TestCase):
         ]
         for payload in bad:
             self.assertEqual(self._create(**payload).status_code, 400, payload)
+
+    def test_nav_version_not_reused_after_key_loss(self):
+        from django.core.cache import cache
+
+        from cms.api import _nav_version, bump_nav_version
+
+        first = _nav_version()
+        bump_nav_version()
+        second = _nav_version()
+        self.assertNotEqual(first, second)
+        cache.delete("cms:nav:ver")
+        self.assertNotIn(_nav_version(), (first, second))
+        cache.delete("cms:nav:ver")
+        bump_nav_version()
+        self.assertNotIn(_nav_version(), (first, second))

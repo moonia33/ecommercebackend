@@ -255,20 +255,28 @@ PRESET_URLS = {
 }
 
 
+def _fresh_nav_version() -> int:
+    # Pradinė reikšmė atsitiktinė: išnykus raktui versija nesikartoja,
+    # todėl seni `cms:nav:v{N}` payload'ai nebegrįžta.
+    import secrets
+    return secrets.randbits(48)
+
+
 def _nav_version() -> int:
     from django.core.cache import cache
-    if cache.add("cms:nav:ver", 1):
-        return 1
-    return int(cache.get("cms:nav:ver") or 1)
+    fresh = _fresh_nav_version()
+    if cache.add("cms:nav:ver", fresh, timeout=None):
+        return fresh
+    return int(cache.get("cms:nav:ver") or fresh)
 
 
 def bump_nav_version() -> None:
-    """post_save/post_delete on Menu/MenuItem/MegaMenuFeature family."""
+    """post_save/post_delete on Menu/MenuItem/MegaMenuFeature/PromoMessage family."""
     from django.core.cache import cache
     try:
         cache.incr("cms:nav:ver")
     except ValueError:
-        cache.set("cms:nav:ver", 2)
+        cache.set("cms:nav:ver", _fresh_nav_version(), timeout=None)
 
 
 def _best_item_translation(item, langs: list[str]):
