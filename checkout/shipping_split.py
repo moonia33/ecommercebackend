@@ -125,7 +125,7 @@ def charged_parcels(
     if groups_count <= 0:
         return 0
     parcels = groups_count if preference == PREF_SPLIT else 1
-    if free_over_gross is not None and Decimal(free_over_gross) > 0 and Decimal(physical_gross) >= Decimal(free_over_gross):
+    if free_over_gross is not None and Decimal(free_over_gross) >= 0 and Decimal(physical_gross) >= Decimal(free_over_gross):
         parcels -= 1
     return max(0, parcels)
 
