@@ -235,3 +235,111 @@ class CmsOpsApiTests(TestCase):
         res = self.client.post("/api/v1/ops/cms/media", {"file": png})
         self.assertEqual(res.status_code, 200, res.content)
         self.assertEqual((res.json()["width"], res.json()["height"]), (4, 3))
+
+
+@override_settings(
+    ALLOWED_HOSTS=["*"], SHOP_CONTEXT_ENABLED=True,
+    LANGUAGE_CODE="lt", LANGUAGES=[("lt", "Lithuanian"), ("pl", "Polish")],
+    SUPPORTED_LANGUAGE_CODES=["lt", "pl"])
+class PromoMessageTests(TestCase):
+    def setUp(self):
+        from cms.models import PromoMessage
+
+        PromoMessage.objects.all().delete()
+        self.lt = Shop.objects.create(
+            code="promo-lt", name="LT", primary_domain="promolt.local", default_language_code="lt",
+            default_country_code="LT", currency="EUR", is_active=True)
+        ShopLanguage.objects.create(shop=self.lt, language_code="lt", is_active=True, is_default=True)
+        self.pl = Shop.objects.create(
+            code="promo-pl", name="PL", primary_domain="promopl.local", default_language_code="pl",
+            default_country_code="PL", currency="EUR", is_active=True)
+        ShopLanguage.objects.create(shop=self.pl, language_code="pl", is_active=True, is_default=True)
+        self.staff = User.objects.create_user(email="promo-staff@example.com", password="x", is_staff=True)
+
+    def _login(self):
+        self.client.cookies["access_token"] = issue_access_token(user_id=self.staff.id)
+
+    def _nav(self, host, lang):
+        res = self.client.get("/api/v1/cms/navigation", {"language_code": lang}, HTTP_HOST=host)
+        self.assertEqual(res.status_code, 200, res.content)
+        return res.json()
+
+    def _create(self, **payload):
+        return self.client.post("/api/v1/ops/cms/promo-messages", payload, content_type="application/json")
+
+    def test_requires_staff(self):
+        self.assertEqual(self.client.get("/api/v1/ops/cms/promo-messages").status_code, 401)
+
+    def test_shop_and_language_scoping(self):
+        self._login()
+        r = self._create(shop_id=None, translations=[{"language_code": "lt", "text": "Nemokamas pristatymas nuo 50 €"}])
+        self.assertEqual(r.status_code, 200, r.content)
+        r = self._create(shop_id=self.pl.id, link_url="/katalog", translations=[{"language_code": "pl", "text": "Darmowa dostawa od 200 zł"}])
+        self.assertEqual(r.json()["state"], "active")
+
+        pl = self._nav("promopl.local", "pl")
+        self.assertEqual([m["text"] for m in pl["promo_messages"]], ["Darmowa dostawa od 200 zł"])
+        self.assertEqual(pl["promo"]["label"], "Darmowa dostawa od 200 zł")
+        self.assertEqual(pl["promo"]["url"], "/katalog")
+        lt = self._nav("promolt.local", "lt")
+        self.assertEqual([m["text"] for m in lt["promo_messages"]], ["Nemokamas pristatymas nuo 50 €"])
+
+        shops = self.client.get("/api/v1/ops/cms/promo-messages").json()["shops"]
+        self.assertEqual({s["code"]: s["languages"] for s in shops}["promo-pl"], ["pl"])
+
+    def test_schedule_toggle_and_delete(self):
+        from datetime import timedelta as td
+
+        self._login()
+        now = timezone.now()
+        later = self._create(shop_id=self.lt.id, starts_at=(now + td(days=1)).isoformat(),
+                             translations=[{"language_code": "lt", "text": "Rytoj"}]).json()
+        self.assertEqual(later["state"], "scheduled")
+        self._create(shop_id=self.lt.id, ends_at=(now - td(minutes=1)).isoformat(),
+                     translations=[{"language_code": "lt", "text": "Pasibaigė"}])
+        now_msg = self._create(shop_id=self.lt.id, translations=[{"language_code": "lt", "text": "Dabar"}]).json()
+        self.assertEqual([m["text"] for m in self._nav("promolt.local", "lt")["promo_messages"]], ["Dabar"])
+
+        r = self.client.patch(f"/api/v1/ops/cms/promo-messages/{now_msg['id']}/active",
+                              {"is_active": False}, content_type="application/json")
+        self.assertEqual(r.json()["state"], "off")
+        nav = self._nav("promolt.local", "lt")
+        self.assertEqual(nav["promo_messages"], [])
+        self.assertIsNone(nav["promo"])
+
+        r = self.client.patch(f"/api/v1/ops/cms/promo-messages/{later['id']}", {
+            "shop_id": self.lt.id, "translations": [{"language_code": "lt", "text": "Jau  dabar"}],
+        }, content_type="application/json")
+        self.assertEqual(r.json()["translations"], [{"language_code": "lt", "text": "Jau dabar"}])
+        self.assertEqual([m["text"] for m in self._nav("promolt.local", "lt")["promo_messages"]], ["Jau dabar"])
+
+        self.assertEqual(self.client.delete(f"/api/v1/ops/cms/promo-messages/{later['id']}").status_code, 200)
+        self.assertEqual(self._nav("promolt.local", "lt")["promo_messages"], [])
+
+    def test_validation(self):
+        self._login()
+        bad = [
+            {"link_url": "javascript:alert(1)", "translations": [{"language_code": "lt", "text": "x"}]},
+            {"link_url": "//evil.example", "translations": [{"language_code": "lt", "text": "x"}]},
+            {"translations": [{"language_code": "lt", "text": "  "}]},
+            {"translations": [{"language_code": "xx", "text": "x"}]},
+            {"starts_at": "2027-01-02T00:00:00Z", "ends_at": "2027-01-01T00:00:00Z",
+             "translations": [{"language_code": "lt", "text": "x"}]},
+        ]
+        for payload in bad:
+            self.assertEqual(self._create(**payload).status_code, 400, payload)
+
+    def test_nav_version_not_reused_after_key_loss(self):
+        from django.core.cache import cache
+
+        from cms.api import _nav_version, bump_nav_version
+
+        first = _nav_version()
+        bump_nav_version()
+        second = _nav_version()
+        self.assertNotEqual(first, second)
+        cache.delete("cms:nav:ver")
+        self.assertNotIn(_nav_version(), (first, second))
+        cache.delete("cms:nav:ver")
+        bump_nav_version()
+        self.assertNotIn(_nav_version(), (first, second))

@@ -11,7 +11,7 @@ from .models import (
     BlogCategory, BlogCategoryTranslation, BlogPost, BlogPostTranslation, CmsMedia,
     CmsCategory, CmsCategoryTranslation, CmsPage, CmsPageTranslation,
     MegaMenuFeature, MegaMenuFeatureTranslation, Menu, MenuItem,
-    MenuItemTranslation, StoreLocation,
+    MenuItemTranslation, PromoMessage, PromoMessageTranslation, StoreLocation,
 )
 
 
@@ -181,6 +181,30 @@ class MegaMenuFeatureAdmin(admin.ModelAdmin):
     @admin.display(description="Paveikslas", boolean=True)
     def has_image(self, obj):
         return bool(obj.image or obj.image_url)
+
+
+class PromoMessageTranslationInline(admin.TabularInline):
+    model = PromoMessageTranslation
+    extra = 1
+
+    class Form(forms.ModelForm):
+        class Meta:
+            model = PromoMessageTranslation
+            fields = "__all__"
+
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            apply_language_code_choices(self, exclude_default=False)
+
+    form = Form
+
+
+@admin.register(PromoMessage)
+class PromoMessageAdmin(admin.ModelAdmin):
+    list_display = ("__str__", "shop", "starts_at", "ends_at", "sort_order", "is_active")
+    list_filter = ("shop", "is_active")
+    list_editable = ("sort_order", "is_active")
+    inlines = [PromoMessageTranslationInline]
 
 
 @admin.register(StoreLocation)
