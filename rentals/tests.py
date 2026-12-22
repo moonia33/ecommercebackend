@@ -254,6 +254,10 @@ class LifecycleTests(RentalBase):
             svc.extend_booking(self.b, new_return_at=at(7, 12))
         self.assertIn(f"#{other.id}", ctx.exception.detail)
 
+    def test_extend_cannot_shorten(self):
+        with self.assertRaises(svc.RentalError):
+            svc.extend_booking(self.b, new_return_at=at(5, 10))
+
     def test_reminders(self):
         with mock.patch("django.utils.timezone.now", return_value=at(4, 8)):
             self.assertEqual(svc.send_reminders()["pickup"], 1)

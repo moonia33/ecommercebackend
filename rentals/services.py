@@ -704,8 +704,8 @@ def extend_booking(b: RentalBooking, *, new_return_at: datetime, user=None) -> R
         cfg = get_settings(b.shop)
         if cfg is None:
             raise RentalError("Nuoma nesukonfigūruota", 409)
-        if new_return_at <= b.pickup_at:
-            raise RentalError("Grąžinimas turi būti vėliau nei atsiėmimas")
+        if new_return_at <= b.return_at:
+            raise RentalError("Naujas grąžinimo laikas turi būti vėlesnis nei dabartinis")
         validate_slot(cfg, new_return_at, label="Grąžinimas")
         blocked = new_return_at + timedelta(minutes=int(b.item.buffer_minutes or 0))
         clash = _overlapping([b.unit], b.pickup_at, blocked, exclude_booking_id=b.id).first()
