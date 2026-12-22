@@ -22,6 +22,7 @@ class ShopConfigOut(Schema):
     name: str = ""
     site_name: str = ""
     logo_url: str | None = None
+    logo_dark_url: str | None = None
     favicon_url: str | None = None
     default_title: str = ""
     default_description: str = ""
@@ -87,6 +88,7 @@ def shop_config(request):
             out.update(
                 site_name=cfg.site_name,
                 logo_url=(cfg.logo.url if cfg.logo else None),
+                logo_dark_url=(cfg.logo_dark.url if cfg.logo_dark else None),
                 favicon_url=(cfg.favicon.url if cfg.favicon else None),
                 default_title=cfg.default_title,
                 default_description=cfg.default_description,
