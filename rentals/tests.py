@@ -181,13 +181,16 @@ class BookingTests(RentalBase):
         b.refresh_from_db()
         self.assertEqual(b.status, RentalBooking.Status.CONFIRMED)
 
-    def test_cancelled_order_releases_booking(self):
+    def test_cancelled_order_releases_booking_and_late_payment_revives(self):
         from checkout.order_state import mark_order_cancelled
 
-        b, order, _ = self.book(at(4, 10), at(5, 10))
+        b, order, pi = self.book(at(4, 10), at(5, 10))
         mark_order_cancelled(order)
         b.refresh_from_db()
         self.assertEqual(b.status, RentalBooking.Status.CANCELLED)
+        self.pay(order, pi)
+        b.refresh_from_db()
+        self.assertEqual(b.status, RentalBooking.Status.CONFIRMED)
 
 
 class LifecycleTests(RentalBase):

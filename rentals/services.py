@@ -27,6 +27,8 @@ CENT = Decimal("0.01")
 DAY = timedelta(days=1)
 ACTIVE = RentalBooking.ACTIVE_STATUSES
 RENTAL_TERMS_KIND = "rental_terms"
+# Automatiškai atšauktos (neapmokėta laiku) – atkuriamos, jei apmokama vėliau.
+REVIVABLE_CANCELS = ("hold_expired", "order_cancelled")
 
 
 class RentalError(Exception):
@@ -531,14 +533,19 @@ def start_montonio_payment(b: RentalBooking, pi, *, language_code: str, method: 
 
 def on_order_paid(order_id: int) -> None:
     """finalize_paid_order kablys: rezervacija patvirtinama, likutis – AUTO priemoka."""
+    with transaction.atomic():
+        _on_order_paid(order_id)
+
+
+def _on_order_paid(order_id: int) -> None:
     from checkout.surcharges import reconcile_order_balance
 
-    b = (RentalBooking.objects.select_related("item", "unit", "shop", "order")
-         .filter(order_id=order_id).first())
+    b = (RentalBooking.objects.select_for_update(of=("self",))
+         .select_related("item", "unit", "shop", "order").filter(order_id=order_id).first())
     if b is None:
         return
     if b.status == RentalBooking.Status.PENDING or (
-            b.status == RentalBooking.Status.CANCELLED and b.cancel_reason == "hold_expired"):
+            b.status == RentalBooking.Status.CANCELLED and b.cancel_reason in REVIVABLE_CANCELS):
         reactivated = b.status == RentalBooking.Status.CANCELLED
         b.status = RentalBooking.Status.CONFIRMED
         b.hold_expires_at = None
