@@ -138,6 +138,8 @@ class BookingTests(RentalBase):
         charge = order.surcharges.get(status=Surcharge.Status.PENDING)
         self.assertEqual(charge.amount_gross, Decimal("30.00"))
         self.assertFalse(order.fulfillment_parts.exists())
+        from checkout.returns import line_is_returnable
+        self.assertFalse(line_is_returnable(line))
 
     def test_payment_for_staff_cancelled_booking_creates_no_balance(self):
         b, order, pi = self.book(at(4, 10), at(6, 10))
