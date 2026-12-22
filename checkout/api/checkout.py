@@ -210,6 +210,15 @@ def checkout_preview(request, payload: CheckoutPreviewIn):
     if is_digital:
         pickup_point_id = None
     else:
+        from shipping.eligibility import parcel_for_items, unfit_reason
+        from shipping.models import ShippingMethod
+
+        method_obj = ShippingMethod.objects.filter(code=shipping_method, is_active=True).first()
+        if method_obj is not None:
+            reason = unfit_reason(method_obj, parcel_for_items(items))
+            if reason:
+                raise HttpError(400, reason)
+
         pickup_point_id = _maybe_fill_pickup_point_id_from_user(
             user=user,
             shipping_method=shipping_method,
@@ -363,6 +372,16 @@ def checkout_preview(request, payload: CheckoutPreviewIn):
 
     if coupon and coupon.is_free_shipping_for(shipping_method=shipping_method):
         shipping_net = Decimal("0.00")
+
+    free_shipping = False
+    if not is_digital and shipping_net > 0:
+        from shipping.eligibility import free_shipping_threshold
+
+        free_over = free_shipping_threshold(
+            shop_id=_request_shop_id(request), method_code=shipping_method, country_code=country_code)
+        if free_over is not None and (items_total.gross - discount_gross) >= free_over:
+            shipping_net = Decimal("0.00")
+            free_shipping = True
     tax_class = get_shipping_tax_class()
     if not tax_class or reverse_charge:
         shipping_vat_rate = Decimal("0")
@@ -469,6 +488,7 @@ def checkout_preview(request, payload: CheckoutPreviewIn):
         fees_total=fees_total,
         fees=fees_out,
         order_total=order_total,
+        free_shipping=free_shipping,
     )
 
 
@@ -745,6 +765,10 @@ def checkout_confirm(request, payload: CheckoutConfirmIn):
             shipping_phone=(addr.phone if addr else ""),
             gift_recipient_email=gift_recipient_email,
         )
+
+        if preview.free_shipping:
+            order.shipping_net_manual = Decimal("0.00")
+            order.save(update_fields=["shipping_net_manual"])
 
         if coupon_code:
             coupon = Coupon.objects.filter(code=coupon_code).first()

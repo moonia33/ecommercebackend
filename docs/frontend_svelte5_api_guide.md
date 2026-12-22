@@ -198,6 +198,16 @@ pristatymo būdo (pvz. `cod` — mokėjimas atsiimant — rodomas tik LT
 kurjeriui ir `store_pickup`, paštomatams paslėptas). FE turėtų kviesti
 payment-options **dar kartą** pasikeitus shipping metodui.
 
+`checkout/shipping-methods` grąžina tik būdus, į kuriuos telpa krepšelis:
+`ShippingMethod.max_weight_g` (visas krepšelis) ir `max_length_cm`/`max_width_cm`/`max_height_cm`
+(kiekviena prekė bet kuria kryptimi + bendras tūris); 0 = neribojama. Prekės su nežinomu
+svoriu/matmenimis leidžiamos, jei `allow_unknown_size`. `checkout/preview` netelpančiam būdui
+grąžina 400 su priežastimi. `dpd_locker` numatytai – 30 kg.
+
+Nemokamas pristatymas – `ShopShippingMethodPolicy.free_over_gross` (prekių suma su PVM po
+nuolaidų, parduotuvės valiuta), atskirai kiekvienam būdui. Atsakyme `free_over_gross`
+(`null` – nėra), pasiekus slenkstį `price` = 0; `checkout/preview` – `free_shipping: true`.
+
 ### Checkout preview/confirm
 
 - `POST /api/v1/checkout/checkout/preview`
