@@ -24,6 +24,7 @@ def get_products_by_slugs_for_grid(
     product_slugs: list[str],
     language_code: str | None = None,
     in_stock_only: bool = True,
+    shop=None,
 ) -> list[ProductListOut]:
     slugs = [(s or "").strip() for s in (product_slugs or [])]
     slugs = [s for s in slugs if s]
@@ -117,6 +118,7 @@ def get_products_by_slugs_for_grid(
         country_code=country_code,
         channel=channel,
         language_code=language_code,
+        shop_id=int(shop.id) if shop is not None else None,
     )
 
     order_index_by_id = {pid: i for i, pid in enumerate(resolved_ids)}
@@ -139,6 +141,7 @@ def get_products_for_grid(
     in_stock_only: bool = False,
     limit: int = 12,
     exclude_product_ids: set[int] | None = None,
+    shop=None,
 ) -> list[ProductListOut]:
     country_code = (country_code or "").strip().upper()
     if len(country_code) != 2:
@@ -202,11 +205,12 @@ def get_products_for_grid(
         excluded = {int(i) for i in (exclude_product_ids or set())}
         engine = _engine_browse(
             q=q,
-            shop_id=None,
+            shop_id=int(shop.id) if shop is not None else None,
             channel=channel,
             category_slug=category_slug,
             brand_slug=brand_slug,
             group_code=group_code,
+            collection=None,
             feature=feature,
             option=option,
             range_filter=None,
@@ -228,6 +232,7 @@ def get_products_for_grid(
                     country_code=country_code,
                     channel=channel,
                     language_code=language_code,
+                    shop_id=int(shop.id) if shop is not None else None,
                 )
             return []
 
@@ -341,4 +346,5 @@ def get_products_for_grid(
         country_code=country_code,
         channel=channel,
         language_code=language_code,
+        shop_id=int(shop.id) if shop is not None else None,
     )
