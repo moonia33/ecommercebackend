@@ -2,7 +2,21 @@ from __future__ import annotations
 
 from decimal import Decimal
 
-from django.db.models import Case, DecimalField, ExpressionWrapper, F, IntegerField, Max, Min, Q, Sum, Value, When
+from django.db.models import (
+    Case,
+    DecimalField,
+    Exists,
+    ExpressionWrapper,
+    F,
+    IntegerField,
+    Max,
+    Min,
+    OuterRef,
+    Q,
+    Sum,
+    Value,
+    When,
+)
 from django.db.models.functions import Coalesce
 from ninja.errors import HttpError
 
@@ -12,7 +26,7 @@ from .localization import (
     resolve_product_by_slug,
 )
 from .api_schemas import ProductListOut
-from .models import InventoryItem, Product, ProductGroup
+from .models import InventoryItem, Product, ProductGroup, ProductImage
 from .services.catalog_core import descendant_category_ids, parse_pairs
 from .services.product_listing import serialize_products_listing
 from .shop_scope import apply_shop_product_scope
@@ -193,10 +207,13 @@ def get_products_for_grid(
     )
     min_offer_price_expr = Min(offer_price_expr, filter=offer_filter)
 
+    has_image_q = Q(image__gt="") | Q(image_url__gt="") | Q(image_avif__gt="") | Q(image_webp__gt="")
+    has_image_subquery = ProductImage.objects.filter(product_id=OuterRef("pk")).filter(has_image_q)
+
     shop_id = int(shop.id) if shop is not None else None
     base_annotated = (
         apply_shop_product_scope(
-            qs=Product.objects.filter(is_active=True),
+            qs=Product.objects.filter(is_active=True).filter(Exists(has_image_subquery)),
             shop_id=shop_id,
         )
         .select_related("brand", "category", "tax_class")
@@ -207,7 +224,7 @@ def get_products_for_grid(
     )
 
     # Pirminis kelias — Typesense browse (vienas indeksas vietoj viso
-    # katalogo agregavimo). Pinned/exclude atmetami čia. None → ORM žemiau.
+    # katalogo agregavimo). Pinned/exclude ir prekės be nuotraukų atmetami čia. None → ORM žemiau.
     if limit and int(limit) > 0:
         from catalog.api.products import _engine_browse
 
@@ -226,12 +243,21 @@ def get_products_for_grid(
             sort=sort,
             in_stock_only=in_stock_only,
             page=1,
-            page_size=min(250, int(limit) + len(excluded)),
+            page_size=min(250, max(int(limit) * 4, int(limit) + 24) + len(excluded)),
             language_code=language_code,
         )
         if engine is not None:
             ids, _found = engine
-            ids = [i for i in ids if i not in excluded][: int(limit)]
+            candidates = [i for i in ids if i not in excluded]
+            if candidates:
+                with_image_ids = set(
+                    ProductImage.objects.filter(product_id__in=candidates)
+                    .filter(has_image_q)
+                    .values_list("product_id", flat=True)
+                )
+                ids = [i for i in candidates if i in with_image_ids][: int(limit)]
+            else:
+                ids = []
             if ids:
                 from catalog.api.products import _ordered_listing_qs
 

@@ -5,7 +5,7 @@ from decimal import Decimal
 from django.conf import settings
 from django.core.cache import cache
 from django.core.exceptions import ValidationError
-from django.core.validators import RegexValidator
+from django.core.validators import FileExtensionValidator, RegexValidator
 from django.db import models, transaction
 
 
@@ -200,7 +200,20 @@ class ShopConfig(models.Model):
     shop = models.OneToOneField(Shop, on_delete=models.CASCADE, related_name="config")
 
     site_name = models.CharField(max_length=200, blank=True, default="")
-    logo = models.ImageField(upload_to="shops/%Y/%m/", null=True, blank=True)
+    logo = models.FileField(
+        upload_to="shops/%Y/%m/",
+        null=True,
+        blank=True,
+        validators=[FileExtensionValidator(["svg", "png", "jpg", "jpeg", "webp"])],
+        help_text="Pagrindinis logotipas šviesiai temai (SVG arba PNG/WebP).",
+    )
+    logo_dark = models.FileField(
+        upload_to="shops/%Y/%m/",
+        null=True,
+        blank=True,
+        validators=[FileExtensionValidator(["svg", "png", "jpg", "jpeg", "webp"])],
+        help_text="Logotipo negatyvas tamsiai temai (SVG arba skaidrus PNG/WebP).",
+    )
     favicon = models.ImageField(
         upload_to="shops/%Y/%m/", null=True, blank=True,
         help_text="Kvadratinis PNG (min. 512×512): naršyklės skirtukas ir apple-touch-icon.")

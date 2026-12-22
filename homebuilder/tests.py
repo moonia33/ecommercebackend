@@ -5,12 +5,13 @@ from unittest.mock import patch
 from django.core.cache import cache
 from django.test import TestCase, override_settings
 
-from api.models import CurrencyRate, Shop
+from api.models import CurrencyRate, Shop, ShopConfig
 from catalog.models import (
     Category,
     CategoryTranslation,
     InventoryItem,
     Product,
+    ProductImage,
     ProductTranslation,
     TaxClass,
     TaxRate,
@@ -81,6 +82,33 @@ class HomeApiLocalizationAndGridTests(TestCase):
             qty_on_hand=5,
             qty_reserved=0,
         )
+        ProductImage.objects.create(
+            product=self.prod,
+            image_url="https://cdn.example.test/home-1.webp",
+            sort_order=0,
+        )
+
+        self.prod_no_img = Product.objects.create(
+            sku="HOME-NOIMG",
+            name="Prekė be nuotraukos",
+            slug="preke-be-nuotraukos",
+            category=self.cat,
+            tax_class=tax_class,
+            is_active=True,
+        )
+        v_no_img = Variant.objects.create(
+            product=self.prod_no_img,
+            sku="HOME-NOIMG-V1",
+            name="Prekė be nuotraukos",
+            price_eur=Decimal("50.00"),
+            is_active=True,
+        )
+        InventoryItem.objects.create(
+            variant=v_no_img,
+            warehouse=self.wh,
+            qty_on_hand=5,
+            qty_reserved=0,
+        )
 
         self.hp = HomePage.objects.create(shop=self.shop, code="home", is_active=True)
         s_cat = HomeSection.objects.create(home_page=self.hp, type="category_grid", sort_order=10, is_active=True)
@@ -99,7 +127,10 @@ class HomeApiLocalizationAndGridTests(TestCase):
         )
 
     def test_home_product_grid_and_localized_category_grid_in_pln(self):
-        with patch("catalog.api.products._engine_browse", return_value=([self.prod.id], 1)) as mock_browse:
+        with patch(
+            "catalog.api.products._engine_browse",
+            return_value=([self.prod_no_img.id, self.prod.id], 2),
+        ) as mock_browse:
             res = self.client.get(
                 "/api/v1/home",
                 HTTP_HOST="ifisher.test",
@@ -120,6 +151,32 @@ class HomeApiLocalizationAndGridTests(TestCase):
 
         prod_items = by_type["product_grid"]["items"]
         self.assertEqual(len(prod_items), 1)
+        self.assertEqual(prod_items[0]["id"], self.prod.id)
         self.assertEqual(prod_items[0]["name"], "Wędka spinningowa Test")
         self.assertEqual(prod_items[0]["slug"], "wedka-spinningowa-test")
         self.assertEqual(prod_items[0]["price"]["currency"], "PLN")
+
+    def test_home_product_grid_orm_fallback_excludes_products_without_images(self):
+        with patch("catalog.api.products._engine_browse", return_value=None):
+            res = self.client.get(
+                "/api/v1/home",
+                HTTP_HOST="ifisher.test",
+                HTTP_ACCEPT_LANGUAGE="pl",
+            )
+        self.assertEqual(res.status_code, 200, res.content.decode())
+        by_type = {s["type"]: s for s in res.json()["sections"]}
+        prod_items = by_type["product_grid"]["items"]
+        self.assertEqual([p["id"] for p in prod_items], [self.prod.id])
+
+    def test_shop_config_exposes_logo_dark_url(self):
+        ShopConfig.objects.create(
+            shop=self.shop,
+            site_name="iFisher",
+            logo="shops/2026/12/ifisher-logo.svg",
+            logo_dark="shops/2026/12/ifisher-logo-dark.svg",
+        )
+        res = self.client.get("/api/v1/shop/config", HTTP_HOST="ifisher.test")
+        self.assertEqual(res.status_code, 200, res.content.decode())
+        body = res.json()
+        self.assertTrue(body["logo_url"].endswith("ifisher-logo.svg"))
+        self.assertTrue(body["logo_dark_url"].endswith("ifisher-logo-dark.svg"))
