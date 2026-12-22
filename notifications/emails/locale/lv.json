@@ -22,7 +22,20 @@
     "signoff": "Ar cieņu,",
     "team": "{{ site_name }} komanda",
     "questions": "Radušies jautājumi? Vienkārši atbildiet uz šo e-pastu{% if support_email %} vai rakstiet uz {{ support_email }}{% endif %}.",
-    "footer_note": "Jūs saņēmāt šo e-pastu saistībā ar savu pasūtījumu vai kontu {{ site_name }} veikalā."
+    "footer_note": "Jūs saņēmāt šo e-pastu saistībā ar savu pasūtījumu vai kontu {{ site_name }} veikalā.",
+    "rental_item": "Prece",
+    "rental_pickup": "Saņemšana",
+    "rental_return": "Atgriešana",
+    "rental_days": "Diennaktis",
+    "rental_address": "Vieta",
+    "rental_payment": "Maksājums",
+    "rental_paid": "Samaksāts",
+    "rental_balance": "Atlikums saņemot",
+    "rental_deposit": "Drošības nauda saņemot",
+    "rental_unit": "Vienība",
+    "rental_customer": "Klients",
+    "rental_phone": "Tālrunis",
+    "rental_email": "E-pasts"
   },
   "auth_otp_code": {
     "subject": "{{ code }} – pieteikšanās kods",
@@ -149,5 +162,33 @@
     "title": "Atgriešana nav apstiprināta",
     "intro": "Diemžēl atgriešanu {{ return_number }} (pasūtījums Nr. {{ order_id }}) nevaram apstiprināt. Preces:",
     "next": "Ja vēlaties uzzināt vairāk vai nepiekrītat lēmumam, atbildiet uz šo e-pastu."
+  },
+  "rental_confirmed": {
+    "subject": "Nomas rezervācija #{{ booking_id }} apstiprināta",
+    "preheader": "{{ item_name }}: saņemšana {{ pickup }}.",
+    "title": "Rezervācija apstiprināta",
+    "intro": "Paldies! {{ item_name }} ir rezervēts jums.",
+    "bring": "Saņemot ņemiet līdzi personu apliecinošu dokumentu. Drošības naudu atgriežam, kad prece tiek atgriezta labā stāvoklī.",
+    "no_cancel": "Rezervāciju nevar atcelt. Ja vēlaties mainīt laiku, sazinieties ar mums."
+  },
+  "rental_pickup_reminder": {
+    "subject": "Atgādinājums: rīt saņemat {{ item_name }}",
+    "preheader": "Saņemšana {{ pickup }}.",
+    "title": "Gaidām jūs",
+    "intro": "Atgādinām, ka {{ pickup }} gaidām jūs saņemt {{ item_name }}.",
+    "bring": "Ņemiet līdzi personu apliecinošu dokumentu un drošības naudu."
+  },
+  "rental_return_reminder": {
+    "subject": "Atgādinājums: atgrieziet {{ item_name }} līdz {{ return }}",
+    "preheader": "Atgriešana {{ return }}.",
+    "title": "Drīz jāatgriež",
+    "intro": "{{ item_name }} jāatgriež {{ return }}.",
+    "late": "Ja kavējaties, zvaniet mums: pagarināsim nomu, ja prece nav rezervēta citam."
+  },
+  "rental_staff_alert": {
+    "subject": "{% if alert == \"overdue\" %}Kavēta atgriešana{% elif alert == \"no_show\" %}Nav saņemts{% elif alert == \"conflict\" %}Rezervācijas konflikts{% else %}Jauna nomas rezervācija{% endif %} #{{ booking_id }}",
+    "preheader": "{{ item_name }}: {{ pickup }} – {{ return }}.",
+    "title": "{% if alert == \"overdue\" %}Prece nav atgriezta laikā{% elif alert == \"no_show\" %}Klients nesaņēma{% elif alert == \"conflict\" %}Samaksāts, bet laiks aizņemts{% else %}Jauna rezervācija{% endif %}",
+    "intro": "Rezervācija #{{ booking_id }}: {{ item_name }}."
   }
 }
