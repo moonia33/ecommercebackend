@@ -15,6 +15,7 @@ from .api_schemas import ProductListOut
 from .models import InventoryItem, Product, ProductGroup
 from .services.catalog_core import descendant_category_ids, parse_pairs
 from .services.product_listing import serialize_products_listing
+from .shop_scope import apply_shop_product_scope
 
 
 def get_products_by_slugs_for_grid(
@@ -88,8 +89,12 @@ def get_products_by_slugs_for_grid(
     )
     min_offer_price_expr = Min(offer_price_expr, filter=offer_filter)
 
+    shop_id = int(shop.id) if shop is not None else None
     qs = (
-        Product.objects.filter(is_active=True, id__in=resolved_ids)
+        apply_shop_product_scope(
+            qs=Product.objects.filter(is_active=True, id__in=resolved_ids),
+            shop_id=shop_id,
+        )
         .select_related("brand", "category", "tax_class")
         .prefetch_related("images", "translations", "brand__translations", "category__translations")
         .annotate(_min_variant_price=min_price_expr)
@@ -188,8 +193,12 @@ def get_products_for_grid(
     )
     min_offer_price_expr = Min(offer_price_expr, filter=offer_filter)
 
+    shop_id = int(shop.id) if shop is not None else None
     base_annotated = (
-        Product.objects.filter(is_active=True)
+        apply_shop_product_scope(
+            qs=Product.objects.filter(is_active=True),
+            shop_id=shop_id,
+        )
         .select_related("brand", "category", "tax_class")
         .prefetch_related("images", "translations", "brand__translations", "category__translations")
         .annotate(_min_variant_price=min_price_expr)
