@@ -458,7 +458,7 @@ def shipping_methods(request, country_code: str | None = None):
     from api.shop_context import get_request_country_code
 
     _ensure_shop_context_if_strict(request)
-    _require_user(request)
+    user = _require_user(request)
     country_code = get_request_country_code(request, country_code)
     if len(country_code) != 2:
         raise HttpError(400, "Invalid country_code")
@@ -522,9 +522,11 @@ def shipping_methods(request, country_code: str | None = None):
             items=cart_items,
             country_code=country_code,
             channel="normal",
+            customer_group_id=(int(primary.id) if (primary := user.get_primary_customer_group()) else None),
             shop_id=shop_id,
             language_code=get_request_language_code(request),
         )
+        # Orientacinis (be kupono / reverse charge); galutinį sprendimą priima checkout/preview.
         goods_gross = Decimal(cart_total.gross)
 
     out: list[ShippingMethodOut] = []
