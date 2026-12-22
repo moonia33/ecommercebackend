@@ -381,6 +381,7 @@ def checkout_preview(request, payload: CheckoutPreviewIn):
         physical_gross = sum(
             (Decimal(o.line_total.gross) for o in out_items if not o.is_gift_card),
             Decimal("0.00"))
+        physical_gross = max(Decimal("0.00"), physical_gross - discount_gross)
         parcels = charged_parcels(
             preference=shipping_preference,
             groups_count=len(groups),
@@ -808,10 +809,6 @@ def checkout_confirm(request, payload: CheckoutConfirmIn):
             shipping_phone=(addr.phone if addr else ""),
             gift_recipient_email=gift_recipient_email,
         )
-
-        if preview.free_shipping:
-            order.shipping_net_manual = Decimal("0.00")
-            order.save(update_fields=["shipping_net_manual"])
 
         if coupon_code:
             coupon = Coupon.objects.filter(code=coupon_code).first()
