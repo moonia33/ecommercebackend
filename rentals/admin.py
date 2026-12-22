@@ -62,3 +62,6 @@ class RentalBookingAdmin(admin.ModelAdmin):
     raw_id_fields = ("order", "user", "created_by")
     readonly_fields = ("created_at", "updated_at")
     inlines = [RentalBookingEventInline]
+
+    def has_delete_permission(self, request, obj=None):
+        return False
