@@ -156,7 +156,7 @@ class CategoryAdmin(DraggableMPTTAdmin):
     form = Form
 
     fieldsets = (
-        (None, {"fields": ("import_source", "import_code", "name", "slug", "parent", "is_active")}),
+        (None, {"fields": ("import_source", "import_code", "name", "slug", "parent", "is_active", "locker_excluded")}),
         ("Turinys", {"fields": ("description",)}),
         (
             "Media",
