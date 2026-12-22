@@ -246,6 +246,7 @@ INSTALLED_APPS = [
     "promotions",
     "dpd",
     "unisend",
+    "rentals.apps.RentalsConfig",
 ]
 
 DPD_BASE_URL = env("DPD_BASE_URL", default="https://esiunta.dpd.lt/api/v1")

@@ -34,7 +34,12 @@ def line_return_days(order_line: OrderLine) -> int:
 
 def line_is_returnable(order_line: OrderLine) -> bool:
     """Digital (is_gift_card) lines are never returnable — the code is
-    consumed the moment it is issued, there is nothing to ship back."""
+    consumed the moment it is issued, there is nothing to ship back.
+    Rental lines are returned through the rental workflow, not RMA."""
+    from rentals.models import RENTAL_SHIPPING_METHOD
+
+    if getattr(getattr(order_line, "order", None), "shipping_method", "") == RENTAL_SHIPPING_METHOD:
+        return False
     product = getattr(getattr(order_line, "variant", None), "product", None)
     if getattr(product, "is_gift_card", False):
         return False

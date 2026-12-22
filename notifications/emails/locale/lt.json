@@ -22,7 +22,20 @@
     "signoff": "Linkėjimai,",
     "team": "{{ site_name }} komanda",
     "questions": "Turite klausimų? Tiesiog atsakykite į šį laišką{% if support_email %} arba rašykite {{ support_email }}{% endif %}.",
-    "footer_note": "Šį laišką gavote dėl savo užsakymo ar paskyros {{ site_name }} parduotuvėje."
+    "footer_note": "Šį laišką gavote dėl savo užsakymo ar paskyros {{ site_name }} parduotuvėje.",
+    "rental_item": "Daiktas",
+    "rental_pickup": "Atsiėmimas",
+    "rental_return": "Grąžinimas",
+    "rental_days": "Paros",
+    "rental_address": "Vieta",
+    "rental_payment": "Mokėjimas",
+    "rental_paid": "Sumokėta",
+    "rental_balance": "Likutis atsiimant",
+    "rental_deposit": "Užstatas atsiimant",
+    "rental_unit": "Vienetas",
+    "rental_customer": "Klientas",
+    "rental_phone": "Telefonas",
+    "rental_email": "El. paštas"
   },
   "auth_otp_code": {
     "subject": "{{ code }} – prisijungimo kodas",
@@ -149,5 +162,33 @@
     "title": "Grąžinimas nepatvirtintas",
     "intro": "Deja, grąžinimo {{ return_number }} (užsakymas #{{ order_id }}) patvirtinti negalime. Prekės:",
     "next": "Jei norite sužinoti daugiau ar nesutinkate su sprendimu, atsakykite į šį laišką."
+  },
+  "rental_confirmed": {
+    "subject": "Nuomos rezervacija #{{ booking_id }} patvirtinta",
+    "preheader": "{{ item_name }}: atsiėmimas {{ pickup }}.",
+    "title": "Rezervacija patvirtinta",
+    "intro": "Ačiū! {{ item_name }} rezervuotas jums.",
+    "bring": "Atsiimdami turėkite asmens dokumentą. Užstatas grąžinamas, kai daiktą grąžinate tvarkingą.",
+    "no_cancel": "Rezervacijos atšaukti negalima. Jei norite pakeisti laiką, susisiekite su mumis."
+  },
+  "rental_pickup_reminder": {
+    "subject": "Primename: rytoj atsiimate {{ item_name }}",
+    "preheader": "Atsiėmimas {{ pickup }}.",
+    "title": "Laukiame jūsų",
+    "intro": "Primename, kad {{ pickup }} laukiame jūsų atsiimti {{ item_name }}.",
+    "bring": "Turėkite asmens dokumentą ir užstatą."
+  },
+  "rental_return_reminder": {
+    "subject": "Primename: {{ item_name }} grąžinti {{ return }}",
+    "preheader": "Grąžinimas {{ return }}.",
+    "title": "Netrukus grąžinimas",
+    "intro": "{{ item_name }} reikia grąžinti {{ return }}.",
+    "late": "Jei vėluojate, paskambinkite mums: pratęsime nuomą, jei daiktas nerezervuotas kitam."
+  },
+  "rental_staff_alert": {
+    "subject": "{% if alert == \"overdue\" %}Vėluojama grąžinti{% elif alert == \"no_show\" %}Neatsiimta{% elif alert == \"conflict\" %}Rezervacijos konfliktas{% else %}Nauja nuomos rezervacija{% endif %} #{{ booking_id }}",
+    "preheader": "{{ item_name }}: {{ pickup }} – {{ return }}.",
+    "title": "{% if alert == \"overdue\" %}Daiktas negrąžintas laiku{% elif alert == \"no_show\" %}Klientas neatsiėmė{% elif alert == \"conflict\" %}Apmokėta, bet laikas užimtas{% else %}Nauja rezervacija{% endif %}",
+    "intro": "Rezervacija #{{ booking_id }}: {{ item_name }}."
   }
 }

@@ -22,6 +22,7 @@ class LegalDocument(models.Model):
         PRIVACY = "privacy", "Privatumo politika"
         COOKIES = "cookies", "Slapukų politika"
         RETURNS = "returns", "Grąžinimo sąlygos"
+        RENTAL_TERMS = "rental_terms", "Nuomos taisyklės"
         OTHER = "other", "Kita"
 
     shop = models.ForeignKey(

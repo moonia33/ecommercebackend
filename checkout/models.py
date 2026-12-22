@@ -1282,6 +1282,7 @@ class Surcharge(models.Model):
     class Method(models.TextChoices):
         MONTONIO = "montonio", "Montonio link"
         BANK_TRANSFER = "bank_transfer", "Bank transfer"
+        STORE = "store", "Paid in store"
 
     class Status(models.TextChoices):
         PENDING = "pending", "Pending"
