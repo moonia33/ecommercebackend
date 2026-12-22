@@ -18,6 +18,7 @@ class Parcel:
     unknown_weight: list[str] = field(default_factory=list)
     unknown_dims: list[str] = field(default_factory=list)
     lines: list[tuple[str, tuple[int, int, int]]] = field(default_factory=list)
+    locker_excluded: list[str] = field(default_factory=list)
 
 
 def _label(variant) -> str:
@@ -25,9 +26,31 @@ def _label(variant) -> str:
     return (getattr(product, "name", "") or getattr(variant, "sku", "") or "").strip()
 
 
+def _locker_excluded_category_ids(category_ids: set[int]) -> set[int]:
+    """Kategorijos, kurios pačios ar jų protėvis pažymėtos `locker_excluded`."""
+    if not category_ids:
+        return set()
+    from catalog.models import Category
+
+    flagged = list(Category.objects.filter(locker_excluded=True).values_list("tree_id", "lft", "rght"))
+    if not flagged:
+        return set()
+    out = set()
+    for cid, tree_id, lft, rght in Category.objects.filter(id__in=category_ids).values_list(
+            "id", "tree_id", "lft", "rght"):
+        if any(t == tree_id and fl <= lft and rght <= fr for t, fl, fr in flagged):
+            out.add(cid)
+    return out
+
+
 def parcel_for_items(items) -> Parcel:
     """`items` – CartItem/OrderLine tipo objektai su `.variant` ir `.qty`."""
     p = Parcel()
+    items = list(items)
+    excluded = _locker_excluded_category_ids({
+        cid for it in items
+        if (cid := getattr(getattr(getattr(it, "variant", None), "product", None), "category_id", None))
+    })
     for it in items:
         v = getattr(it, "variant", None)
         if v is None or getattr(getattr(v, "product", None), "is_gift_card", False):
@@ -36,6 +59,8 @@ def parcel_for_items(items) -> Parcel:
         if not qty:
             continue
         label = _label(v)
+        if getattr(v.product, "category_id", None) in excluded:
+            p.locker_excluded.append(label)
         weight = int(getattr(v, "weight_g", 0) or 0)
         if weight > 0:
             p.weight_g += weight * qty
@@ -77,6 +102,8 @@ def unfit_reason(method, parcel: Parcel) -> str:
         if parcel.unknown_weight and not allow_unknown:
             return f"{name}: nežinomas prekės „{parcel.unknown_weight[0]}“ svoris"
     if has_box:
+        if parcel.locker_excluded:
+            return f"{name}: prekė „{parcel.locker_excluded[0]}“ netelpa (didelių gabaritų prekė)"
         for label, dims in parcel.lines:
             if any(d > b for d, b in zip(dims, box)):
                 return f"{name}: prekė „{label}“ netelpa ({'×'.join(map(str, dims))} cm)"

@@ -110,6 +110,22 @@ class ShippingLimitsCheckoutTests(TestCase):
         self.assertEqual(res.status_code, 400)
         self.assertIn("30 kg", res.content.decode())
 
+    def test_locker_excluded_category_and_descendants(self):
+        from catalog.models import Category
+
+        parent = Category.objects.create(name="Meškerės", slug="meskeres-x", is_active=True, locker_excluded=True)
+        child = Category.objects.create(name="Spiningai", slug="spiningai-x", parent=parent, is_active=True)
+        self.locker.max_length_cm, self.locker.max_width_cm, self.locker.max_height_cm = 61, 43, 36
+        self.locker.save()
+        self.assertIn("dpd_locker", self._methods())
+        product = self.variant.product
+        product.category = child
+        product.save()
+        methods = self._methods()
+        self.assertNotIn("dpd_locker", methods)
+        self.assertIn("dpd_courier", methods)
+        self.assertIn("didelių gabaritų", self._preview("dpd_locker").json()["detail"])
+
     def test_free_shipping_threshold_per_method(self):
         self.courier_policy.free_over_gross = Decimal("20.00")
         self.courier_policy.save()

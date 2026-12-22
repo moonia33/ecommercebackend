@@ -3,7 +3,9 @@ from django.db import migrations, models
 
 def seed_locker_weight(apps, schema_editor):
     ShippingMethod = apps.get_model("shipping", "ShippingMethod")
-    ShippingMethod.objects.filter(code="dpd_locker", max_weight_g=0).update(max_weight_g=30000)
+    # DPD Pickup paštomato didžiausias skyrelis: 61 × 43 × 36 cm, iki 30 kg.
+    ShippingMethod.objects.filter(code="dpd_locker", max_weight_g=0).update(
+        max_weight_g=30000, max_length_cm=61, max_width_cm=43, max_height_cm=36)
 
 
 class Migration(migrations.Migration):

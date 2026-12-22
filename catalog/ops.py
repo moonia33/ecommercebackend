@@ -65,6 +65,7 @@ class OpsCategoryIn(Schema):
     description: str = ""
     is_active: bool = True
     list_template: str = "grid"
+    locker_excluded: bool = False
     seo_title: str = ""
     seo_description: str = ""
     seo_keywords: str = ""
@@ -99,6 +100,7 @@ class OpsCategoryOut(Schema):
     description: str
     is_active: bool
     list_template: str
+    locker_excluded: bool = False
     seo_title: str
     seo_description: str
     seo_keywords: str
@@ -121,6 +123,7 @@ def _category_out(c) -> dict:
         *CATEGORY_URLS, "hero_image_alt", "card_image_alt", "menu_icon_alt")}
     out.update({
         "id": c.id, "parent_id": c.parent_id, "level": c.level, "is_active": c.is_active,
+        "locker_excluded": bool(c.locker_excluded),
         "hero_image": _file(c.hero_image), "card_image": _file(c.card_image), "menu_icon": _file(c.menu_icon),
         "product_count": getattr(c, "product_count", 0) or 0,
         "translations": [
@@ -189,6 +192,8 @@ def _save_category(c, payload: OpsCategoryIn):
             c.is_active = payload.is_active
         if "list_template" in sent:
             c.list_template = payload.list_template
+        if "locker_excluded" in sent:
+            c.locker_excluded = bool(payload.locker_excluded)
         _set_text(c, payload, sent, CATEGORY_TEXT)
         for f, v in urls.items():
             setattr(c, f, v)
