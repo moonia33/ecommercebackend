@@ -501,6 +501,12 @@ def finalize_paid_order(*, order_id: int) -> None:
     from promotions.services import redeem_coupon_for_paid_order
     redeem_coupon_for_paid_order(order_id=order_id)
 
+    from rentals.models import RENTAL_SHIPPING_METHOD
+    if Order.objects.filter(pk=order_id, shipping_method=RENTAL_SHIPPING_METHOD).exists():
+        from rentals.services import on_order_paid
+        on_order_paid(order_id)
+        return
+
     try:
         from giftcards.services import issue_cards_for_paid_order
         order = Order.objects.select_related("user").get(pk=order_id)

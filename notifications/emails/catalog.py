@@ -341,3 +341,87 @@ def return_rejected(e: EmailBuild):
         b.items(e.c.get("return_lines") or []),
         b.paragraph(e.t("next")),
     ]
+
+
+# ------------------------------------------------------------ nuoma
+
+def _rental_sample(**extra) -> Callable[[], dict]:
+    return _order(booking_id=57, item_name="Boatman Actor Pro MK4", unit_label="#1",
+                  pickup="2027-05-14 10:00", **{"return": "2027-05-16 10:00"}, days=2,
+                  address="Radvilėnų pl. 1E, Kaunas", price_gross=Decimal("70.00"),
+                  paid_gross=Decimal("40.00"), balance_gross=Decimal("30.00"),
+                  deposit_gross=Decimal("300.00"), customer_name="Jonas Jonaitis",
+                  customer_phone="+37060000000", customer_email="jonas@example.com", **extra)
+
+
+def _rental_details(e: EmailBuild) -> dict | None:
+    c = e.c
+    return b.details([
+        (e.t("rental_item"), c.get("item_name")),
+        (e.t("rental_pickup"), c.get("pickup")),
+        (e.t("rental_return"), c.get("return")),
+        (e.t("rental_days"), str(c.get("days") or "")),
+        (e.t("rental_address"), c.get("address")),
+    ])
+
+
+def _rental_money(e: EmailBuild) -> dict | None:
+    c = e.c
+    balance = Decimal(str(c.get("balance_gross") or 0))
+    return b.notice(e.t("rental_payment"), [
+        (e.t("rental_paid"), e.money(c.get("paid_gross") or 0)),
+        (e.t("rental_balance"), e.money(balance) if balance > 0 else ""),
+        (e.t("rental_deposit"), e.money(c.get("deposit_gross")) if c.get("deposit_gross") else ""),
+    ])
+
+
+@email("rental_confirmed", title="Nuomos rezervacija patvirtinta", sample=_rental_sample())
+def rental_confirmed(e: EmailBuild):
+    return [
+        b.heading(e.t("title")),
+        b.paragraph(e.t("intro")),
+        _rental_details(e),
+        _rental_money(e),
+        b.paragraph(e.t("bring")),
+        b.paragraph(e.t("no_cancel"), muted=True),
+        e.view_order(),
+    ]
+
+
+@email("rental_pickup_reminder", title="Nuoma: priminimas atsiimti", sample=_rental_sample())
+def rental_pickup_reminder(e: EmailBuild):
+    return [
+        b.heading(e.t("title")),
+        b.paragraph(e.t("intro")),
+        _rental_details(e),
+        _rental_money(e),
+        b.paragraph(e.t("bring")),
+    ]
+
+
+@email("rental_return_reminder", title="Nuoma: priminimas grąžinti", sample=_rental_sample())
+def rental_return_reminder(e: EmailBuild):
+    return [
+        b.heading(e.t("title")),
+        b.paragraph(e.t("intro")),
+        _rental_details(e),
+        b.paragraph(e.t("late")),
+    ]
+
+
+@email("rental_staff_alert", title="Nuoma: pranešimas darbuotojams",
+       sample=_rental_sample(alert="new"))
+def rental_staff_alert(e: EmailBuild):
+    c = e.c
+    return [
+        b.heading(e.t("title")),
+        b.paragraph(e.t("intro")),
+        _rental_details(e),
+        b.details([
+            (e.t("rental_unit"), c.get("unit_label")),
+            (e.t("rental_customer"), c.get("customer_name")),
+            (e.t("rental_phone"), c.get("customer_phone")),
+            (e.t("rental_email"), c.get("customer_email")),
+        ]),
+        _rental_money(e),
+    ]

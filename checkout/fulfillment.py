@@ -181,6 +181,9 @@ def sync_fulfillment_parts(order: Order) -> None:
     warehouse, then refresh order-level projections. Idempotent."""
     if not Order.objects.filter(pk=order.pk).exists():
         return
+    from rentals.models import RENTAL_SHIPPING_METHOD
+    if order.shipping_method == RENTAL_SHIPPING_METHOD:
+        return
     if order.status == Order.Status.COMPLETED:
         return
     if order.status == Order.Status.CANCELLED:

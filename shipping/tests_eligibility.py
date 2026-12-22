@@ -125,6 +125,10 @@ class ShippingLimitsCheckoutTests(TestCase):
         self.assertNotIn("dpd_locker", methods)
         self.assertIn("dpd_courier", methods)
         self.assertIn("didelių gabaritų", self._preview("dpd_locker").json()["detail"])
+        public = self.client.get("/api/v1/shipping/methods?country_code=LT&for_cart=true", HTTP_HOST="ops.local")
+        self.assertEqual({m["code"] for m in public.json()}, {"dpd_courier"})
+        pdp = self.client.get("/api/v1/shipping/methods?country_code=LT", HTTP_HOST="ops.local")
+        self.assertIn("dpd_locker", {m["code"] for m in pdp.json()})
 
     def test_free_shipping_threshold_per_method(self):
         self.courier_policy.free_over_gross = Decimal("20.00")
