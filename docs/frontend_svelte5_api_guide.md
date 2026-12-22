@@ -130,6 +130,13 @@ Atvaizdavimo taisyklė:
 
 Backend jau filtruoja: `videos[]` grąžina tik `language_code == ""` arba sutampančią su request kalba — FE papildomo filtravimo nereikia. Rodoma PDP galerijos/modal zonoje, paprastai kaip tab'as šalia nuotraukų.
 
+### Gamintojas ir saugos informacija (GPSR)
+
+`ProductDetailOut.safety` (`null`, jei duomenų nėra): `manufacturer`, `responsible_person`
+(`name`, `address`, `country_code`, `email`, `phone`, `url`; bet kuris gali būti `null`) ir
+`notices[]` (`kind`: `gpsr` | `ingredients`, `text` – vertimas į request kalbą, jo nesant
+originalas). Plačiau: `docs/gpsr.md`.
+
 ### Rekomendacijos
 
 Visi endpoint'ai grąžina `ProductListOut[]` — tą pačią produkto kortelę kaip katalogas.

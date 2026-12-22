@@ -19,6 +19,7 @@ from catalog.localization import (
     localize_product,
 )
 from catalog.models import InventoryItem, Warehouse, WarehouseTranslation
+from catalog.services.safety import product_safety_payload
 from catalog.shop_pricing import resolve_shop_variant_price
 from catalog.services.image_out import image_out
 from catalog.services.money import effective_offer_unit_net, money_out, price_offer, shop_money_out
@@ -464,5 +465,6 @@ def build_product_detail_payload(
             for b in content_blocks
         ],
         "alternates": _product_alternates(product),
+        "safety": product_safety_payload(product, language_code),
         "variants": variants,
     }
