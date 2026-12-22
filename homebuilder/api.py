@@ -6,9 +6,10 @@ from ninja import Router
 from ninja.errors import HttpError
 
 from api.i18n import get_request_language_code
-from api.shop_context import get_request_shop, shop_context_enabled, shop_context_strict
+from api.shop_context import get_request_country_code, get_request_shop, shop_context_enabled, shop_context_strict
 
 from catalog.home_services import get_products_by_slugs_for_grid, get_products_for_grid
+from catalog.localization import localize_category
 from catalog.models import Category
 
 from cms.services import translation_fallback_chain
@@ -74,8 +75,6 @@ def home(
     channel: str = "normal",
     language_code: str | None = None,
 ):
-    from api.shop_context import get_request_country_code
-
     country_code = get_request_country_code(request, country_code)
     if language_code is None:
         language_code = get_request_language_code(request)
@@ -163,6 +162,7 @@ def home(
                 product_slugs=pinned_slugs,
                 language_code=language_code,
                 in_stock_only=True,
+                shop=shop,
             )
             pinned_ids = {int(p["id"]) for p in pinned_items if isinstance(p, dict) and p.get("id") is not None}
 
@@ -188,6 +188,7 @@ def home(
                     in_stock_only=in_stock_only,
                     limit=remaining,
                     exclude_product_ids=pinned_ids,
+                    shop=shop,
                 )
 
             items = pinned_items + grid_items
@@ -223,25 +224,35 @@ def home(
             if grid.root_category_id:
                 # rules: descendants of root
                 ids = _descendant_category_ids(root_id=int(grid.root_category_id))
-                cats = list(Category.objects.filter(is_active=True, id__in=ids).order_by("name"))
+                cats = list(
+                    Category.objects.filter(is_active=True, id__in=ids)
+                    .prefetch_related("translations")
+                    .order_by("name")
+                )
             else:
-                pinned = list(grid.pinned.select_related("category").all())
+                pinned = list(
+                    grid.pinned.select_related("category")
+                    .prefetch_related("category__translations")
+                    .all()
+                )
                 pinned.sort(key=lambda r: (r.sort_order, r.id))
                 cats = [r.category for r in pinned if r.category_id]
 
             if limit:
                 cats = cats[:limit]
 
-            items = [
-                {
-                    "id": int(c.id),
-                    "slug": c.slug,
-                    "name": c.name,
-                    "hero_image_url": getattr(c, "hero_url", "") or None,
-                    "menu_icon_url": getattr(c, "menu_icon_url_resolved", "") or None,
-                }
-                for c in cats
-            ]
+            items = []
+            for c in cats:
+                loc = localize_category(c, language_code=language_code)
+                items.append(
+                    {
+                        "id": int(c.id),
+                        "slug": loc["slug"],
+                        "name": loc["name"],
+                        "hero_image_url": getattr(c, "hero_url", "") or None,
+                        "menu_icon_url": getattr(c, "menu_icon_url_resolved", "") or None,
+                    }
+                )
 
             payload = {
                 "title": title_sec,
