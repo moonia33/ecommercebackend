@@ -580,12 +580,16 @@ def expire_stale_holds(*, now=None) -> int:
 
     now = now or timezone.now()
     n = 0
-    for b in RentalBooking.objects.select_related("order").filter(
-            status=RentalBooking.Status.PENDING, hold_expires_at__lt=now):
-        if b.order_id and b.order.payment_status in Order.PAID_PAYMENT_STATUSES:
-            continue
-        cancel_booking_record(b, reason="hold_expired")
-        n += 1
+    for pk in list(RentalBooking.objects.filter(status=RentalBooking.Status.PENDING,
+                                                hold_expires_at__lt=now).values_list("pk", flat=True)):
+        with transaction.atomic():
+            b = (RentalBooking.objects.select_for_update(of=("self",))
+                 .filter(pk=pk, status=RentalBooking.Status.PENDING).first())
+            if b is None or (b.order_id and Order.objects.filter(
+                    pk=b.order_id, payment_status__in=Order.PAID_PAYMENT_STATUSES).exists()):
+                continue
+            cancel_booking_record(b, reason="hold_expired")
+            n += 1
     return n
 
 
