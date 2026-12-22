@@ -32,6 +32,16 @@ from .services.product_listing import serialize_products_listing
 from .shop_scope import apply_shop_product_scope
 
 
+def _has_renderable_image_q() -> Q:
+    """ProductImage filter matching ProductImage.url (excludes dead supplier-only URLs)."""
+    return (
+        Q(image__gt="")
+        | Q(image_avif__gt="")
+        | Q(image_webp__gt="")
+        | (Q(image_url__gt="") & ~Q(ingest_status=ProductImage.INGEST_ERROR))
+    )
+
+
 def get_products_by_slugs_for_grid(
     *,
     country_code: str,
@@ -103,10 +113,15 @@ def get_products_by_slugs_for_grid(
     )
     min_offer_price_expr = Min(offer_price_expr, filter=offer_filter)
 
+    has_image_subquery = ProductImage.objects.filter(product_id=OuterRef("pk")).filter(
+        _has_renderable_image_q()
+    )
     shop_id = int(shop.id) if shop is not None else None
     qs = (
         apply_shop_product_scope(
-            qs=Product.objects.filter(is_active=True, id__in=resolved_ids),
+            qs=Product.objects.filter(is_active=True, id__in=resolved_ids).filter(
+                Exists(has_image_subquery)
+            ),
             shop_id=shop_id,
         )
         .select_related("brand", "category", "tax_class")
@@ -207,7 +222,7 @@ def get_products_for_grid(
     )
     min_offer_price_expr = Min(offer_price_expr, filter=offer_filter)
 
-    has_image_q = Q(image__gt="") | Q(image_url__gt="") | Q(image_avif__gt="") | Q(image_webp__gt="")
+    has_image_q = _has_renderable_image_q()
     has_image_subquery = ProductImage.objects.filter(product_id=OuterRef("pk")).filter(has_image_q)
 
     shop_id = int(shop.id) if shop is not None else None
@@ -229,39 +244,56 @@ def get_products_for_grid(
         from catalog.api.products import _engine_browse
 
         excluded = {int(i) for i in (exclude_product_ids or set())}
-        engine = _engine_browse(
-            q=q,
-            shop_id=int(shop.id) if shop is not None else None,
-            channel=channel,
-            category_slug=category_slug,
-            brand_slug=brand_slug,
-            group_code=group_code,
-            collection=None,
-            feature=feature,
-            option=option,
-            range_filter=None,
-            sort=sort,
-            in_stock_only=in_stock_only,
-            page=1,
-            page_size=min(250, max(int(limit) * 4, int(limit) + 24) + len(excluded)),
-            language_code=language_code,
-        )
-        if engine is not None:
-            ids, _found = engine
-            candidates = [i for i in ids if i not in excluded]
+        target = int(limit)
+        page_size = min(250, max(target * 4, 48) + len(excluded))
+        collected: list[int] = []
+        seen: set[int] = set()
+        used_engine = False
+
+        for page_num in range(1, 6):
+            engine = _engine_browse(
+                q=q,
+                shop_id=int(shop.id) if shop is not None else None,
+                channel=channel,
+                category_slug=category_slug,
+                brand_slug=brand_slug,
+                group_code=group_code,
+                collection=None,
+                feature=feature,
+                option=option,
+                range_filter=None,
+                sort=sort,
+                in_stock_only=in_stock_only,
+                page=page_num,
+                page_size=page_size,
+                language_code=language_code,
+            )
+            if engine is None:
+                used_engine = False
+                break
+            used_engine = True
+            ids, found = engine
+            candidates = [i for i in ids if i not in excluded and i not in seen]
+            seen.update(ids)
             if candidates:
                 with_image_ids = set(
                     ProductImage.objects.filter(product_id__in=candidates)
                     .filter(has_image_q)
                     .values_list("product_id", flat=True)
                 )
-                ids = [i for i in candidates if i in with_image_ids][: int(limit)]
-            else:
-                ids = []
-            if ids:
+                for pid in candidates:
+                    if pid in with_image_ids:
+                        collected.append(pid)
+                        if len(collected) >= target:
+                            break
+            if len(collected) >= target or not ids or page_num * page_size >= int(found or 0):
+                break
+
+        if used_engine:
+            if collected:
                 from catalog.api.products import _ordered_listing_qs
 
-                qs_page = _ordered_listing_qs(ids=ids, qs_base=base_annotated)
+                qs_page = _ordered_listing_qs(ids=collected[:target], qs_base=base_annotated)
                 return serialize_products_listing(
                     qs=qs_page,
                     country_code=country_code,

@@ -1,12 +1,41 @@
 from __future__ import annotations
 
 from decimal import Decimal
+import re
 
 from django.conf import settings
 from django.core.cache import cache
 from django.core.exceptions import ValidationError
 from django.core.validators import FileExtensionValidator, RegexValidator
 from django.db import models, transaction
+
+_UNSAFE_SVG_RE = re.compile(
+    rb"<\s*(script|foreignobject|iframe|embed|object)\b|\bon[a-z]+\s*=|javascript\s*:",
+    re.IGNORECASE,
+)
+
+
+def validate_safe_logo_file(file_obj) -> None:
+    """Reject active/scripted SVG payloads on uploaded shop logos."""
+    name = (getattr(file_obj, "name", "") or "").lower()
+    if not name.endswith(".svg"):
+        return
+    try:
+        pos = file_obj.tell()
+    except Exception:
+        pos = None
+    try:
+        data = file_obj.read(512 * 1024)
+    finally:
+        if pos is not None:
+            try:
+                file_obj.seek(pos)
+            except Exception:
+                pass
+    if isinstance(data, str):
+        data = data.encode("utf-8", errors="ignore")
+    if _UNSAFE_SVG_RE.search(data or b""):
+        raise ValidationError("SVG logotipe draudžiami skriptai arba įvykių atributai.")
 
 
 def _normalized_language_codes() -> set[str]:
@@ -204,14 +233,14 @@ class ShopConfig(models.Model):
         upload_to="shops/%Y/%m/",
         null=True,
         blank=True,
-        validators=[FileExtensionValidator(["svg", "png", "jpg", "jpeg", "webp"])],
+        validators=[FileExtensionValidator(["svg", "png", "jpg", "jpeg", "webp"]), validate_safe_logo_file],
         help_text="Pagrindinis logotipas šviesiai temai (SVG arba PNG/WebP).",
     )
     logo_dark = models.FileField(
         upload_to="shops/%Y/%m/",
         null=True,
         blank=True,
-        validators=[FileExtensionValidator(["svg", "png", "jpg", "jpeg", "webp"])],
+        validators=[FileExtensionValidator(["svg", "png", "jpg", "jpeg", "webp"]), validate_safe_logo_file],
         help_text="Logotipo negatyvas tamsiai temai (SVG arba skaidrus PNG/WebP).",
     )
     favicon = models.ImageField(

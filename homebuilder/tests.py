@@ -180,3 +180,28 @@ class HomeApiLocalizationAndGridTests(TestCase):
         body = res.json()
         self.assertTrue(body["logo_url"].endswith("ifisher-logo.svg"))
         self.assertTrue(body["logo_dark_url"].endswith("ifisher-logo-dark.svg"))
+
+    def test_dead_supplier_image_and_unsafe_svg_rejected(self):
+        from django.core.exceptions import ValidationError
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        from api.models import validate_safe_logo_file
+
+        ProductImage.objects.create(
+            product=self.prod_no_img,
+            image_url="https://dead.example.test/404.jpg",
+            ingest_status=ProductImage.INGEST_ERROR,
+            ingest_error="HTTP Error 404: Not Found",
+        )
+        with patch("catalog.api.products._engine_browse", return_value=None):
+            res = self.client.get(
+                "/api/v1/home",
+                HTTP_HOST="ifisher.test",
+                HTTP_ACCEPT_LANGUAGE="pl",
+            )
+        self.assertEqual(res.status_code, 200, res.content.decode())
+        by_type = {s["type"]: s for s in res.json()["sections"]}
+        self.assertEqual([p["id"] for p in by_type["product_grid"]["items"]], [self.prod.id])
+
+        bad_svg = SimpleUploadedFile("bad.svg", b'<svg><script>alert(1)</script></svg>', content_type="image/svg+xml")
+        with self.assertRaises(ValidationError):
+            validate_safe_logo_file(bad_svg)
