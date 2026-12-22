@@ -561,6 +561,10 @@ def _on_order_paid(order_id: int) -> None:
             return
         log_event(b, "paid", "Apmokėta (po rezervacijos galiojimo)" if reactivated else "Apmokėta")
         transaction.on_commit(lambda: send_confirmation(b.id))
+    elif b.status == RentalBooking.Status.CANCELLED:
+        log_event(b, "conflict", "Apmokėta atšaukta rezervacija – grąžinkite pinigus užsakyme")
+        transaction.on_commit(lambda: notify_staff(b, "conflict"))
+        return
     reconcile_order_balance(order=b.order, reason="Nuomos likutis (mokamas atsiimant)")
 
 
