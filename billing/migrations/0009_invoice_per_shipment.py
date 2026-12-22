@@ -9,7 +9,7 @@ class Migration(migrations.Migration):
     dependencies = [
         ('api', '0006_shopconfig_cookie_consent_version_and_more'),
         ('billing', '0008_seed_gift_card_act_email_templates'),
-        ('checkout', '0053_split_shipping'),
+        ('checkout', '0054_split_shipping'),
     ]
 
     operations = [
