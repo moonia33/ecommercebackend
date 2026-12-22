@@ -92,6 +92,8 @@ class ShippingMethodOut(Schema):
     image_url: str = ""
     pickup_points_url: str = ""
     price: MoneyOut
+    # Nemokamo pristatymo slenkstis (prekių suma su PVM, parduotuvės valiuta); None – nėra.
+    free_over_gross: Decimal | None = None
 
 
 class FavoriteAddIn(Schema):
@@ -157,6 +159,8 @@ class CheckoutPreviewOut(Schema):
     fees_total: MoneyOut
     fees: list["FeeOut"]
     order_total: MoneyOut
+    # Pristatymas 0, nes pasiektas būdo nemokamo pristatymo slenkstis.
+    free_shipping: bool = False
 
 
 class FeeOut(Schema):

@@ -70,6 +70,9 @@ class Category(MPTTModel):
     seo_description = models.CharField(max_length=320, blank=True)
     seo_keywords = models.CharField(max_length=255, blank=True)
     is_active = models.BooleanField(default=True)
+    # Didelių gabaritų prekės (meškerės, valtys, palapinės…): netelpa į paštomatą.
+    # Galioja ir visoms subkategorijoms (shipping.eligibility).
+    locker_excluded = models.BooleanField(default=False, help_text="Netelpa į paštomatą (ir subkategorijos)")
     # Kaip storefront renderina prekių sąrašą: 'grid' (kortelės, default)
     # arba 'list' (eilinė lentelė – pvz. atsarginių dalių kategorijai).
     list_template = models.CharField(
@@ -273,11 +276,34 @@ class Brand(models.Model):
     seo_keywords = models.CharField(max_length=255, blank=True)
     is_active = models.BooleanField(default=True)
 
+    # GPSR (ES) 2023/988 19 str.: gamintojo duomenys prekės puslapyje.
+    manufacturer_name = models.CharField(
+        max_length=255, blank=True, default="",
+        help_text="Juridinis pavadinimas; tuščias – rodomas `name`.")
+    manufacturer_address = models.TextField(
+        blank=True, default="", help_text="Pašto adresas: gatvė, pašto kodas, miestas.")
+    manufacturer_country = models.CharField(
+        max_length=2, blank=True, default="", help_text="ISO 3166-1 alpha-2, pvz. JP.")
+    manufacturer_email = models.EmailField(blank=True, default="")
+    manufacturer_url = models.URLField(blank=True, default="")
+    responsible_person = models.ForeignKey(
+        "catalog.ResponsiblePerson",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="brands",
+        help_text="Privalomas, kai gamintojas ne ES.",
+    )
+
     class Meta:
         ordering = ["name"]
 
     def __str__(self) -> str:
         return self.name
+
+    def save(self, *args, **kwargs):
+        self.manufacturer_country = (self.manufacturer_country or "").strip().upper()
+        super().save(*args, **kwargs)
 
     @property
     def logo_url_resolved(self) -> str:

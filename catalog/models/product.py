@@ -38,6 +38,14 @@ class Product(models.Model):
     description = models.TextField(blank=True)
     # Papildoma teisinė/saugos info (GPSR, ingredientai): {"gpsr": "...", "ingredients": "..."}
     additional_info = models.JSONField(blank=True, default=dict)
+    # GPSR: kitas atsakingas asmuo ES nei gamintojo (pvz. kitas importuotojas).
+    responsible_person = models.ForeignKey(
+        "catalog.ResponsiblePerson",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="products",
+    )
 
     # SEO
     seo_title = models.CharField(max_length=255, blank=True)

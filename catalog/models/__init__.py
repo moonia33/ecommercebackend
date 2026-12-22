@@ -1,5 +1,6 @@
 from .activities import Activity, ActivityRule, ActivityTranslation, ProductActivity
 from .badges import Badge, BadgeRule, BadgeTranslation, ProductBadge
+from .compliance import ResponsiblePerson, SafetyTextTranslation
 from .content import ContentBlock, ContentBlockTranslation, ContentRule
 from .enrichment import EnrichmentMatch, EnrichmentRule, EnrichmentRun
 from .features import (
@@ -18,7 +19,7 @@ from .features import (
     VariantFeatureValue,
 )
 from .legacy import LegacyRedirect
-from .inventory import InventoryAdjustment, InventoryItem, Warehouse
+from .inventory import InventoryAdjustment, InventoryItem, Warehouse, WarehouseTranslation
 from .price_history import VariantPriceHistory
 from .pricing_rules import ShopAssortmentRule, ShopPriceList, ShopPriceRule, VariantShopPrice
 from .product import (
@@ -78,6 +79,8 @@ __all__ = [
     "Product",
     "ProductBadge",
     "ProductFeatureValue",
+    "ResponsiblePerson",
+    "SafetyTextTranslation",
     "ProductSlugRedirect",
     "VariantFeatureValue",
     "VariantPriceHistory",
@@ -96,4 +99,5 @@ __all__ = [
     "Variant",
     "VariantOptionValue",
     "Warehouse",
+    "WarehouseTranslation",
 ]

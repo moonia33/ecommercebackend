@@ -9,21 +9,20 @@ def ops_list_payments(
     status: str = "",
     provider: str = "",
     order_id: int | None = None,
+    shop_code: str = "",
     page: int = 1,
     page_size: int = 50,
 ):
     _ensure_shop_context_if_strict(request)
     _require_ops_user(request)
-    shop_id = _request_shop_id(request)
     page = max(1, int(page or 1))
     page_size = max(1, min(int(page_size or 50), 100))
     offset = (page - 1) * page_size
 
     qs = PaymentIntent.objects.select_related("order")
-    if shop_id is not None:
-        qs = qs.filter(order__shop_id=shop_id)
-    else:
-        qs = qs.filter(order__shop__isnull=True)
+    shop_code_norm = (shop_code or "").strip()
+    if shop_code_norm:
+        qs = qs.filter(order__shop__code__iexact=shop_code_norm)
     if status:
         qs = qs.filter(status=status)
     if provider:
@@ -41,13 +40,7 @@ def ops_list_payments(
 def ops_payment_detail(request, payment_id: int):
     _ensure_shop_context_if_strict(request)
     _require_ops_user(request)
-    shop_id = _request_shop_id(request)
-    qs = PaymentIntent.objects.select_related("order").filter(id=payment_id)
-    if shop_id is not None:
-        qs = qs.filter(order__shop_id=shop_id)
-    else:
-        qs = qs.filter(order__shop__isnull=True)
-    pi = qs.first()
+    pi = PaymentIntent.objects.select_related("order").filter(id=payment_id).first()
     if pi is None:
         raise HttpError(404, "Payment not found")
     return ops_payment_out(pi)
@@ -57,13 +50,7 @@ def ops_payment_detail(request, payment_id: int):
 def ops_payment_reconcile(request, payment_id: int, payload: OpsPaymentActionIn):
     _ensure_shop_context_if_strict(request)
     user = _require_ops_user(request)
-    shop_id = _request_shop_id(request)
-    qs = PaymentIntent.objects.select_related("order").filter(id=payment_id)
-    if shop_id is not None:
-        qs = qs.filter(order__shop_id=shop_id)
-    else:
-        qs = qs.filter(order__shop__isnull=True)
-    pi = qs.first()
+    pi = PaymentIntent.objects.select_related("order").filter(id=payment_id).first()
     if pi is None:
         raise HttpError(404, "Payment not found")
 
@@ -90,13 +77,7 @@ def ops_payment_reconcile(request, payment_id: int, payload: OpsPaymentActionIn)
 def ops_payment_mark_paid(request, payment_id: int, payload: OpsPaymentActionIn):
     _ensure_shop_context_if_strict(request)
     user = _require_ops_user(request)
-    shop_id = _request_shop_id(request)
-    qs = PaymentIntent.objects.select_related("order").filter(id=payment_id)
-    if shop_id is not None:
-        qs = qs.filter(order__shop_id=shop_id)
-    else:
-        qs = qs.filter(order__shop__isnull=True)
-    pi = qs.first()
+    pi = PaymentIntent.objects.select_related("order").filter(id=payment_id).first()
     if pi is None:
         raise HttpError(404, "Payment not found")
 
@@ -149,13 +130,7 @@ def _cancel_inbank_contract(pi) -> dict:
 def ops_payment_refund(request, payment_id: int, payload: OpsPaymentActionIn):
     _ensure_shop_context_if_strict(request)
     user = _require_ops_user(request)
-    shop_id = _request_shop_id(request)
-    qs = PaymentIntent.objects.select_related("order").filter(id=payment_id)
-    if shop_id is not None:
-        qs = qs.filter(order__shop_id=shop_id)
-    else:
-        qs = qs.filter(order__shop__isnull=True)
-    pi = qs.first()
+    pi = PaymentIntent.objects.select_related("order").filter(id=payment_id).first()
     if pi is None:
         raise HttpError(404, "Payment not found")
 

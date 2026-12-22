@@ -177,5 +177,5 @@ def recompute_charged_parcels(order) -> int:
         physical_gross=sum((Decimal(ln.total_gross or 0) for ln in physical), Decimal("0.00")),
         free_over_gross=get_free_shipping_threshold(
             shipping_method=order.shipping_method, country_code=order.country_code,
-            currency=(order.currency or "EUR")),
+            currency=(order.currency or "EUR"), shop_id=order.shop_id),
     )

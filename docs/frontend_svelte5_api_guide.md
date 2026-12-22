@@ -130,6 +130,13 @@ Atvaizdavimo taisyklė:
 
 Backend jau filtruoja: `videos[]` grąžina tik `language_code == ""` arba sutampančią su request kalba — FE papildomo filtravimo nereikia. Rodoma PDP galerijos/modal zonoje, paprastai kaip tab'as šalia nuotraukų.
 
+### Gamintojas ir saugos informacija (GPSR)
+
+`ProductDetailOut.safety` (`null`, jei duomenų nėra): `manufacturer`, `responsible_person`
+(`name`, `address`, `country_code`, `email`, `phone`, `url`; bet kuris gali būti `null`) ir
+`notices[]` (`kind`: `gpsr` | `ingredients`, `text` – vertimas į request kalbą, jo nesant
+originalas). Plačiau: `docs/gpsr.md`.
+
 ### Rekomendacijos
 
 Visi endpoint'ai grąžina `ProductListOut[]` — tą pačią produkto kortelę kaip katalogas.
@@ -190,6 +197,16 @@ Bendri parametrai: `country_code` (default `LT`), `channel` (`normal`/`outlet`),
 pristatymo būdo (pvz. `cod` — mokėjimas atsiimant — rodomas tik LT
 kurjeriui ir `store_pickup`, paštomatams paslėptas). FE turėtų kviesti
 payment-options **dar kartą** pasikeitus shipping metodui.
+
+`checkout/shipping-methods` grąžina tik būdus, į kuriuos telpa krepšelis:
+`ShippingMethod.max_weight_g` (visas krepšelis) ir `max_length_cm`/`max_width_cm`/`max_height_cm`
+(kiekviena prekė bet kuria kryptimi + bendras tūris); 0 = neribojama. Prekės su nežinomu
+svoriu/matmenimis leidžiamos, jei `allow_unknown_size`. `checkout/preview` netelpančiam būdui
+grąžina 400 su priežastimi. `dpd_locker` numatytai – 30 kg.
+
+Nemokamas pristatymas – `ShopShippingMethodPolicy.free_over_gross` (prekių suma su PVM po
+nuolaidų, parduotuvės valiuta), atskirai kiekvienam būdui. Atsakyme `free_over_gross`
+(`null` – nėra), pasiekus slenkstį `price` = 0; `checkout/preview` – `free_shipping: true`.
 
 ### Checkout preview/confirm
 

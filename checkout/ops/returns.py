@@ -23,7 +23,6 @@ from .shared import (
     _check_max_length,
     _ensure_shop_context_if_strict,
     _get_order_for_ops,
-    _request_shop_id,
     _require_ops_user,
     _to_iso,
     _track_order_event,
@@ -133,12 +132,11 @@ def _serialize_return(ret: ReturnRequest) -> OpsReturnOut:
 
 
 def _return_for_ops(request, return_id: int) -> ReturnRequest:
-    qs = ReturnRequest.objects.select_related(
-        "order", "shipment", "credit_invoice")
-    shop_id = _request_shop_id(request)
-    if shop_id is not None:
-        qs = qs.filter(order__shop_id=shop_id)
-    ret = qs.filter(id=return_id).first()
+    ret = (
+        ReturnRequest.objects.select_related("order", "shipment", "credit_invoice")
+        .filter(id=return_id)
+        .first()
+    )
     if ret is None:
         raise HttpError(404, "Return not found")
     return ret
@@ -148,6 +146,7 @@ class OpsReturnSearchIn(Schema):
     q: str = ""
     status: str = ""
     order_id: int | None = None
+    shop_code: str = ""
     limit: int = 50
 
 
@@ -157,9 +156,9 @@ def ops_list_returns(request, filters: OpsReturnSearchIn = Query(...)):
     _require_ops_user(request)
     qs = ReturnRequest.objects.select_related(
         "order", "shipment", "credit_invoice")
-    shop_id = _request_shop_id(request)
-    if shop_id is not None:
-        qs = qs.filter(order__shop_id=shop_id)
+    shop_code_norm = (filters.shop_code or "").strip()
+    if shop_code_norm:
+        qs = qs.filter(order__shop__code__iexact=shop_code_norm)
     if filters.order_id:
         qs = qs.filter(order_id=filters.order_id)
     if filters.status:
@@ -181,7 +180,7 @@ def ops_list_returns(request, filters: OpsReturnSearchIn = Query(...)):
 def ops_create_return(request, order_id: int, payload: OpsReturnCreateIn):
     _ensure_shop_context_if_strict(request)
     user = _require_ops_user(request)
-    order = _get_order_for_ops(order_id, shop_id=_request_shop_id(request))
+    order = _get_order_for_ops(order_id)
     try:
         ret = create_return(
             order,

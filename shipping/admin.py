@@ -10,6 +10,7 @@ from .models import (
     ShippingCountry,
     ShippingCountryTranslation,
     ShippingMethod,
+    ShippingMethodTranslation,
     ShippingRate,
     ShopShippingMethodPolicy,
 )
@@ -18,6 +19,24 @@ from .models import (
 class ShippingRateInline(admin.TabularInline):
     model = ShippingRate
     extra = 0
+
+
+class ShippingMethodTranslationInline(admin.TabularInline):
+    model = ShippingMethodTranslation
+    extra = 0
+
+    class Form(forms.ModelForm):
+        language_code = forms.ChoiceField(choices=())
+
+        class Meta:
+            model = ShippingMethodTranslation
+            fields = "__all__"
+
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            apply_language_code_choices(self, exclude_default=True)
+
+    form = Form
 
 
 class ShippingCountryTranslationInline(admin.TabularInline):
@@ -46,13 +65,14 @@ class ShippingMethodAdmin(admin.ModelAdmin):
         "carrier_code",
         "image",
         "requires_pickup_point",
+        "max_weight_g",
         "is_active",
         "sort_order",
     )
     list_filter = ("is_active", "carrier_code", "requires_pickup_point")
     search_fields = ("code", "name", "carrier_code")
     ordering = ("sort_order", "code")
-    inlines = (ShippingRateInline,)
+    inlines = (ShippingMethodTranslationInline, ShippingRateInline)
 
 
 @admin.register(ShippingRate)
@@ -91,7 +111,7 @@ class DeliveryRuleAdmin(admin.ModelAdmin):
 
 @admin.register(ShopShippingMethodPolicy)
 class ShopShippingMethodPolicyAdmin(admin.ModelAdmin):
-    list_display = ("shop", "method", "country_code", "is_active", "net_eur_override", "sort_order_override")
+    list_display = ("shop", "method", "country_code", "is_active", "net_eur_override", "free_over_gross", "sort_order_override")
     list_filter = ("shop", "is_active", "country_code")
     search_fields = ("shop__code", "method__code", "method__name")
     autocomplete_fields = ("shop", "method")

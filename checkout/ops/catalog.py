@@ -181,6 +181,7 @@ def _serialize_product_detail(product: Product) -> OpsCatalogProductDetailOut:
         category_id=(int(product.category_id) if product.category_id else None),
         group_id=(int(product.group_id) if product.group_id else None),
         tax_class_id=(int(product.tax_class_id) if product.tax_class_id else None),
+        responsible_person_id=(int(product.responsible_person_id) if product.responsible_person_id else None),
         option_type_ids=[int(pot.option_type_id) for pot in product_option_types],
         translations=translations,
         features=features,
@@ -565,6 +566,13 @@ def ops_catalog_update_product(request, product_id: int, payload: OpsProductUpda
             product.seo_keywords = payload.seo_keywords
         if "additional_info" in fields_set and payload.additional_info is not None:
             product.additional_info = payload.additional_info
+        if "responsible_person_id" in fields_set:
+            from catalog.models import ResponsiblePerson
+
+            rp_id = payload.responsible_person_id
+            if rp_id is not None and not ResponsiblePerson.objects.filter(id=rp_id).exists():
+                raise HttpError(400, "Atsakingas asmuo nerastas")
+            product.responsible_person_id = rp_id
         if "is_active" in fields_set and payload.is_active is not None:
             product.is_active = bool(payload.is_active)
 
@@ -675,6 +683,49 @@ def ops_catalog_update_product(request, product_id: int, payload: OpsProductUpda
                 ProductFeatureValue.objects.bulk_create(to_create)
 
     return _serialize_product_detail(_get_product_or_404(product_id))
+
+
+@router.post("/catalog/products/{product_id}/translate", response=OpsProductTranslateOut, auth=_auth)
+def ops_catalog_translate_product(request, product_id: int, payload: OpsProductTranslateIn):
+    _ensure_shop_context_if_strict(request)
+    _require_ops_user(request)
+    product = _get_product_or_404(product_id)
+
+    from catalog.services.translation import (
+        TranslationConfigError,
+        TranslationError,
+        translate_product_to_languages,
+    )
+
+    try:
+        result = translate_product_to_languages(
+            product,
+            payload.target_languages,
+            overwrite=bool(payload.overwrite),
+        )
+    except TranslationConfigError as exc:
+        raise HttpError(503, str(exc))
+    except ValueError as exc:
+        raise HttpError(400, str(exc))
+    except TranslationError as exc:
+        raise HttpError(502, str(exc))
+
+    return OpsProductTranslateOut(
+        translated=result.translated,
+        skipped=result.skipped,
+        translations=[
+            OpsProductTranslationOut(
+                language_code=tr.language_code,
+                name=tr.name or "",
+                slug=tr.slug or "",
+                description=tr.description or "",
+                seo_title=tr.seo_title or "",
+                seo_description=tr.seo_description or "",
+                seo_keywords=tr.seo_keywords or "",
+            )
+            for tr in result.translations
+        ],
+    )
 
 
 @router.post("/catalog/products/{product_id}/images", response=OpsProductImageOut, auth=_auth)

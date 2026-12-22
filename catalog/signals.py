@@ -90,6 +90,8 @@ def _listing_bump_senders():
         ProductImage,
         ProductTranslation,
         ProductVideo,
+        ResponsiblePerson,
+        SafetyTextTranslation,
         ShopAssortmentRule,
         ShopPriceList,
         ShopPriceRule,
@@ -110,6 +112,7 @@ def _listing_bump_senders():
         TaxClass, TaxRate,
         PromoRule, PromoRuleCondition, PromoRuleConditionGroup,
         ProductRelation,
+        ResponsiblePerson, SafetyTextTranslation,
     )
 
 

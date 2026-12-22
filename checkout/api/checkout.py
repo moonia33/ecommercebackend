@@ -210,6 +210,15 @@ def checkout_preview(request, payload: CheckoutPreviewIn):
     if is_digital:
         pickup_point_id = None
     else:
+        from shipping.eligibility import parcel_for_items, unfit_reason
+        from shipping.models import ShippingMethod
+
+        method_obj = ShippingMethod.objects.filter(code=shipping_method, is_active=True).first()
+        if method_obj is not None:
+            reason = unfit_reason(method_obj, parcel_for_items(items))
+            if reason:
+                raise HttpError(400, reason)
+
         pickup_point_id = _maybe_fill_pickup_point_id_from_user(
             user=user,
             shipping_method=shipping_method,
@@ -378,13 +387,15 @@ def checkout_preview(request, payload: CheckoutPreviewIn):
             physical_gross=physical_gross,
             free_over_gross=get_free_shipping_threshold(
                 shipping_method=shipping_method, country_code=country_code,
-                currency=shop_currency),
+                currency=shop_currency, shop_id=_request_shop_id(request)),
         )
 
     charged = parcels
     if coupon and coupon.is_free_shipping_for(shipping_method=shipping_method):
         parcels = 0
     shipping_net = unit_shipping_net * parcels
+    free_shipping = bool(not is_digital and charged == 0 and len(groups) > 0 and not (
+        coupon and coupon.is_free_shipping_for(shipping_method=shipping_method)))
     tax_class = get_shipping_tax_class()
     if not tax_class or reverse_charge:
         shipping_vat_rate = Decimal("0")
@@ -430,6 +441,31 @@ def checkout_preview(request, payload: CheckoutPreviewIn):
     fees_net = Decimal("0.00")
     fees_vat = Decimal("0.00")
     fees_gross = Decimal("0.00")
+    fee_names: dict[int, str] = {}
+    if fee_pairs:
+        from api.i18n import translation_lookup_languages
+        from checkout.models import FeeRuleTranslation
+
+        langs = translation_lookup_languages(
+            get_request_language_code(request), shop=get_request_shop(request)
+        )
+        if langs:
+            order_idx = {lang: i for i, lang in enumerate(langs)}
+            rule_ids = [int(rule.id) for rule, _m in fee_pairs if getattr(rule, "id", None)]
+            best_fee: dict[int, tuple[int, str]] = {}
+            for tr in FeeRuleTranslation.objects.filter(
+                fee_rule_id__in=rule_ids,
+                language_code__in=langs,
+            ).only("fee_rule_id", "language_code", "name"):
+                tname = (tr.name or "").strip()
+                if not tname:
+                    continue
+                idx = order_idx.get((tr.language_code or "").lower(), 10_000)
+                rid = int(tr.fee_rule_id)
+                prev = best_fee.get(rid)
+                if prev is None or idx < prev[0]:
+                    best_fee[rid] = (idx, tname)
+            fee_names = {rid: val[1] for rid, val in best_fee.items()}
     for rule, m in fee_pairs:
         fees_net += m.net
         fees_vat += m.vat
@@ -437,7 +473,7 @@ def checkout_preview(request, payload: CheckoutPreviewIn):
         fees_out.append(
             FeeOut(
                 code=rule.code,
-                name=rule.name,
+                name=fee_names.get(int(rule.id), rule.name) if getattr(rule, "id", None) else rule.name,
                 amount=MoneyOut(
                     currency=m.currency,
                     net=m.net,
@@ -487,6 +523,7 @@ def checkout_preview(request, payload: CheckoutPreviewIn):
         fees_total=fees_total,
         fees=fees_out,
         order_total=order_total,
+        free_shipping=free_shipping,
     )
 
 
@@ -772,6 +809,10 @@ def checkout_confirm(request, payload: CheckoutConfirmIn):
             gift_recipient_email=gift_recipient_email,
         )
 
+        if preview.free_shipping:
+            order.shipping_net_manual = Decimal("0.00")
+            order.save(update_fields=["shipping_net_manual"])
+
         if coupon_code:
             coupon = Coupon.objects.filter(code=coupon_code).first()
             OrderDiscount.objects.create(
@@ -795,6 +836,11 @@ def checkout_confirm(request, payload: CheckoutConfirmIn):
                 order.shipping_net_manual = Decimal("0.00")
                 order.save(update_fields=["shipping_net_manual"])
 
+        from catalog.localization import localize_product
+
+        order_line_lang = getattr(order, "language_code", "") or get_request_language_code(request)
+        models.prefetch_related_objects(items, "variant__product__translations")
+
         lines: list[OrderLine] = []
         for it in items:
             v = it.variant
@@ -809,13 +855,19 @@ def checkout_confirm(request, payload: CheckoutConfirmIn):
                 reverse_charge=reverse_charge,
             )
 
+            line_name = (
+                localize_product(v.product, language_code=order_line_lang)["name"]
+                if v.product_id
+                else v.sku
+            )
+
             lines.append(
                 OrderLine(
                     order=order,
                     variant=v,
                     offer=(it.offer if getattr(it, "offer_id", None) else None),
                     sku=v.sku,
-                    name=(v.product.name if v.product_id else v.sku),
+                    name=line_name,
                     unit_net=unit_price.net,
                     vat_rate=vat_rate,
                     unit_vat=unit_price.vat,
@@ -966,16 +1018,23 @@ def checkout_confirm(request, payload: CheckoutConfirmIn):
         CartItem.objects.filter(cart=cart).delete()
 
         payment_instructions = ""
+        order_lang = getattr(order, "language_code", "") or get_request_language_code(request)
         if provider in {
             PaymentIntent.Provider.MONTONIO, PaymentIntent.Provider.INBANK,
         }:
             pass  # redirect url created below, outside the transaction
         elif pay_method is not None:
             payment_instructions = pay_method.instructions_for_order(
-                order_id=order.id)
+                order_id=order.id,
+                language_code=order_lang,
+                shop=order.shop,
+            )
         elif provider == PaymentIntent.Provider.BANK_TRANSFER:
             payment_instructions = _bank_transfer_instructions_for(
-                order_id=order.id, country_code=order.country_code
+                order_id=order.id,
+                country_code=order.country_code,
+                language_code=order_lang,
+                shop=order.shop,
             )
 
     if pi.provider == PaymentIntent.Provider.MONTONIO:

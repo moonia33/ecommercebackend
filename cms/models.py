@@ -483,3 +483,48 @@ class BlogSlugRedirect(models.Model):
 
     class Meta:
         indexes = [models.Index(fields=["language_code", "old_slug"])]
+
+
+class PromoMessage(models.Model):
+    """Promo juostos pranešimas virš header'io (kelių – rotacija).
+
+    `shop=None` – visoms parduotuvėms. Rodomas tik tomis kalbomis, kurioms
+    yra vertimas, kad kitos kalbos parduotuvėje nepasirodytų LT tekstas.
+    """
+
+    shop = models.ForeignKey(
+        "api.Shop", null=True, blank=True,
+        on_delete=models.CASCADE, related_name="promo_messages")
+    link_url = models.CharField(max_length=500, blank=True, default="")
+    open_new_tab = models.BooleanField(default=False)
+    starts_at = models.DateTimeField(null=True, blank=True)
+    ends_at = models.DateTimeField(null=True, blank=True)
+    sort_order = models.IntegerField(default=0)
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["sort_order", "id"]
+        indexes = [models.Index(fields=["shop", "is_active"])]
+
+    def __str__(self):
+        tr = self.translations.first()
+        return (tr.text if tr else "") or f"promo #{self.pk}"
+
+
+class PromoMessageTranslation(models.Model):
+    message = models.ForeignKey(
+        PromoMessage, on_delete=models.CASCADE, related_name="translations")
+    language_code = models.CharField(max_length=8)
+    text = models.CharField(max_length=255)
+
+    class Meta:
+        unique_together = ("message", "language_code")
+
+    def __str__(self):
+        return f"{self.message_id} [{self.language_code}]"
+
+    def clean(self):
+        super().clean()
+        self.language_code = validate_supported_language_code(self.language_code)

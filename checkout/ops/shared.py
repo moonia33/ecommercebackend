@@ -697,10 +697,16 @@ class OpsOrderTotalsOut(Schema):
     balance_due: str = "0"
 
 
+class OpsCurrencyAmountOut(Schema):
+    currency: str
+    amount: str
+
+
 class OpsCustomerStatsOut(Schema):
     orders_count: int = 0
     paid_orders_count: int = 0
     total_spent: str = "0"
+    total_spent_by_currency: list[OpsCurrencyAmountOut] = []
     last_order_at: str = ""
 
 
@@ -775,6 +781,7 @@ class OpsCustomerListItemOut(Schema):
     orders_count: int = 0
     paid_orders_count: int = 0
     total_spent: str = "0"
+    total_spent_by_currency: list[OpsCurrencyAmountOut] = []
     last_order_at: str = ""
     groups: list[str] = []
 
@@ -921,6 +928,7 @@ class OpsCatalogProductDetailOut(OpsCatalogProductOut):
     category_id: int | None = None
     group_id: int | None = None
     tax_class_id: int | None = None
+    responsible_person_id: int | None = None
     option_type_ids: list[int] = []
     translations: list[OpsProductTranslationOut] = []
     features: list[OpsProductFeatureOut] = []
@@ -996,6 +1004,17 @@ class OpsProductTranslationIn(Schema):
     seo_keywords: str = ""
 
 
+class OpsProductTranslateIn(Schema):
+    target_languages: list[str]
+    overwrite: bool = False
+
+
+class OpsProductTranslateOut(Schema):
+    translated: list[str] = []
+    skipped: list[str] = []
+    translations: list[OpsProductTranslationOut] = []
+
+
 class OpsProductUpdateIn(Schema):
     name: str | None = None
     slug: str | None = None
@@ -1008,6 +1027,8 @@ class OpsProductUpdateIn(Schema):
     category_id: int | None = None
     group_id: int | None = None
     tax_class_id: int | None = None
+    # GPSR: atsakingas asmuo ES, jei kitas nei gamintojo; null – naudoti gamintojo.
+    responsible_person_id: int | None = None
     additional_info: dict | None = None
     # video_type='product' video URL'ų sąrašas — PILNAI pakeičia esamus
     # product-tipo video (kiti tipai neliečiami).
@@ -1164,12 +1185,10 @@ def _track_order_event(*, order: Order, user, kind: str, name: str, payload: dic
     )
 
 
-def _get_order_for_ops(order_id: int, *, shop_id: int | None) -> Order:
+def _get_order_for_ops(order_id: int, *, shop_id: int | None = None) -> Order:
     qs = Order.objects.select_related("payment_intent")
     if shop_id is not None:
         qs = qs.filter(shop_id=shop_id)
-    else:
-        qs = qs.filter(shop__isnull=True)
     order = qs.filter(id=order_id).first()
     if order is None:
         raise HttpError(404, "Order not found")
@@ -1337,13 +1356,13 @@ def _serialize_fulfillment_part(part) -> OpsFulfillmentPartOut:
     )
 
 
-def _build_order_filter(filters: OpsOrderSearchIn, *, shop_id: int | None) -> tuple[Q, Q]:
+def _build_order_filter(filters: OpsOrderSearchIn, *, shop_id: int | None = None) -> tuple[Q, Q]:
     order_q = Q()
     line_q = _build_line_filter(filters)
 
-    shop_code = (filters.shop_code or "").strip().lower()
+    shop_code = (filters.shop_code or "").strip()
     if shop_code:
-        order_q &= Q(shop__code=shop_code)
+        order_q &= Q(shop__code__iexact=shop_code)
 
     status = (filters.status or "").strip()
     if status:
@@ -1408,8 +1427,6 @@ def _build_order_filter(filters: OpsOrderSearchIn, *, shop_id: int | None) -> tu
 
     if shop_id is not None:
         order_q &= Q(shop_id=shop_id)
-    else:
-        order_q &= Q(shop__isnull=True)
 
     return order_q, line_q
 
@@ -1538,7 +1555,50 @@ def _serialize_ops_order(order: Order) -> OpsOrderListItemOut:
     )
 
 
-def _customer_order_stats(user_id: int | None, *, shop_id: int | None) -> OpsCustomerStatsOut:
+def _customer_spent_by_currency_map(
+    user_ids: list[int],
+    *,
+    shop_id: int | None = None,
+) -> dict[int, list[OpsCurrencyAmountOut]]:
+    if not user_ids:
+        return {}
+    qs = Order.objects.filter(
+        user_id__in=user_ids,
+        payment_status__in=Order.PAID_PAYMENT_STATUSES,
+    )
+    if shop_id is not None:
+        qs = qs.filter(shop_id=shop_id)
+    rows = (
+        qs.values("user_id", "currency")
+        .annotate(total=Sum("total_gross"))
+        .order_by("user_id", "currency")
+    )
+    grouped: dict[int, dict[str, Decimal]] = {}
+    for row in rows:
+        uid = int(row["user_id"])
+        cur = (row["currency"] or "EUR").strip().upper() or "EUR"
+        amt = row["total"] or Decimal("0")
+        grouped.setdefault(uid, {})
+        grouped[uid][cur] = grouped[uid].get(cur, Decimal("0")) + amt
+    result: dict[int, list[OpsCurrencyAmountOut]] = {}
+    for uid, cur_map in grouped.items():
+        ordered = sorted(cur_map.items(), key=lambda item: (item[0] != "EUR", item[0]))
+        result[uid] = [
+            OpsCurrencyAmountOut(currency=cur, amount=_to_money_str(amt))
+            for cur, amt in ordered
+        ]
+    return result
+
+
+def _single_currency_total_spent(by_currency: list[OpsCurrencyAmountOut]) -> str:
+    if not by_currency:
+        return "0"
+    if len(by_currency) == 1:
+        return by_currency[0].amount
+    return ""
+
+
+def _customer_order_stats(user_id: int | None, *, shop_id: int | None = None) -> OpsCustomerStatsOut:
     if not user_id:
         return OpsCustomerStatsOut()
     qs = Order.objects.filter(user_id=user_id)
@@ -1547,13 +1607,14 @@ def _customer_order_stats(user_id: int | None, *, shop_id: int | None) -> OpsCus
     agg = qs.aggregate(
         orders_count=Count("id"),
         paid_orders_count=Count("id", filter=Q(payment_status__in=Order.PAID_PAYMENT_STATUSES)),
-        total_spent=Sum("total_gross", filter=Q(payment_status__in=Order.PAID_PAYMENT_STATUSES)),
         last_order_at=Max("created_at"),
     )
+    by_currency = _customer_spent_by_currency_map([int(user_id)], shop_id=shop_id).get(int(user_id), [])
     return OpsCustomerStatsOut(
         orders_count=int(agg.get("orders_count") or 0),
         paid_orders_count=int(agg.get("paid_orders_count") or 0),
-        total_spent=_to_money_str(agg.get("total_spent")),
+        total_spent=_single_currency_total_spent(by_currency),
+        total_spent_by_currency=by_currency,
         last_order_at=_to_iso(agg.get("last_order_at")),
     )
 
@@ -1635,7 +1696,6 @@ def _serialize_ops_order_detail(order: Order) -> OpsOrderDetailOut:
         for pi in PaymentIntent.objects.filter(order_id=order.id).order_by("-created_at", "-id")
     ]
 
-    shop_id = int(order.shop_id) if order.shop_id else None
     return OpsOrderDetailOut(
         **base.model_dump(),
         totals=totals,
@@ -1651,7 +1711,7 @@ def _serialize_ops_order_detail(order: Order) -> OpsOrderDetailOut:
         supplier_notes=(order.supplier_notes or ""),
         events=events,
         payments=payments,
-        customer_stats=_customer_order_stats(order.user_id, shop_id=shop_id),
+        customer_stats=_customer_order_stats(order.user_id, shop_id=None),
         shipments=[_serialize_shipment(s) for s in order.shipments.all()],
         fulfillment_parts=[_serialize_fulfillment_part(p) for p in order.fulfillment_parts.all()],
         shipping_groups=[g for g in (order.shipping_groups or []) if isinstance(g, dict)],
@@ -1746,8 +1806,6 @@ def _execute_ops_job(job: OpsJob, *, user) -> OpsJob:
             order_qs = Order.objects.filter(id__in=selected_ids)
             if job.shop_id is not None:
                 order_qs = order_qs.filter(shop_id=job.shop_id)
-            else:
-                order_qs = order_qs.filter(shop__isnull=True)
             orders = list(order_qs)
 
             updated_ids: list[int] = []
@@ -1771,8 +1829,6 @@ def _execute_ops_job(job: OpsJob, *, user) -> OpsJob:
             order_qs = Order.objects.filter(id__in=order_ids)
             if job.shop_id is not None:
                 order_qs = order_qs.filter(shop_id=job.shop_id)
-            else:
-                order_qs = order_qs.filter(shop__isnull=True)
             orders = list(order_qs.select_related("pickup_locker"))
 
             updated_ids: list[int] = []
@@ -1896,24 +1952,20 @@ def _order_detail_qs(order_id: int) -> Order:
     )
 
 
-def _get_surcharge_for_ops(surcharge_id: int, *, shop_id: int | None) -> Surcharge:
+def _get_surcharge_for_ops(surcharge_id: int, *, shop_id: int | None = None) -> Surcharge:
     qs = Surcharge.objects.select_related("order")
     if shop_id is not None:
         qs = qs.filter(order__shop_id=shop_id)
-    else:
-        qs = qs.filter(order__shop__isnull=True)
     s = qs.filter(id=surcharge_id).first()
     if s is None:
         raise HttpError(404, "Surcharge not found")
     return s
 
 
-def _get_shipment_for_ops(shipment_id: int, *, shop_id: int | None) -> Shipment:
+def _get_shipment_for_ops(shipment_id: int, *, shop_id: int | None = None) -> Shipment:
     qs = Shipment.objects.select_related("order")
     if shop_id is not None:
         qs = qs.filter(order__shop_id=shop_id)
-    else:
-        qs = qs.filter(order__shop__isnull=True)
     shipment = qs.filter(id=shipment_id).first()
     if shipment is None:
         raise HttpError(404, "Shipment not found")

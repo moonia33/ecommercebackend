@@ -241,6 +241,29 @@ class ProductVideoOut(Schema):
     sort_order: int = 0
 
 
+class EconomicOperatorOut(Schema):
+    name: str
+    address: str = ""
+    country_code: str = ""
+    email: str = ""
+    phone: str = ""
+    url: str = ""
+
+
+class SafetyNoticeOut(Schema):
+    # gpsr | ingredients
+    kind: str
+    text: str
+
+
+class ProductSafetyOut(Schema):
+    """GPSR (ES) 2023/988 19 str.: gamintojas, atsakingas asmuo ES, įspėjimai."""
+
+    manufacturer: EconomicOperatorOut | None = None
+    responsible_person: EconomicOperatorOut | None = None
+    notices: list[SafetyNoticeOut] = []
+
+
 class ProductDetailOut(Schema):
     id: int
     sku: str
@@ -266,6 +289,7 @@ class ProductDetailOut(Schema):
     badges: list[BadgeOut] = []
     # hreflang: kalbos, kuriomis prekė turi savo slug'ą.
     alternates: list[AlternateOut] = []
+    safety: ProductSafetyOut | None = None
     variants: list[VariantOut]
 
 

@@ -289,6 +289,161 @@ class OpsOrderSearchTests(TestCase):
         self.assertEqual(payload["total_count"], 1)
         self.assertEqual(payload["results"][0]["shop"]["code"], "ops")
 
+    def test_staff_can_manage_orders_and_payments_across_all_shops(self):
+        other_shop = Shop.objects.create(
+            code="iFisherPL",
+            name="iFisher PL",
+            primary_domain="ifisher.pl",
+            is_active=True,
+        )
+        other_order = Order.objects.create(
+            shop=other_shop,
+            user=self.staff_user,
+            status=Order.Status.PROCESSING,
+            payment_status=Order.PaymentStatus.PAID,
+            country_code="PL",
+            currency="PLN",
+            total_gross=Decimal("123.00"),
+        )
+        other_payment = PaymentIntent.objects.create(
+            order=other_order,
+            provider=PaymentIntent.Provider.MONTONIO,
+            status=PaymentIntent.Status.SUCCEEDED,
+            amount_gross=Decimal("123.00"),
+            currency="PLN",
+        )
+
+        self._set_auth_cookie(self.staff_user)
+
+        shops_res = self.client.get("/api/v1/ops/shops", HTTP_HOST="ops.local")
+        self.assertEqual(shops_res.status_code, 200)
+        shop_codes = {s["code"] for s in shops_res.json()}
+        self.assertTrue({"ops", "iFisherPL"}.issubset(shop_codes))
+
+        all_res = self.client.get("/api/v1/ops/orders", HTTP_HOST="ops.local")
+        self.assertEqual(all_res.status_code, 200)
+        all_ids = {r["id"] for r in all_res.json()["results"]}
+        self.assertIn(self.order.id, all_ids)
+        self.assertIn(other_order.id, all_ids)
+
+        filtered_res = self.client.get(
+            "/api/v1/ops/orders",
+            {"shop_code": "iFisherPL"},
+            HTTP_HOST="ops.local",
+        )
+        self.assertEqual(filtered_res.status_code, 200)
+        self.assertEqual(filtered_res.json()["total_count"], 1)
+        self.assertEqual(filtered_res.json()["results"][0]["id"], other_order.id)
+        self.assertEqual(filtered_res.json()["results"][0]["shop"]["code"], "iFisherPL")
+
+        detail_res = self.client.get(
+            f"/api/v1/ops/orders/{other_order.id}",
+            HTTP_HOST="ops.local",
+        )
+        self.assertEqual(detail_res.status_code, 200)
+        self.assertEqual(detail_res.json()["shop"]["code"], "iFisherPL")
+
+        assign_res = self.client.post(
+            f"/api/v1/ops/orders/{other_order.id}/actions/assign",
+            data={"assignee": "pl-ops", "note": "cross-shop"},
+            content_type="application/json",
+            HTTP_HOST="ops.local",
+        )
+        self.assertEqual(assign_res.status_code, 200)
+
+        merge_res = self.client.post(
+            "/api/v1/ops/orders/actions/merge",
+            data={"primary_order_id": self.order.id, "merged_order_ids": [other_order.id]},
+            content_type="application/json",
+            HTTP_HOST="ops.local",
+        )
+        self.assertEqual(merge_res.status_code, 409)
+
+        pay_res = self.client.get(
+            "/api/v1/ops/payments",
+            {"shop_code": "ifisherpl"},
+            HTTP_HOST="ops.local",
+        )
+        self.assertEqual(pay_res.status_code, 200)
+        self.assertEqual(pay_res.json()["total_count"], 1)
+        self.assertEqual(pay_res.json()["results"][0]["id"], other_payment.id)
+
+        self._set_auth_cookie(self.non_staff_user)
+        self.assertEqual(
+            self.client.get("/api/v1/ops/shops", HTTP_HOST="ops.local").status_code,
+            403,
+        )
+
+    def test_customer_total_spent_is_grouped_by_currency(self):
+        pl_shop = Shop.objects.create(
+            code="ifisher",
+            name="iFisher PL",
+            primary_domain="ifisher.pl",
+            is_active=True,
+        )
+        eur_order = Order.objects.create(
+            shop=self.shop,
+            user=self.non_staff_user,
+            status=Order.Status.PROCESSING,
+            payment_status=Order.PaymentStatus.PAID,
+            shipping_full_name="Jonas Multi",
+            country_code="LT",
+            currency="EUR",
+            total_gross=Decimal("50.00"),
+        )
+        Order.objects.create(
+            shop=pl_shop,
+            user=self.non_staff_user,
+            status=Order.Status.PROCESSING,
+            payment_status=Order.PaymentStatus.PAID,
+            shipping_full_name="Jonas Multi",
+            country_code="PL",
+            currency="PLN",
+            total_gross=Decimal("200.00"),
+        )
+        Order.objects.create(
+            shop=pl_shop,
+            user=self.non_staff_user,
+            status=Order.Status.PROCESSING,
+            payment_status=Order.PaymentStatus.UNPAID,
+            shipping_full_name="Jonas Multi",
+            country_code="PL",
+            currency="PLN",
+            total_gross=Decimal("999.00"),
+        )
+
+        self._set_auth_cookie(self.staff_user)
+        expected = [
+            {"currency": "EUR", "amount": "50.00"},
+            {"currency": "PLN", "amount": "200.00"},
+        ]
+
+        list_res = self.client.get(
+            "/api/v1/ops/customers",
+            {"q": self.non_staff_user.email},
+            HTTP_HOST="ops.local",
+        )
+        self.assertEqual(list_res.status_code, 200)
+        row = next(r for r in list_res.json()["results"] if r["id"] == self.non_staff_user.id)
+        self.assertEqual(row["total_spent_by_currency"], expected)
+        self.assertEqual(row["total_spent"], "")
+
+        detail_res = self.client.get(
+            f"/api/v1/ops/customers/{self.non_staff_user.id}",
+            HTTP_HOST="ops.local",
+        )
+        self.assertEqual(detail_res.status_code, 200)
+        self.assertEqual(detail_res.json()["total_spent_by_currency"], expected)
+        self.assertEqual(detail_res.json()["total_spent"], "")
+
+        order_res = self.client.get(
+            f"/api/v1/ops/orders/{eur_order.id}",
+            HTTP_HOST="ops.local",
+        )
+        self.assertEqual(order_res.status_code, 200)
+        self.assertEqual(order_res.json()["customer_stats"]["total_spent_by_currency"], expected)
+        self.assertEqual(order_res.json()["customer_stats"]["total_spent"], "")
+
     def test_non_staff_is_forbidden(self):
         self._set_auth_cookie(self.non_staff_user)
         res = self.client.get("/api/v1/ops/orders", HTTP_HOST="ops.local")
@@ -4024,6 +4179,7 @@ class ShopConfigEndpointTests(TestCase):
         self.assertEqual(body["code"], "a")
         self.assertEqual(body["name"], "Shop A")
         self.assertIsNone(body["logo_url"])
+        self.assertIsNone(body["favicon_url"])
 
     def test_config_reflects_saved_changes(self):
         from api.models import ShopConfig

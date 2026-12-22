@@ -14,16 +14,11 @@ def ops_audit_events(
 ):
     _ensure_shop_context_if_strict(request)
     _require_ops_user(request)
-    shop_id = _request_shop_id(request)
     page = max(1, int(page or 1))
     page_size = max(1, min(int(page_size or 50), 100))
     offset = (page - 1) * page_size
 
     qs = OrderEvent.objects.select_related("order")
-    if shop_id is not None:
-        qs = qs.filter(order__shop_id=shop_id)
-    else:
-        qs = qs.filter(order__shop__isnull=True)
     if order_id is not None:
         qs = qs.filter(order_id=order_id)
     if kind:
@@ -58,16 +53,11 @@ def ops_jobs(
 ):
     _ensure_shop_context_if_strict(request)
     _require_ops_user(request)
-    shop_id = _request_shop_id(request)
     page = max(1, int(page or 1))
     page_size = max(1, min(int(page_size or 50), 100))
     offset = (page - 1) * page_size
 
     qs = OpsJob.objects.all()
-    if shop_id is not None:
-        qs = qs.filter(shop_id=shop_id)
-    else:
-        qs = qs.filter(shop__isnull=True)
     if status:
         qs = qs.filter(status=status)
     if job_type:
@@ -87,13 +77,7 @@ def ops_jobs(
 def ops_job_detail(request, job_id: int):
     _ensure_shop_context_if_strict(request)
     _require_ops_user(request)
-    shop_id = _request_shop_id(request)
-    qs = OpsJob.objects.filter(id=job_id)
-    if shop_id is not None:
-        qs = qs.filter(shop_id=shop_id)
-    else:
-        qs = qs.filter(shop__isnull=True)
-    job = qs.first()
+    job = OpsJob.objects.filter(id=job_id).first()
     if job is None:
         raise HttpError(404, "Job not found")
     return _serialize_job(job)
@@ -103,13 +87,7 @@ def ops_job_detail(request, job_id: int):
 def ops_job_retry(request, job_id: int):
     _ensure_shop_context_if_strict(request)
     user = _require_ops_user(request)
-    shop_id = _request_shop_id(request)
-    qs = OpsJob.objects.filter(id=job_id)
-    if shop_id is not None:
-        qs = qs.filter(shop_id=shop_id)
-    else:
-        qs = qs.filter(shop__isnull=True)
-    job = qs.first()
+    job = OpsJob.objects.filter(id=job_id).first()
     if job is None:
         raise HttpError(404, "Job not found")
     _execute_ops_job(job, user=user)
