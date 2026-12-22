@@ -70,6 +70,9 @@ class Category(MPTTModel):
     seo_description = models.CharField(max_length=320, blank=True)
     seo_keywords = models.CharField(max_length=255, blank=True)
     is_active = models.BooleanField(default=True)
+    # Didelių gabaritų prekės (meškerės, valtys, palapinės…): netelpa į paštomatą.
+    # Galioja ir visoms subkategorijoms (shipping.eligibility).
+    locker_excluded = models.BooleanField(default=False, help_text="Netelpa į paštomatą (ir subkategorijos)")
     # Kaip storefront renderina prekių sąrašą: 'grid' (kortelės, default)
     # arba 'list' (eilinė lentelė – pvz. atsarginių dalių kategorijai).
     list_template = models.CharField(

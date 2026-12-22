@@ -444,12 +444,21 @@ def _inbank_options(pay_method) -> list[PaymentOptionOut]:
     return out
 
 
+def _cart_items_for_shipping(cart) -> list:
+    return list(
+        CartItem.objects.select_related(
+            "variant", "variant__product", "variant__product__tax_class", "offer")
+        .filter(cart=cart)
+        .order_by("id")
+    )
+
+
 @router.get("/shipping-methods", response=list[ShippingMethodOut], auth=_auth)
 def shipping_methods(request, country_code: str | None = None):
     from api.shop_context import get_request_country_code
 
     _ensure_shop_context_if_strict(request)
-    _require_user(request)
+    user = _require_user(request)
     country_code = get_request_country_code(request, country_code)
     if len(country_code) != 2:
         raise HttpError(400, "Invalid country_code")
@@ -501,8 +510,29 @@ def shipping_methods(request, country_code: str | None = None):
         shop=get_request_shop(request),
     )
 
+    from shipping.eligibility import parcel_for_items, unfit_reason
+
+    parcel = None
+    goods_gross: Decimal | None = None
+    cart = _get_cart_for_request(request, create=False)
+    cart_items = _cart_items_for_shipping(cart) if cart is not None else []
+    if cart_items:
+        parcel = parcel_for_items(cart_items)
+        _, cart_total, _ = _serialize_cart_items(
+            items=cart_items,
+            country_code=country_code,
+            channel="normal",
+            customer_group_id=(int(primary.id) if (primary := user.get_primary_customer_group()) else None),
+            shop_id=shop_id,
+            language_code=get_request_language_code(request),
+        )
+        # Orientacinis (be kupono / reverse charge); galutinį sprendimą priima checkout/preview.
+        goods_gross = Decimal(cart_total.gross)
+
     out: list[ShippingMethodOut] = []
     for m in methods:
+        if parcel is not None and unfit_reason(m, parcel):
+            continue
         shipping_net = Decimal("0.00")
         if m.id in rates:
             shipping_net = Decimal(rates[m.id].net_eur)
@@ -516,6 +546,9 @@ def shipping_methods(request, country_code: str | None = None):
         p = policy_by_method_id.get(int(m.id))
         if p and p.net_eur_override is not None:
             shipping_net = Decimal(p.net_eur_override)
+        free_over = Decimal(p.free_over_gross) if p and p.free_over_gross is not None else None
+        if free_over is not None and goods_gross is not None and goods_gross >= free_over:
+            shipping_net = Decimal("0.00")
 
         from pricing.currency import convert_eur_net_to_currency, get_shop_currency_by_id
 
@@ -557,6 +590,7 @@ def shipping_methods(request, country_code: str | None = None):
                     getattr(m, "requires_pickup_point", False)),
                 image_url=image_url,
                 pickup_points_url=pickup_points_url,
+                free_over_gross=free_over,
                 price=MoneyOut(
                     currency=price.currency,
                     net=price.net,

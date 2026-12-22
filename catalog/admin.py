@@ -136,9 +136,9 @@ class CategoryFacetInline(admin.TabularInline):
 
 @admin.register(Category)
 class CategoryAdmin(DraggableMPTTAdmin):
-    list_display = ("tree_actions", "indented_title", "import_source", "import_code", "slug", "is_active")
+    list_display = ("tree_actions", "indented_title", "import_source", "import_code", "slug", "locker_excluded", "is_active")
     list_display_links = ("indented_title",)
-    list_filter = ("is_active", "import_source")
+    list_filter = ("is_active", "locker_excluded", "import_source")
     search_fields = ("name", "slug", "import_code")
     prepopulated_fields = {"slug": ("name",)}
     inlines = (CategoryTranslationInline, CategoryFacetInline)
@@ -156,7 +156,7 @@ class CategoryAdmin(DraggableMPTTAdmin):
     form = Form
 
     fieldsets = (
-        (None, {"fields": ("import_source", "import_code", "name", "slug", "parent", "is_active")}),
+        (None, {"fields": ("import_source", "import_code", "name", "slug", "parent", "is_active", "locker_excluded")}),
         ("Turinys", {"fields": ("description",)}),
         (
             "Media",
