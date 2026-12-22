@@ -381,6 +381,7 @@ def checkout_preview(request, payload: CheckoutPreviewIn):
         physical_gross = sum(
             (Decimal(o.line_total.gross) for o in out_items if not o.is_gift_card),
             Decimal("0.00"))
+        physical_gross = max(Decimal("0.00"), physical_gross - discount_gross)
         parcels = charged_parcels(
             preference=shipping_preference,
             groups_count=len(groups),
