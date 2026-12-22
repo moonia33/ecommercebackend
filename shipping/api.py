@@ -76,11 +76,13 @@ def _pick_best_translation(*, country_id: int, language_code: str, shop=None) ->
 
 
 @router.get("/methods", response=list[ShippingMethodPublicOut])
-def shipping_methods_public(request, country_code: str | None = None):
+def shipping_methods_public(request, country_code: str | None = None, for_cart: bool = False):
     """PDP pristatymo blokas: aktyvūs metodai su brutto kainomis per country.
 
     Tas pats rates/policy/vat skaičiavimas kaip checkout
     /checkout/shipping-methods — tik viešas ir be image/pickup URL'ų.
+    `for_cart=true` (checkout, ir svečiui): nerodomi būdai, į kuriuos
+    dabartinis krepšelis netelpa (svoris, matmenys, kategorijos žyma).
     """
     from decimal import Decimal
 
@@ -135,6 +137,17 @@ def shipping_methods_public(request, country_code: str | None = None):
     localized_names = localize_shipping_method_names(
         methods, language_code=language_code, shop=shop
     )
+
+    if for_cart:
+        from checkout.api.payment_options import _cart_items_for_shipping
+        from checkout.api.shared import _get_cart_for_request
+        from shipping.eligibility import parcel_for_items, unfit_reason
+
+        cart = _get_cart_for_request(request, create=False)
+        cart_items = _cart_items_for_shipping(cart) if cart is not None else []
+        if cart_items:
+            parcel = parcel_for_items(cart_items)
+            methods = [m for m in methods if not unfit_reason(m, parcel)]
 
     out: list[ShippingMethodPublicOut] = []
     for m in methods:
