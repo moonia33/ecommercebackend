@@ -3,7 +3,7 @@ from django.dispatch import receiver
 
 from .models import (
     MegaMenuFeature, MegaMenuFeatureTranslation, Menu, MenuItem,
-    MenuItemTranslation,
+    MenuItemTranslation, PromoMessage, PromoMessageTranslation,
 )
 
 
@@ -15,6 +15,7 @@ def _bump(sender, **kwargs):
 for _model in (
     Menu, MenuItem, MenuItemTranslation,
     MegaMenuFeature, MegaMenuFeatureTranslation,
+    PromoMessage, PromoMessageTranslation,
 ):
     post_save.connect(_bump, sender=_model)
     post_delete.connect(_bump, sender=_model)

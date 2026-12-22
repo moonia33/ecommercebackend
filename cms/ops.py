@@ -18,7 +18,7 @@ from checkout.ops.shared import _auth, _ensure_shop_context_if_strict, _require_
 
 from .models import (
     BlogCategory, BlogCategoryTranslation, BlogPost, BlogPostTranslation, BlogSlugRedirect,
-    CmsCategory, CmsMedia, CmsPage, CmsPageTranslation,
+    CmsCategory, CmsMedia, CmsPage, CmsPageTranslation, PromoMessage, PromoMessageTranslation,
 )
 
 IMAGE_TYPES = {"image/jpeg", "image/png", "image/webp", "image/avif", "image/gif"}
@@ -839,3 +839,169 @@ def ops_product_group_hero(request, group_id: int, file: UploadedFile):
     g.hero_image = file
     g.save(update_fields=["hero_image"])
     return _group_ops_out(_get_group(group_id))
+
+
+# --- promo juosta (cms.PromoMessage) ----------------------------------------------
+
+class OpsPromoTranslation(Schema):
+    language_code: str
+    text: str = ""
+
+
+class OpsPromoIn(Schema):
+    shop_id: int | None = None
+    link_url: str = ""
+    open_new_tab: bool = False
+    starts_at: datetime | None = None
+    ends_at: datetime | None = None
+    sort_order: int = 0
+    is_active: bool = True
+    translations: list[OpsPromoTranslation] = []
+
+
+class OpsPromoActiveIn(Schema):
+    is_active: bool
+
+
+class OpsPromoOut(Schema):
+    id: int
+    shop_id: int | None = None
+    link_url: str = ""
+    open_new_tab: bool = False
+    starts_at: datetime | None = None
+    ends_at: datetime | None = None
+    sort_order: int = 0
+    is_active: bool = True
+    # active | scheduled | expired | off
+    state: str
+    translations: list[OpsPromoTranslation] = []
+
+
+class OpsPromoShop(Schema):
+    id: int | None = None
+    code: str
+    name: str
+    languages: list[str] = []
+
+
+class OpsPromoListOut(Schema):
+    shops: list[OpsPromoShop]
+    results: list[OpsPromoOut]
+
+
+def _promo_state(msg: PromoMessage, now) -> str:
+    if not msg.is_active:
+        return "off"
+    if msg.starts_at and msg.starts_at > now:
+        return "scheduled"
+    if msg.ends_at and msg.ends_at <= now:
+        return "expired"
+    return "active"
+
+
+def _promo_out(msg: PromoMessage) -> dict:
+    return {
+        "id": msg.id, "shop_id": msg.shop_id, "link_url": msg.link_url,
+        "open_new_tab": msg.open_new_tab, "starts_at": msg.starts_at, "ends_at": msg.ends_at,
+        "sort_order": msg.sort_order, "is_active": msg.is_active,
+        "state": _promo_state(msg, timezone.now()),
+        "translations": [
+            {"language_code": t.language_code, "text": t.text}
+            for t in sorted(msg.translations.all(), key=lambda t: t.language_code)
+        ],
+    }
+
+
+def _get_promo(message_id: int) -> PromoMessage:
+    msg = PromoMessage.objects.prefetch_related("translations").filter(id=message_id).first()
+    if msg is None:
+        raise HttpError(404, "Pranešimas nerastas")
+    return msg
+
+
+def _promo_url(raw: str) -> str:
+    url = (raw or "").strip()
+    if not url:
+        return ""
+    if (url.startswith("/") and not url.startswith("//")) or url.lower().startswith(("https://", "http://")):
+        return url[:500]
+    raise HttpError(400, "Nuoroda turi prasidėti „/“ arba „https://“")
+
+
+def _save_promo(msg: PromoMessage | None, payload: OpsPromoIn) -> PromoMessage:
+    shop_id = _shop_exists(payload.shop_id)
+    if payload.starts_at and payload.ends_at and payload.ends_at <= payload.starts_at:
+        raise HttpError(400, "Pabaiga turi būti vėlesnė už pradžią")
+    texts: dict[str, str] = {}
+    for item in payload.translations:
+        code = _lang(item.language_code)
+        text = " ".join(item.text.split())
+        if len(text) > 255:
+            raise HttpError(400, f"{code.upper()}: tekstas ilgesnis nei 255 simboliai")
+        texts[code] = text
+    if not any(texts.values()):
+        raise HttpError(400, "Įveskite tekstą bent viena kalba")
+    with transaction.atomic():
+        msg = msg or PromoMessage()
+        msg.shop_id = shop_id
+        msg.link_url = _promo_url(payload.link_url)
+        msg.open_new_tab = payload.open_new_tab
+        msg.starts_at = payload.starts_at
+        msg.ends_at = payload.ends_at
+        msg.sort_order = payload.sort_order
+        msg.is_active = payload.is_active
+        msg.save()
+        for code, text in texts.items():
+            if text:
+                PromoMessageTranslation.objects.update_or_create(
+                    message=msg, language_code=code, defaults={"text": text})
+            else:
+                PromoMessageTranslation.objects.filter(message=msg, language_code=code).delete()
+    return _get_promo(msg.id)
+
+
+@router.get("/cms/promo-messages", response=OpsPromoListOut, auth=_auth)
+def ops_promo_messages(request):
+    _guard(request)
+    from api.models import Shop
+
+    shops = [OpsPromoShop(
+        id=None, code="", name="Visos parduotuvės",
+        languages=[c for c, _ in get_supported_languages()])]
+    for shop in Shop.objects.filter(is_active=True).prefetch_related("languages").order_by("id"):
+        langs = sorted(
+            (sl for sl in shop.languages.all() if sl.is_active),
+            key=lambda sl: (not sl.is_default, sl.sort_order, sl.language_code))
+        shops.append(OpsPromoShop(
+            id=shop.id, code=shop.code, name=shop.name,
+            languages=[sl.language_code.lower() for sl in langs] or [shop.default_language_code]))
+    rows = PromoMessage.objects.prefetch_related("translations").order_by("shop_id", "sort_order", "id")
+    return {"shops": shops, "results": [_promo_out(m) for m in rows]}
+
+
+@router.post("/cms/promo-messages", response=OpsPromoOut, auth=_auth)
+def ops_promo_create(request, payload: OpsPromoIn):
+    _guard(request)
+    return _promo_out(_save_promo(None, payload))
+
+
+@router.patch("/cms/promo-messages/{message_id}", response=OpsPromoOut, auth=_auth)
+def ops_promo_update(request, message_id: int, payload: OpsPromoIn):
+    _guard(request)
+    return _promo_out(_save_promo(_get_promo(message_id), payload))
+
+
+@router.patch("/cms/promo-messages/{message_id}/active", response=OpsPromoOut, auth=_auth)
+def ops_promo_set_active(request, message_id: int, payload: OpsPromoActiveIn):
+    _guard(request)
+    msg = _get_promo(message_id)
+    msg.is_active = payload.is_active
+    msg.save(update_fields=["is_active", "updated_at"])
+    return _promo_out(msg)
+
+
+@router.delete("/cms/promo-messages/{message_id}", response=OpsCmsOk, auth=_auth)
+def ops_promo_delete(request, message_id: int):
+    _guard(request)
+    _get_promo(message_id).delete()
+    return OpsCmsOk()

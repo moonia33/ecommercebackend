@@ -163,7 +163,8 @@ Public endpoints:
 Named menus drive the storefront header (Shopify-style):
 
 - `Menu(code, name, shop?, is_active)` — `code="header"` = bottom nav
-  strip, `code="promo"` = promo ribbon above the header.
+  strip. Promo ribbon above the header is NOT a menu anymore — see
+  "Promo juosta" below (`Menu(code="promo")` migrated by `cms/0017`).
 - `MenuItem` (MPTT tree, `DraggableMPTTAdmin`) with polymorphic target:
   `kind` ∈ `link | category | cms_page | brand | preset`, plus `icon`
   (Lucide name), `badge`, `highlight`, `open_new_tab`, `show_in`
@@ -179,7 +180,7 @@ Named menus drive the storefront header (Shopify-style):
   keyed by `category_id`/"default".
 
 `GET /cms/navigation?language_code=lt` →
-`{promo, items[](tree), footers[](tree), bottom_links[],
+`{promo, promo_messages[], items[](tree), footers[](tree), bottom_links[],
 mega_features: {key: MegaMenuFeatureOut}}` — one request, resolved
 labels+urls, in-memory tree build, `LocMemCache` 1h keyed by
 `shop/language/version`; `post_save/post_delete` on
@@ -187,13 +188,31 @@ Menu/MenuItem/MenuItemTranslation/MegaMenuFeature bumps a version key
 (`cms.signals`) so edits propagate without TTL waits. Data-migration
 seeds can't fire signals — they bump `cms:nav:ver` manually.
 
-Menu codes: `header` (bottom nav strip), `promo` (ribbon),
+Menu codes: `header` (bottom nav strip),
 `footer` (roots = column headers, children = links; tel:/mailto:
 URLs render as links), `footer_bottom` (legal strip). `MenuItem.
 show_in` filters `desktop`/`mobile`/`all` — desktop strip hides
 `mobile` items, the mobile drawer hides `desktop` ones.
 `CmsPage` detail uses the same shop-wins + global-fallback
 semantics as menus.
+
+### Promo juosta — `cms.PromoMessage`
+
+`PromoMessage(shop?, link_url, open_new_tab, starts_at?, ends_at?,
+sort_order, is_active)` + `PromoMessageTranslation(language_code, text)`.
+`shop=None` – visoms parduotuvėms (rodomi kartu su parduotuvės
+pranešimais, rikiuojama `sort_order, id`). `navigation.promo_messages`
+grąžina tik aktyvius, laikotarpyje esančius pranešimus, turinčius
+tekstą **tiksliai prašoma kalba** (be fallback'o – PL parduotuvėje
+nepasirodys LT tekstas); `promo` = pirmas iš jų (senam FE). Cache TTL
+apribojamas iki artimiausio `starts_at`/`ends_at`, signalai bump'ina
+`cms:nav:ver`. `link_url` – tik `/…` arba `http(s)://`.
+
+Ops API (staff): `GET/POST /api/v1/ops/cms/promo-messages`
+(`{shops: [{id, code, name, languages}], results}`), `PATCH/DELETE
+…/{id}`, `PATCH …/{id}/active {is_active}`. Admin: `/promo`.
+FE rotuoja kelis pranešimus kas 5 s; jei nėra – juostoje tik kalbų
+perjungiklis.
 
 Admin drag ordering: `/catalog/categories` orders by `tree_id, lft`
 (`DraggableMPTTAdmin` drag in `CategoryAdmin` reorders the mega-menu);
@@ -202,7 +221,7 @@ Admin drag ordering: `/catalog/categories` orders by `tree_id, lft`
 Seed: `cms/migrations/0010_seed_header_menu.py` creates a global
 `header` menu (Nuolaidos/Naujienos/Populiariausios/Visos kategorijos/
 Visos prekės + "Puslapiai" parent with 4 cms_page children) and a
-`promo` ribbon item.
+`promo` ribbon item (→ `PromoMessage` since `cms/0017`).
 
 FE: `+layout.server.ts` fetches `getNavigation` alongside categories
 (→ `null` on error); `Header.svelte` renders the promo ribbon, the

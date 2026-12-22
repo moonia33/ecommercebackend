@@ -7,16 +7,16 @@ from django.utils import timezone
 from ninja import Router, Schema
 from ninja.errors import HttpError
 
-from api.i18n import get_request_language_code
+from api.i18n import get_request_language_code, normalize_language_code
 from api.shop_context import get_request_shop, shop_context_enabled, shop_context_strict
 
 from .models import (
     CmsCategory, CmsCategoryTranslation, CmsPage, CmsPageTranslation,
-    MegaMenuFeature, Menu, MenuItem, StoreLocation,
+    MegaMenuFeature, Menu, MenuItem, PromoMessage, StoreLocation,
 )
 from .schemas import (
     CmsCategoryOut, CmsPageListOut, CmsPageOut, MegaMenuFeatureOut,
-    NavItemOut, NavigationOut, StoreLocationOut,
+    NavItemOut, NavigationOut, PromoMessageOut, StoreLocationOut,
 )
 from .services import translation_fallback_chain
 
@@ -327,6 +327,33 @@ def _serialize_nav_item(item, *, language_code: str, langs: list[str], lang_rank
     )
 
 
+def _promo_messages(shop, language_code: str) -> tuple[list[PromoMessageOut], int]:
+    """Aktyvūs promo juostos pranešimai tik prašoma kalba (be fallback'o į kitą
+    kalbą) ir cache TTL iki artimiausios rodymo pradžios/pabaigos."""
+    now = timezone.now()
+    lang = normalize_language_code(language_code)
+    qs = PromoMessage.objects.filter(is_active=True)
+    if shop is not None:
+        qs = qs.filter(Q(shop_id=shop.id) | Q(shop__isnull=True))
+    else:
+        qs = qs.filter(shop__isnull=True)
+    ttl = 3600
+    out: list[PromoMessageOut] = []
+    for msg in qs.prefetch_related("translations").order_by("sort_order", "id"):
+        for edge in (msg.starts_at, msg.ends_at):
+            if edge is not None and edge > now:
+                ttl = min(ttl, int((edge - now).total_seconds()) + 1)
+        if (msg.starts_at and msg.starts_at > now) or (msg.ends_at and msg.ends_at <= now):
+            continue
+        text = next(
+            (t.text.strip() for t in msg.translations.all()
+             if t.language_code == lang and t.text.strip()), "")
+        if text:
+            out.append(PromoMessageOut(
+                id=msg.id, text=text, url=msg.link_url, new_tab=msg.open_new_tab))
+    return out, max(ttl, 1)
+
+
 @router.get("/navigation", response=NavigationOut)
 def cms_navigation(request, language_code: str | None = None):
     if language_code is None:
@@ -387,19 +414,13 @@ def cms_navigation(request, language_code: str | None = None):
     footers_out = _menu_tree("footer")
     bottom_out = _menu_tree("footer_bottom")
 
-    # Promo strip — first active root item of the "promo" menu.
+    promo_messages, cache_ttl = _promo_messages(shop, language_code)
     promo_out = None
-    promo = _menu("promo")
-    if promo is not None:
-        it = (
-            promo.items.filter(is_active=True, parent__isnull=True)
-            .prefetch_related("translations")
-            .order_by("tree_id", "lft").first()
-        )
-        if it is not None:
-            promo_out = _serialize_nav_item(
-                it, language_code=language_code,
-                langs=langs, lang_rank=lang_rank)
+    if promo_messages:
+        first = promo_messages[0]
+        promo_out = NavItemOut(
+            id=first.id, kind="link", label=first.text, url=first.url,
+            new_tab=first.new_tab)
 
     # Mega-menu promo cards keyed by root category ("default" = fallback).
     # Shop-specific cards are merged over the global defaults.
@@ -427,9 +448,10 @@ def cms_navigation(request, language_code: str | None = None):
         )
 
     out = NavigationOut(
-        promo=promo_out, items=items_out, footers=footers_out,
+        promo=promo_out, promo_messages=promo_messages,
+        items=items_out, footers=footers_out,
         bottom_links=bottom_out, mega_features=mega_features)
-    cache.set(cache_key, out, 3600)
+    cache.set(cache_key, out, cache_ttl)
     return out
 
 
