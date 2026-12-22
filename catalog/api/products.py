@@ -941,7 +941,10 @@ def product_detail(
         raise HttpError(404, "Product not found")
     product = (
         products_qs.filter(id=resolved.id)
-        .select_related("brand", "category", "tax_class")
+        .select_related(
+            "brand", "brand__responsible_person", "responsible_person",
+            "category", "tax_class",
+        )
         .prefetch_related(
             "images",
             "videos",

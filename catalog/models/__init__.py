@@ -1,5 +1,6 @@
 from .activities import Activity, ActivityRule, ActivityTranslation, ProductActivity
 from .badges import Badge, BadgeRule, BadgeTranslation, ProductBadge
+from .compliance import ResponsiblePerson, SafetyTextTranslation
 from .content import ContentBlock, ContentBlockTranslation, ContentRule
 from .enrichment import EnrichmentMatch, EnrichmentRule, EnrichmentRun
 from .features import (
@@ -78,6 +79,8 @@ __all__ = [
     "Product",
     "ProductBadge",
     "ProductFeatureValue",
+    "ResponsiblePerson",
+    "SafetyTextTranslation",
     "ProductSlugRedirect",
     "VariantFeatureValue",
     "VariantPriceHistory",

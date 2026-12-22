@@ -157,7 +157,21 @@ def execute_run(run: ImportRun, *, triggered_by=None) -> ImportRun:
 
     if not dry_run:
         _schedule_search_sync(touched_product_ids)
+        if run.kind == ImportRun.Kind.CATALOG and touched_product_ids:
+            _schedule_safety_translation()
     return run
+
+
+def _enqueue_safety_translation() -> None:
+    from config.celery import safe_delay
+    from catalog.tasks import translate_safety_texts_task
+
+    safe_delay(translate_safety_texts_task)
+
+
+def _schedule_safety_translation() -> None:
+    """Nauji GPSR saugos tekstai verčiami fone (catalog.services.safety)."""
+    transaction.on_commit(_enqueue_safety_translation)
 
 
 def _start_async_apply(run: ImportRun) -> None:

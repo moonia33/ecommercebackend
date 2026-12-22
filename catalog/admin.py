@@ -12,6 +12,8 @@ from mptt.admin import DraggableMPTTAdmin
 from api.admin_i18n import apply_language_code_choices
 
 from .models import (
+    ResponsiblePerson,
+    SafetyTextTranslation,
     Activity,
     ActivityRule,
     ActivityTranslation,
@@ -201,7 +203,25 @@ class BrandAdmin(admin.ModelAdmin):
         ("Turinys", {"fields": ("description",)}),
         ("Media", {"fields": ("logo", "logo_url", "logo_alt")}),
         ("SEO", {"fields": ("seo_title", "seo_description", "seo_keywords")}),
+        ("Gamintojas (GPSR)", {"fields": (
+            "manufacturer_name", "manufacturer_address", "manufacturer_country",
+            "manufacturer_email", "manufacturer_url", "responsible_person",
+        )}),
     )
+    autocomplete_fields = ("responsible_person",)
+
+
+@admin.register(ResponsiblePerson)
+class ResponsiblePersonAdmin(admin.ModelAdmin):
+    list_display = ("name", "country_code", "email", "website")
+    search_fields = ("name", "email")
+
+
+@admin.register(SafetyTextTranslation)
+class SafetyTextTranslationAdmin(admin.ModelAdmin):
+    list_display = ("source_hash", "language_code", "is_manual", "updated_at")
+    list_filter = ("language_code", "is_manual")
+    search_fields = ("source_hash", "text")
 
 
 class ProductTranslationInline(admin.StackedInline):
@@ -552,7 +572,7 @@ class ProductAdmin(admin.ModelAdmin):
         "variants__import_code",
     )
     prepopulated_fields = {"slug": ("name",)}
-    autocomplete_fields = ("tax_class", "brand", "category", "group")
+    autocomplete_fields = ("tax_class", "brand", "category", "group", "responsible_person")
     inlines = (
         ProductTranslationInline,
         ProductImageInline,
@@ -581,7 +601,7 @@ class ProductAdmin(admin.ModelAdmin):
     fieldsets = (
         (None, {"fields": ("import_source", "import_code", "product_group_code", "sku", "name", "slug", "is_active", "is_gift_card")}),
         ("Klasifikacija", {
-         "fields": ("brand", "category", "group", "tax_class")}),
+         "fields": ("brand", "category", "group", "tax_class", "responsible_person")}),
         ("Turinys", {"fields": ("description",)}),
         ("SEO", {"fields": ("seo_title", "seo_description", "seo_keywords")}),
         ("Meta", {"fields": ("created_at", "updated_at")}),

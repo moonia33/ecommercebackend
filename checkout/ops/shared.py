@@ -925,6 +925,7 @@ class OpsCatalogProductDetailOut(OpsCatalogProductOut):
     category_id: int | None = None
     group_id: int | None = None
     tax_class_id: int | None = None
+    responsible_person_id: int | None = None
     option_type_ids: list[int] = []
     translations: list[OpsProductTranslationOut] = []
     features: list[OpsProductFeatureOut] = []
@@ -1023,6 +1024,8 @@ class OpsProductUpdateIn(Schema):
     category_id: int | None = None
     group_id: int | None = None
     tax_class_id: int | None = None
+    # GPSR: atsakingas asmuo ES, jei kitas nei gamintojo; null – naudoti gamintojo.
+    responsible_person_id: int | None = None
     additional_info: dict | None = None
     # video_type='product' video URL'ų sąrašas — PILNAI pakeičia esamus
     # product-tipo video (kiti tipai neliečiami).

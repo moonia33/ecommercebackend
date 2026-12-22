@@ -181,6 +181,7 @@ def _serialize_product_detail(product: Product) -> OpsCatalogProductDetailOut:
         category_id=(int(product.category_id) if product.category_id else None),
         group_id=(int(product.group_id) if product.group_id else None),
         tax_class_id=(int(product.tax_class_id) if product.tax_class_id else None),
+        responsible_person_id=(int(product.responsible_person_id) if product.responsible_person_id else None),
         option_type_ids=[int(pot.option_type_id) for pot in product_option_types],
         translations=translations,
         features=features,
@@ -565,6 +566,13 @@ def ops_catalog_update_product(request, product_id: int, payload: OpsProductUpda
             product.seo_keywords = payload.seo_keywords
         if "additional_info" in fields_set and payload.additional_info is not None:
             product.additional_info = payload.additional_info
+        if "responsible_person_id" in fields_set:
+            from catalog.models import ResponsiblePerson
+
+            rp_id = payload.responsible_person_id
+            if rp_id is not None and not ResponsiblePerson.objects.filter(id=rp_id).exists():
+                raise HttpError(400, "Atsakingas asmuo nerastas")
+            product.responsible_person_id = rp_id
         if "is_active" in fields_set and payload.is_active is not None:
             product.is_active = bool(payload.is_active)
 

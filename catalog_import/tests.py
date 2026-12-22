@@ -745,6 +745,16 @@ class SearchSyncTestCase(TestCase):
         chunks = dispatch.__defaults__[0] if dispatch.__defaults__ else None
         self.assertEqual(chunks, [[product.id]])
 
+    def test_catalog_run_schedules_safety_translation(self):
+        with patch.object(import_services.transaction, "on_commit") as mock_on_commit:
+            execute_run(self._catalog_run())
+        scheduled = [c[0][0] for c in mock_on_commit.call_args_list]
+        self.assertIn(import_services._enqueue_safety_translation, scheduled)
+        with patch.object(import_services.transaction, "on_commit") as mock_on_commit:
+            execute_run(self._catalog_run(options={"dry_run": True}))
+        scheduled = [c[0][0] for c in mock_on_commit.call_args_list]
+        self.assertNotIn(import_services._enqueue_safety_translation, scheduled)
+
     @patch("search.services.search_enabled", return_value=True)
     def test_no_search_sync_on_dry_run(self, _enabled):
         with patch.object(
@@ -756,10 +766,11 @@ class SearchSyncTestCase(TestCase):
 
 
 def _search_sync_calls(mock_on_commit):
-    """on_commit kvietimai be facets warm (catalog.services.facets_warm)."""
+    """on_commit kvietimai be facets warm ir saugos tekstų vertimo."""
     from catalog.services.facets_warm import _enqueue_warm
 
-    return [c for c in mock_on_commit.call_args_list if c[0][0] is not _enqueue_warm]
+    other = (_enqueue_warm, import_services._enqueue_safety_translation)
+    return [c for c in mock_on_commit.call_args_list if c[0][0] not in other]
 
 
 class AsyncApplyTestCase(TestCase):

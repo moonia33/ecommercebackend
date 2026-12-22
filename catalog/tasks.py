@@ -402,3 +402,18 @@ def record_variant_prices_task():
         return record_all_prices()
     finally:
         cache.delete(PRICE_HISTORY_LOCK_KEY)
+
+
+@shared_task(ignore_result=True)
+def translate_safety_texts_task():
+    """Naujų GPSR saugos tekstų vertimas į aktyvių parduotuvių kalbas (po importo)."""
+    from django.core.cache import cache
+
+    from catalog.services.safety import translate_missing_safety_texts
+
+    if not cache.add("catalog:safety_translate:lock", 1, timeout=3600):
+        return
+    try:
+        translate_missing_safety_texts()
+    finally:
+        cache.delete("catalog:safety_translate:lock")
