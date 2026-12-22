@@ -810,10 +810,6 @@ def checkout_confirm(request, payload: CheckoutConfirmIn):
             gift_recipient_email=gift_recipient_email,
         )
 
-        if preview.free_shipping:
-            order.shipping_net_manual = Decimal("0.00")
-            order.save(update_fields=["shipping_net_manual"])
-
         if coupon_code:
             coupon = Coupon.objects.filter(code=coupon_code).first()
             OrderDiscount.objects.create(
