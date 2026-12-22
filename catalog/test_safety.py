@@ -113,6 +113,31 @@ class SafetyTranslationTests(SafetyBase):
         self.assertEqual(len(res.failed), 1)
         self.assertFalse(SafetyTextTranslation.objects.exists())
 
+    def test_target_languages_include_shop_default_without_language_row(self):
+        Shop.objects.create(code="s-lv", name="LV", primary_domain="slv.local", default_language_code="lv",
+                            default_country_code="LV", currency="EUR", is_active=True)
+        self.assertIn("lv", target_languages())
+
+    @override_settings(OPENAI_API_KEY="test")
+    def test_manual_translation_saved_during_run_is_kept(self):
+        def staff_saves_first(*_a, **_k):
+            SafetyTextTranslation.objects.create(source_hash=source_hash(HOOK), language_code="pl",
+                                                 text="Ręczne", is_manual=True)
+            return {"text": "OSTRZEŻENIE: ostre haczyki. Chronić przed dziećmi."}
+
+        with mock.patch("catalog.services.translation._call_openai", side_effect=staff_saves_first):
+            res = translate_missing_safety_texts(languages=["pl"])
+        self.assertEqual(res.translated, 0)
+        row = SafetyTextTranslation.objects.get(language_code="pl")
+        self.assertEqual((row.text, row.is_manual), ("Ręczne", True))
+
+    def test_responsible_person_clean_requires_eu_and_contact(self):
+        from django.core.exceptions import ValidationError
+
+        with self.assertRaises(ValidationError) as ctx:
+            ResponsiblePerson(name="UK Ltd", address="London", country_code="gb").full_clean()
+        self.assertEqual(set(ctx.exception.message_dict), {"country_code", "email"})
+
     def test_dry_run(self):
         res = translate_missing_safety_texts(languages=["pl", "lt"], dry_run=True)
         self.assertEqual(res.translated, 2)

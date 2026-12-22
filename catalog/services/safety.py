@@ -14,15 +14,13 @@ from dataclasses import dataclass, field
 
 from django.conf import settings
 
+from catalog.models.compliance import EU_COUNTRIES  # noqa: F401
+
 logger = logging.getLogger(__name__)
 
 SAFETY_TEXT_KINDS = ("gpsr", "ingredients")
 SOURCE_LANGUAGE = "en"
 
-EU_COUNTRIES = frozenset({
-    "AT", "BE", "BG", "CY", "CZ", "DE", "DK", "EE", "ES", "FI", "FR", "GR", "HR",
-    "HU", "IE", "IT", "LT", "LU", "LV", "MT", "NL", "PL", "PT", "RO", "SE", "SI", "SK",
-})
 
 LANGUAGE_NAMES = {
     "lt": "Lithuanian",
@@ -150,13 +148,13 @@ class SafetyTranslateResult:
 
 def target_languages() -> list[str]:
     """Aktyvių parduotuvių kalbos, išskyrus šaltinio (en)."""
-    from api.models import ShopLanguage
+    from api.models import Shop, ShopLanguage
 
-    codes = (
-        ShopLanguage.objects.filter(is_active=True, shop__is_active=True)
-        .values_list("language_code", flat=True)
-        .distinct()
-    )
+    codes = {
+        *ShopLanguage.objects.filter(is_active=True, shop__is_active=True)
+        .values_list("language_code", flat=True),
+        *Shop.objects.filter(is_active=True).values_list("default_language_code", flat=True),
+    }
     return sorted({c.lower() for c in codes if c and c.lower() != SOURCE_LANGUAGE and c.lower() in LANGUAGE_NAMES})
 
 
@@ -234,9 +232,8 @@ def translate_missing_safety_texts(
             logger.warning("safety text %s/%s: %s", h[:10], lang, exc)
             result.failed.append(f"{h[:10]}:{lang}")
             continue
-        SafetyTextTranslation.objects.update_or_create(
-            source_hash=h, language_code=lang,
-            defaults={"text": text, "is_manual": False},
+        _obj, created = SafetyTextTranslation.objects.get_or_create(
+            source_hash=h, language_code=lang, defaults={"text": text, "is_manual": False},
         )
-        result.translated += 1
+        result.translated += int(created)
     return result

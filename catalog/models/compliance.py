@@ -2,9 +2,15 @@
 
 from __future__ import annotations
 
+from django.core.exceptions import ValidationError
 from django.db import models
 
 from .shared import _normalize_and_validate_translation_language_code
+
+EU_COUNTRIES = frozenset({
+    "AT", "BE", "BG", "CY", "CZ", "DE", "DK", "EE", "ES", "FI", "FR", "GR", "HR",
+    "HU", "IE", "IT", "LT", "LU", "LV", "MT", "NL", "PL", "PT", "RO", "SE", "SI", "SK",
+})
 
 
 class ResponsiblePerson(models.Model):
@@ -28,6 +34,17 @@ class ResponsiblePerson(models.Model):
 
     def __str__(self) -> str:
         return self.name
+
+    def clean(self):
+        super().clean()
+        self.country_code = (self.country_code or "").strip().upper()
+        errors = {}
+        if self.country_code not in EU_COUNTRIES:
+            errors["country_code"] = "Atsakingas asmuo turi būti įsisteigęs ES."
+        if not (self.email or self.website):
+            errors["email"] = "Reikia el. pašto arba svetainės."
+        if errors:
+            raise ValidationError(errors)
 
     def save(self, *args, **kwargs):
         self.country_code = (self.country_code or "").strip().upper()
