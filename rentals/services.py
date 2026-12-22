@@ -641,6 +641,11 @@ def mark_picked_up(b: RentalBooking, *, user=None, deposit_received: bool = Fals
         b = _lock(b)
         if b.status != RentalBooking.Status.CONFIRMED:
             raise RentalError("Atsiimti galima tik patvirtintą rezervaciją", 409)
+        out = (RentalBooking.objects.filter(unit_id=b.unit_id, status=RentalBooking.Status.PICKED_UP)
+               .exclude(pk=b.pk).first())
+        if out is not None:
+            raise RentalError(f"{b.unit.label} dar negrąžintas (rezervacija #{out.id}): pirma "
+                              f"pažymėkite grąžinimą", 409)
         if b.deposit_gross > 0 and not deposit_received:
             raise RentalError(f"Užstatas privalomas: pažymėkite, kad gavote {money(b.deposit_gross)} €")
         if balance_collected:

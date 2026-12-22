@@ -236,6 +236,15 @@ class LifecycleTests(RentalBase):
         self.assertEqual(self.order.delivery_status, Order.DeliveryStatus.DELIVERED)
         self.assertEqual(self.order.status, Order.Status.COMPLETED)
 
+    def test_pickup_blocked_while_unit_still_out(self):
+        prev = RentalBooking.objects.create(
+            shop=self.shop, item=self.item, unit=self.unit, status=RentalBooking.Status.PICKED_UP,
+            pickup_at=at(3, 10), return_at=at(3, 15), blocked_until=at(3, 16), days=1,
+            price_gross=Decimal(40), payment_choice="full")
+        with self.assertRaises(svc.RentalError) as ctx:
+            svc.mark_picked_up(self.b, deposit_received=True)
+        self.assertIn(f"#{prev.id}", ctx.exception.detail)
+
     def test_extend_conflict(self):
         other = RentalBooking.objects.create(
             shop=self.shop, item=self.item, unit=self.unit, status=RentalBooking.Status.CONFIRMED,
