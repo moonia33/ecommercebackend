@@ -15,8 +15,11 @@ _UNSAFE_SVG_RE = re.compile(
 )
 
 
+_MAX_LOGO_SVG_BYTES = 512 * 1024
+
+
 def validate_safe_logo_file(file_obj) -> None:
-    """Reject active/scripted SVG payloads on uploaded shop logos."""
+    """Reject oversized or active/scripted SVG payloads on uploaded shop logos."""
     name = (getattr(file_obj, "name", "") or "").lower()
     if not name.endswith(".svg"):
         return
@@ -25,7 +28,7 @@ def validate_safe_logo_file(file_obj) -> None:
     except Exception:
         pos = None
     try:
-        data = file_obj.read(512 * 1024)
+        data = file_obj.read(_MAX_LOGO_SVG_BYTES + 1)
     finally:
         if pos is not None:
             try:
@@ -34,6 +37,8 @@ def validate_safe_logo_file(file_obj) -> None:
                 pass
     if isinstance(data, str):
         data = data.encode("utf-8", errors="ignore")
+    if len(data or b"") > _MAX_LOGO_SVG_BYTES:
+        raise ValidationError("SVG logotipas negali viršyti 512 KB.")
     if _UNSAFE_SVG_RE.search(data or b""):
         raise ValidationError("SVG logotipe draudžiami skriptai arba įvykių atributai.")
 

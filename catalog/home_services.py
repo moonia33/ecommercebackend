@@ -32,13 +32,26 @@ from .services.product_listing import serialize_products_listing
 from .shop_scope import apply_shop_product_scope
 
 
+def _permanent_ingest_error_q() -> Q:
+    """SQL equivalent of ProductImage.ingest_failed_permanently."""
+    return Q(ingest_status=ProductImage.INGEST_ERROR) & (
+        Q(ingest_error__contains="HTTP Error 400")
+        | Q(ingest_error__contains="HTTP Error 403")
+        | Q(ingest_error__contains="HTTP Error 404")
+        | Q(ingest_error__contains="HTTP Error 410")
+        | Q(ingest_error__contains="unsupported content-type")
+        | Q(ingest_error__contains="too small to be an image")
+        | Q(ingest_error__contains="unsupported url scheme")
+    )
+
+
 def _has_renderable_image_q() -> Q:
-    """ProductImage filter matching ProductImage.url (excludes dead supplier-only URLs)."""
+    """ProductImage filter matching ProductImage.url (excludes permanently failed supplier URLs)."""
     return (
         Q(image__gt="")
         | Q(image_avif__gt="")
         | Q(image_webp__gt="")
-        | (Q(image_url__gt="") & ~Q(ingest_status=ProductImage.INGEST_ERROR))
+        | (Q(image_url__gt="") & ~_permanent_ingest_error_q())
     )
 
 

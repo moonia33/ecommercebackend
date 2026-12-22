@@ -186,7 +186,7 @@ class HomeApiLocalizationAndGridTests(TestCase):
         from django.core.files.uploadedfile import SimpleUploadedFile
         from api.models import validate_safe_logo_file
 
-        ProductImage.objects.create(
+        img = ProductImage.objects.create(
             product=self.prod_no_img,
             image_url="https://dead.example.test/404.jpg",
             ingest_status=ProductImage.INGEST_ERROR,
@@ -202,6 +202,27 @@ class HomeApiLocalizationAndGridTests(TestCase):
         by_type = {s["type"]: s for s in res.json()["sections"]}
         self.assertEqual([p["id"] for p in by_type["product_grid"]["items"]], [self.prod.id])
 
+        # Transient/size-limit ingest error still renders via image_url -> must stay included.
+        img.ingest_error = "Image exceeds max size limit"
+        img.save(update_fields=["ingest_error"])
+        cache.clear()
+        with patch("catalog.api.products._engine_browse", return_value=None):
+            res2 = self.client.get(
+                "/api/v1/home",
+                HTTP_HOST="ifisher.test",
+                HTTP_ACCEPT_LANGUAGE="pl",
+            )
+        self.assertEqual(res2.status_code, 200, res2.content.decode())
+        by_type2 = {s["type"]: s for s in res2.json()["sections"]}
+        self.assertEqual(
+            {p["id"] for p in by_type2["product_grid"]["items"]},
+            {self.prod.id, self.prod_no_img.id},
+        )
+
         bad_svg = SimpleUploadedFile("bad.svg", b'<svg><script>alert(1)</script></svg>', content_type="image/svg+xml")
         with self.assertRaises(ValidationError):
             validate_safe_logo_file(bad_svg)
+
+        huge_svg = SimpleUploadedFile("huge.svg", b"<svg>" + b"a" * (512 * 1024) + b"</svg>", content_type="image/svg+xml")
+        with self.assertRaises(ValidationError):
+            validate_safe_logo_file(huge_svg)
