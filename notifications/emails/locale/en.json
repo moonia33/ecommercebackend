@@ -22,7 +22,20 @@
     "signoff": "Kind regards,",
     "team": "The {{ site_name }} team",
     "questions": "Questions? Simply reply to this email{% if support_email %} or write to {{ support_email }}{% endif %}.",
-    "footer_note": "You received this email about your order or account at {{ site_name }}."
+    "footer_note": "You received this email about your order or account at {{ site_name }}.",
+    "rental_item": "Item",
+    "rental_pickup": "Pickup",
+    "rental_return": "Return",
+    "rental_days": "Days",
+    "rental_address": "Location",
+    "rental_payment": "Payment",
+    "rental_paid": "Paid",
+    "rental_balance": "Balance due at pickup",
+    "rental_deposit": "Deposit at pickup",
+    "rental_unit": "Unit",
+    "rental_customer": "Customer",
+    "rental_phone": "Phone",
+    "rental_email": "Email"
   },
   "auth_otp_code": {
     "subject": "{{ code }} – your sign-in code",
@@ -149,5 +162,33 @@
     "title": "Return not approved",
     "intro": "Unfortunately we cannot approve return {{ return_number }} (order #{{ order_id }}). Items:",
     "next": "If you would like to know more or disagree with the decision, just reply to this email."
+  },
+  "rental_confirmed": {
+    "subject": "Rental booking #{{ booking_id }} confirmed",
+    "preheader": "{{ item_name }}: pickup {{ pickup }}.",
+    "title": "Booking confirmed",
+    "intro": "Thank you! {{ item_name }} is reserved for you.",
+    "bring": "Please bring an ID when picking up. The deposit is returned when the item is returned in good condition.",
+    "no_cancel": "Bookings cannot be cancelled. Contact us if you need to change the time."
+  },
+  "rental_pickup_reminder": {
+    "subject": "Reminder: pick up {{ item_name }} tomorrow",
+    "preheader": "Pickup {{ pickup }}.",
+    "title": "We are expecting you",
+    "intro": "A reminder that we expect you to pick up {{ item_name }} at {{ pickup }}.",
+    "bring": "Please bring an ID and the deposit."
+  },
+  "rental_return_reminder": {
+    "subject": "Reminder: return {{ item_name }} by {{ return }}",
+    "preheader": "Return {{ return }}.",
+    "title": "Return is due soon",
+    "intro": "{{ item_name }} is due back at {{ return }}.",
+    "late": "If you are running late, call us: we will extend the rental if the item is not booked by someone else."
+  },
+  "rental_staff_alert": {
+    "subject": "{% if alert == \"overdue\" %}Rental overdue{% elif alert == \"no_show\" %}Rental not picked up{% elif alert == \"conflict\" %}Booking conflict{% else %}New rental booking{% endif %} #{{ booking_id }}",
+    "preheader": "{{ item_name }}: {{ pickup }} – {{ return }}.",
+    "title": "{% if alert == \"overdue\" %}Item not returned on time{% elif alert == \"no_show\" %}Customer did not pick up{% elif alert == \"conflict\" %}Paid, but the slot is taken{% else %}New booking{% endif %}",
+    "intro": "Booking #{{ booking_id }}: {{ item_name }}."
   }
 }

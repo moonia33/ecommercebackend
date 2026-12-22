@@ -6,7 +6,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('checkout', '0052_feeruletranslation'),
+        ('checkout', '0053_alter_surcharge_method'),
     ]
 
     operations = [

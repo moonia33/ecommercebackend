@@ -48,6 +48,8 @@ api.add_router("/shipping", shipping_router)
 api.add_router("/recommendations", recommendations_router)
 api.add_router("/shop", shop_router)
 api.add_router("/analytics", analytics_router)
+from rentals.api import router as rentals_router
+api.add_router("/rentals", rentals_router)
 api.add_router("", home_router)
 
 

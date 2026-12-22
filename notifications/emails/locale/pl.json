@@ -22,7 +22,20 @@
     "signoff": "Pozdrawiamy,",
     "team": "Zespół {{ site_name }}",
     "questions": "Masz pytania? Po prostu odpowiedz na tę wiadomość{% if support_email %} lub napisz na {{ support_email }}{% endif %}.",
-    "footer_note": "Otrzymujesz tę wiadomość w związku z zamówieniem lub kontem w sklepie {{ site_name }}."
+    "footer_note": "Otrzymujesz tę wiadomość w związku z zamówieniem lub kontem w sklepie {{ site_name }}.",
+    "rental_item": "Przedmiot",
+    "rental_pickup": "Odbiór",
+    "rental_return": "Zwrot",
+    "rental_days": "Doby",
+    "rental_address": "Miejsce",
+    "rental_payment": "Płatność",
+    "rental_paid": "Zapłacono",
+    "rental_balance": "Do zapłaty przy odbiorze",
+    "rental_deposit": "Kaucja przy odbiorze",
+    "rental_unit": "Egzemplarz",
+    "rental_customer": "Klient",
+    "rental_phone": "Telefon",
+    "rental_email": "E-mail"
   },
   "auth_otp_code": {
     "subject": "{{ code }} – kod logowania",
@@ -149,5 +162,33 @@
     "title": "Zwrot nie został zaakceptowany",
     "intro": "Niestety nie możemy zaakceptować zwrotu {{ return_number }} (zamówienie nr {{ order_id }}). Produkty:",
     "next": "Jeśli chcesz dowiedzieć się więcej lub nie zgadzasz się z decyzją, odpowiedz na tę wiadomość."
+  },
+  "rental_confirmed": {
+    "subject": "Rezerwacja wynajmu #{{ booking_id }} potwierdzona",
+    "preheader": "{{ item_name }}: odbiór {{ pickup }}.",
+    "title": "Rezerwacja potwierdzona",
+    "intro": "Dziękujemy! {{ item_name }} jest zarezerwowany dla Ciebie.",
+    "bring": "Przy odbiorze miej przy sobie dokument tożsamości. Kaucja jest zwracana po oddaniu sprawnego przedmiotu.",
+    "no_cancel": "Rezerwacji nie można anulować. Jeśli chcesz zmienić termin, skontaktuj się z nami."
+  },
+  "rental_pickup_reminder": {
+    "subject": "Przypomnienie: jutro odbierasz {{ item_name }}",
+    "preheader": "Odbiór {{ pickup }}.",
+    "title": "Czekamy na Ciebie",
+    "intro": "Przypominamy, że {{ pickup }} czekamy na odbiór {{ item_name }}.",
+    "bring": "Miej przy sobie dokument tożsamości i kaucję."
+  },
+  "rental_return_reminder": {
+    "subject": "Przypomnienie: zwróć {{ item_name }} do {{ return }}",
+    "preheader": "Zwrot {{ return }}.",
+    "title": "Wkrótce zwrot",
+    "intro": "{{ item_name }} należy zwrócić {{ return }}.",
+    "late": "Jeśli się spóźniasz, zadzwoń: przedłużymy wynajem, jeśli przedmiot nie jest zarezerwowany przez kogoś innego."
+  },
+  "rental_staff_alert": {
+    "subject": "{% if alert == \"overdue\" %}Opóźniony zwrot{% elif alert == \"no_show\" %}Nieodebrano{% elif alert == \"conflict\" %}Konflikt rezerwacji{% else %}Nowa rezerwacja wynajmu{% endif %} #{{ booking_id }}",
+    "preheader": "{{ item_name }}: {{ pickup }} – {{ return }}.",
+    "title": "{% if alert == \"overdue\" %}Przedmiot nie został zwrócony na czas{% elif alert == \"no_show\" %}Klient nie odebrał{% elif alert == \"conflict\" %}Opłacono, ale termin jest zajęty{% else %}Nowa rezerwacja{% endif %}",
+    "intro": "Rezerwacja #{{ booking_id }}: {{ item_name }}."
   }
 }
