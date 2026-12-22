@@ -79,6 +79,17 @@ class ShippingMethod(models.Model):
 
     requires_pickup_point = models.BooleanField(default=False)
     image = models.ImageField(upload_to="shipping_methods/%Y/%m/", null=True, blank=True)
+
+    # Siuntos ribos visam krepšeliui (0 = neribojama). Netelpantis krepšelis
+    # šio būdo nemato (checkout/shipping-methods) ir negali jo pasirinkti.
+    max_weight_g = models.PositiveIntegerField(default=0, help_text="Maks. krepšelio svoris, g (0 = neribojama)")
+    max_length_cm = models.PositiveIntegerField(default=0, help_text="Didžiausia talpa: ilgis, cm (0 = neribojama)")
+    max_width_cm = models.PositiveIntegerField(default=0, help_text="Didžiausia talpa: plotis, cm")
+    max_height_cm = models.PositiveIntegerField(default=0, help_text="Didžiausia talpa: aukštis, cm")
+    allow_unknown_size = models.BooleanField(
+        default=True,
+        help_text="Leisti, kai prekės svoris ar matmenys nežinomi (0)",
+    )
     is_active = models.BooleanField(default=True)
     sort_order = models.IntegerField(default=0)
 
@@ -90,6 +101,45 @@ class ShippingMethod(models.Model):
 
     def __str__(self) -> str:
         return f"{self.code} - {self.name}"
+
+
+class ShippingMethodTranslation(models.Model):
+    shipping_method = models.ForeignKey(
+        ShippingMethod,
+        on_delete=models.CASCADE,
+        related_name="translations",
+    )
+    language_code = models.CharField(max_length=8)
+    name = models.CharField(max_length=200, blank=True, default="")
+
+    class Meta:
+        unique_together = ("shipping_method", "language_code")
+        indexes = [
+            models.Index(fields=["shipping_method", "language_code"]),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.shipping_method.code} [{self.language_code}]"
+
+    def clean(self):
+        super().clean()
+        code = (self.language_code or "").strip().lower()
+        if self.pk:
+            prev = (
+                ShippingMethodTranslation.objects.filter(pk=self.pk)
+                .values_list("language_code", flat=True)
+                .first()
+            )
+            if prev and prev.strip().lower() == code:
+                self.language_code = code
+                return
+        try:
+            self.language_code = validate_supported_language_code(self.language_code)
+        except ValueError:
+            allowed = get_supported_language_codes()
+            raise ValidationError(
+                {"language_code": f"Neleistinas language_code '{code}'. Leidziami: {', '.join(sorted(allowed))}"}
+            )
 
 
 class ShippingRate(models.Model):
@@ -213,6 +263,11 @@ class ShopShippingMethodPolicy(models.Model):
     is_active = models.BooleanField(default=True)
     net_eur_override = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
     sort_order_override = models.IntegerField(null=True, blank=True)
+    free_over_gross = models.DecimalField(
+        max_digits=12, decimal_places=2, null=True, blank=True,
+        help_text="Nemokamas pristatymas, kai prekių suma su PVM po nuolaidų (parduotuvės valiuta) "
+                  "≥ šios. Tuščia – nemokamo pristatymo nėra.",
+    )
 
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)

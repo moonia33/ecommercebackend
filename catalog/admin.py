@@ -12,6 +12,8 @@ from mptt.admin import DraggableMPTTAdmin
 from api.admin_i18n import apply_language_code_choices
 
 from .models import (
+    ResponsiblePerson,
+    SafetyTextTranslation,
     Activity,
     ActivityRule,
     ActivityTranslation,
@@ -63,6 +65,7 @@ from .models import (
     VariantOptionValue,
     VariantPriceHistory,
     Warehouse,
+    WarehouseTranslation,
 )
 from .widgets import TableEditorWidget, ToastUIMarkdownWidget
 
@@ -133,9 +136,9 @@ class CategoryFacetInline(admin.TabularInline):
 
 @admin.register(Category)
 class CategoryAdmin(DraggableMPTTAdmin):
-    list_display = ("tree_actions", "indented_title", "import_source", "import_code", "slug", "is_active")
+    list_display = ("tree_actions", "indented_title", "import_source", "import_code", "slug", "locker_excluded", "is_active")
     list_display_links = ("indented_title",)
-    list_filter = ("is_active", "import_source")
+    list_filter = ("is_active", "locker_excluded", "import_source")
     search_fields = ("name", "slug", "import_code")
     prepopulated_fields = {"slug": ("name",)}
     inlines = (CategoryTranslationInline, CategoryFacetInline)
@@ -153,7 +156,7 @@ class CategoryAdmin(DraggableMPTTAdmin):
     form = Form
 
     fieldsets = (
-        (None, {"fields": ("import_source", "import_code", "name", "slug", "parent", "is_active")}),
+        (None, {"fields": ("import_source", "import_code", "name", "slug", "parent", "is_active", "locker_excluded")}),
         ("Turinys", {"fields": ("description",)}),
         (
             "Media",
@@ -200,7 +203,25 @@ class BrandAdmin(admin.ModelAdmin):
         ("Turinys", {"fields": ("description",)}),
         ("Media", {"fields": ("logo", "logo_url", "logo_alt")}),
         ("SEO", {"fields": ("seo_title", "seo_description", "seo_keywords")}),
+        ("Gamintojas (GPSR)", {"fields": (
+            "manufacturer_name", "manufacturer_address", "manufacturer_country",
+            "manufacturer_email", "manufacturer_url", "responsible_person",
+        )}),
     )
+    autocomplete_fields = ("responsible_person",)
+
+
+@admin.register(ResponsiblePerson)
+class ResponsiblePersonAdmin(admin.ModelAdmin):
+    list_display = ("name", "country_code", "email", "website")
+    search_fields = ("name", "email")
+
+
+@admin.register(SafetyTextTranslation)
+class SafetyTextTranslationAdmin(admin.ModelAdmin):
+    list_display = ("source_hash", "language_code", "is_manual", "updated_at")
+    list_filter = ("language_code", "is_manual")
+    search_fields = ("source_hash", "text")
 
 
 class ProductTranslationInline(admin.StackedInline):
@@ -551,7 +572,7 @@ class ProductAdmin(admin.ModelAdmin):
         "variants__import_code",
     )
     prepopulated_fields = {"slug": ("name",)}
-    autocomplete_fields = ("tax_class", "brand", "category", "group")
+    autocomplete_fields = ("tax_class", "brand", "category", "group", "responsible_person")
     inlines = (
         ProductTranslationInline,
         ProductImageInline,
@@ -580,7 +601,7 @@ class ProductAdmin(admin.ModelAdmin):
     fieldsets = (
         (None, {"fields": ("import_source", "import_code", "product_group_code", "sku", "name", "slug", "is_active", "is_gift_card")}),
         ("Klasifikacija", {
-         "fields": ("brand", "category", "group", "tax_class")}),
+         "fields": ("brand", "category", "group", "tax_class", "responsible_person")}),
         ("Turinys", {"fields": ("description",)}),
         ("SEO", {"fields": ("seo_title", "seo_description", "seo_keywords")}),
         ("Meta", {"fields": ("created_at", "updated_at")}),
@@ -953,6 +974,24 @@ class VariantAdmin(admin.ModelAdmin):
         return 0
 
 
+class WarehouseTranslationInline(admin.TabularInline):
+    model = WarehouseTranslation
+    extra = 0
+
+    class Form(forms.ModelForm):
+        language_code = forms.ChoiceField(choices=())
+
+        class Meta:
+            model = WarehouseTranslation
+            fields = "__all__"
+
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            apply_language_code_choices(self, exclude_default=True)
+
+    form = Form
+
+
 @admin.register(Warehouse)
 class WarehouseAdmin(admin.ModelAdmin):
     list_display = (
@@ -969,6 +1008,7 @@ class WarehouseAdmin(admin.ModelAdmin):
     list_filter = ("is_active", "kind", "fulfillment_route", "country_code")
     search_fields = ("code", "name", "city")
     ordering = ("sort_order", "code")
+    inlines = (WarehouseTranslationInline,)
 
 
 @admin.register(InventoryItem)

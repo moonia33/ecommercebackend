@@ -3,6 +3,22 @@ from __future__ import annotations
 from .shared import *
 
 
+@router.get("/shops", response=list[OpsShopOut], auth=_auth)
+def ops_list_shops(request):
+    _require_ops_user(request)
+    from api.models import Shop
+
+    return [
+        OpsShopOut(
+            id=int(s.id),
+            code=s.code or "",
+            name=s.name or "",
+            primary_domain=s.primary_domain or "",
+        )
+        for s in Shop.objects.filter(is_active=True).order_by("id")
+    ]
+
+
 @router.get("/orders", response=OpsOrderSearchOut, auth=_auth)
 def ops_list_orders(request, filters: OpsOrderSearchIn = Query(...)):
     _ensure_shop_context_if_strict(request)
@@ -12,8 +28,7 @@ def ops_list_orders(request, filters: OpsOrderSearchIn = Query(...)):
     page_size = max(1, min(int(filters.page_size or 50), 100))
     offset = (page - 1) * page_size
 
-    shop_id = _request_shop_id(request)
-    order_q, line_q = _build_order_filter(filters, shop_id=shop_id)
+    order_q, line_q = _build_order_filter(filters)
     order_line_q = _build_line_filter(filters, prefix="lines")
     has_line_filters = any(
         [
@@ -168,8 +183,7 @@ def ops_order_queues(request, shop_code: str = ""):
     """Darbo eilių skaičiai (admin užsakymų sąrašo skirtukai)."""
     _ensure_shop_context_if_strict(request)
     _require_ops_user(request)
-    order_q, _ = _build_order_filter(
-        OpsOrderSearchIn(shop_code=shop_code), shop_id=_request_shop_id(request))
+    order_q, _ = _build_order_filter(OpsOrderSearchIn(shop_code=shop_code))
     qs = Order.objects.filter(order_q)
     return OpsOrderQueuesOut(**{
         q: qs.filter(_order_queue_q(q)).count() for q in ORDER_QUEUES
@@ -180,9 +194,8 @@ def ops_order_queues(request, shop_code: str = ""):
 def ops_order_detail(request, order_id: int):
     _ensure_shop_context_if_strict(request)
     _require_ops_user(request)
-    shop_id = _request_shop_id(request)
 
-    order = _get_order_for_ops(order_id, shop_id=shop_id)
+    order = _get_order_for_ops(order_id)
     return _serialize_ops_order_detail(_order_detail_qs(order.id))
 
 
@@ -190,7 +203,7 @@ def ops_order_detail(request, order_id: int):
 def ops_order_confirm(request, order_id: int, payload: OpsOrderActionIn):
     _ensure_shop_context_if_strict(request)
     user = _require_ops_user(request)
-    order = _get_order_for_ops(order_id, shop_id=_request_shop_id(request))
+    order = _get_order_for_ops(order_id)
     _apply_order_action(order, action="confirm", user=user, note=payload.note)
     return OpsActionResultOut(ok=True, message="Order confirmed", updated_ids=[order.id], failed_ids=[])
 
@@ -199,7 +212,7 @@ def ops_order_confirm(request, order_id: int, payload: OpsOrderActionIn):
 def ops_order_assign(request, order_id: int, payload: OpsOrderActionIn):
     _ensure_shop_context_if_strict(request)
     user = _require_ops_user(request)
-    order = _get_order_for_ops(order_id, shop_id=_request_shop_id(request))
+    order = _get_order_for_ops(order_id)
     _apply_order_action(order, action="assign", user=user, assignee=payload.assignee, note=payload.note)
     return OpsActionResultOut(ok=True, message="Order assigned", updated_ids=[order.id], failed_ids=[])
 
@@ -208,7 +221,7 @@ def ops_order_assign(request, order_id: int, payload: OpsOrderActionIn):
 def ops_order_move_to_picking(request, order_id: int, payload: OpsOrderActionIn):
     _ensure_shop_context_if_strict(request)
     user = _require_ops_user(request)
-    order = _get_order_for_ops(order_id, shop_id=_request_shop_id(request))
+    order = _get_order_for_ops(order_id)
     _apply_order_action(order, action="move_to_picking", user=user, note=payload.note)
     return OpsActionResultOut(ok=True, message="Order moved to picking", updated_ids=[order.id], failed_ids=[])
 
@@ -217,13 +230,11 @@ def ops_order_move_to_picking(request, order_id: int, payload: OpsOrderActionIn)
 def ops_orders_bulk_actions(request, payload: OpsOrderBulkActionIn):
     _ensure_shop_context_if_strict(request)
     user = _require_ops_user(request)
-    shop = getattr(request, "shop", None)
-    shop_id = int(shop.id) if shop is not None else None
 
     job = OpsJob.objects.create(
         job_type=OpsJob.JobType.ORDERS_BULK_ACTION,
         status=OpsJob.Status.QUEUED,
-        shop_id=shop_id,
+        shop_id=None,
         actor_user=user,
         request_payload={
             "action": payload.action,
@@ -253,7 +264,7 @@ def ops_update_order_shipping(request, order_id: int, payload: OpsOrderShippingU
     """
     _ensure_shop_context_if_strict(request)
     user = _require_ops_user(request)
-    order = _get_order_for_ops(order_id, shop_id=_request_shop_id(request))
+    order = _get_order_for_ops(order_id)
 
     old_gross = Decimal(order.shipping_gross or 0)
     old_method = order.shipping_method or ""
@@ -360,7 +371,7 @@ def ops_order_customer_addresses(request, order_id: int):
     """Saved addresses of the order's customer (for the address picker)."""
     _ensure_shop_context_if_strict(request)
     _require_ops_user(request)
-    order = _get_order_for_ops(order_id, shop_id=_request_shop_id(request))
+    order = _get_order_for_ops(order_id)
     if not order.user_id:
         return []
     return [
@@ -390,7 +401,7 @@ def ops_update_order_address(request, order_id: int,
     enter a one-off address (optionally saved to the customer profile)."""
     _ensure_shop_context_if_strict(request)
     user = _require_ops_user(request)
-    order = _get_order_for_ops(order_id, shop_id=_request_shop_id(request))
+    order = _get_order_for_ops(order_id)
 
     if payload.user_address_id:
         addr = None
@@ -482,7 +493,7 @@ def ops_update_order_supplier(request, order_id: int,
     supplier reference and internal notes."""
     _ensure_shop_context_if_strict(request)
     user = _require_ops_user(request)
-    order = _get_order_for_ops(order_id, shop_id=_request_shop_id(request))
+    order = _get_order_for_ops(order_id)
 
     _check_max_length(Order, supplier_reference=payload.supplier_reference)
     changed: list[str] = []
@@ -616,7 +627,7 @@ def ops_add_order_line(request, order_id: int, payload: OpsOrderLineIn):
     """Add a product line to an existing order (admin order editing)."""
     _ensure_shop_context_if_strict(request)
     user = _require_ops_user(request)
-    order = _get_order_for_ops(order_id, shop_id=_request_shop_id(request))
+    order = _get_order_for_ops(order_id)
 
     from catalog.models import Variant
     variant = Variant.objects.select_related("product", "product__tax_class").filter(
@@ -694,7 +705,7 @@ def ops_update_order_line(request, order_id: int, line_id: int,
     """Edit a line: qty (0 removes), unit price (gross or net), name."""
     _ensure_shop_context_if_strict(request)
     user = _require_ops_user(request)
-    order = _get_order_for_ops(order_id, shop_id=_request_shop_id(request))
+    order = _get_order_for_ops(order_id)
 
     line = order.lines.filter(id=line_id).first()
     if line is None:
@@ -834,7 +845,7 @@ def ops_add_order_discount(request, order_id: int, payload: OpsOrderDiscountIn):
     coupon code. Manual discounts apply to item totals (like coupons)."""
     _ensure_shop_context_if_strict(request)
     user = _require_ops_user(request)
-    order = _get_order_for_ops(order_id, shop_id=_request_shop_id(request))
+    order = _get_order_for_ops(order_id)
 
     kind = (payload.kind or "").strip().lower()
     if kind not in {"percent", "amount", "coupon"}:
@@ -950,7 +961,7 @@ def ops_remove_order_discount(request, order_id: int, discount_id: int):
     """Remove a discount row; releases the coupon reservation if it was one."""
     _ensure_shop_context_if_strict(request)
     user = _require_ops_user(request)
-    order = _get_order_for_ops(order_id, shop_id=_request_shop_id(request))
+    order = _get_order_for_ops(order_id)
 
     disc = order.discounts.filter(id=discount_id).first()
     if disc is None:
@@ -992,7 +1003,7 @@ def ops_remove_order_discount(request, order_id: int, discount_id: int):
 def ops_get_surcharge(request, surcharge_id: int):
     _ensure_shop_context_if_strict(request)
     _require_ops_user(request)
-    s = _get_surcharge_for_ops(surcharge_id, shop_id=_request_shop_id(request))
+    s = _get_surcharge_for_ops(surcharge_id)
     return _surcharge_to_out(s)
 
 
@@ -1003,7 +1014,7 @@ def ops_collect_surcharge(request, surcharge_id: int,
     bank-transfer instructions; optionally email the customer."""
     _ensure_shop_context_if_strict(request)
     user = _require_ops_user(request)
-    s = _get_surcharge_for_ops(surcharge_id, shop_id=_request_shop_id(request))
+    s = _get_surcharge_for_ops(surcharge_id)
 
     from checkout.surcharges import collect_surcharge
     try:
@@ -1025,7 +1036,7 @@ def ops_collect_surcharge(request, surcharge_id: int,
 def ops_mark_surcharge_paid(request, surcharge_id: int):
     _ensure_shop_context_if_strict(request)
     user = _require_ops_user(request)
-    s = _get_surcharge_for_ops(surcharge_id, shop_id=_request_shop_id(request))
+    s = _get_surcharge_for_ops(surcharge_id)
     from checkout.surcharges import mark_surcharge_paid
     return _surcharge_to_out(mark_surcharge_paid(surcharge=s, user=user))
 
@@ -1035,7 +1046,7 @@ def ops_resolve_surcharge(request, surcharge_id: int):
     """Resolve a pending refund row (money returned to the customer)."""
     _ensure_shop_context_if_strict(request)
     user = _require_ops_user(request)
-    s = _get_surcharge_for_ops(surcharge_id, shop_id=_request_shop_id(request))
+    s = _get_surcharge_for_ops(surcharge_id)
     from checkout.surcharges import resolve_refund
     try:
         return _surcharge_to_out(resolve_refund(surcharge=s, user=user))
@@ -1049,7 +1060,7 @@ def ops_refund_surcharge(request, surcharge_id: int):
     (refund_in_flight) until the refundToken webhook marks it resolved."""
     _ensure_shop_context_if_strict(request)
     user = _require_ops_user(request)
-    s = _get_surcharge_for_ops(surcharge_id, shop_id=_request_shop_id(request))
+    s = _get_surcharge_for_ops(surcharge_id)
     from checkout.surcharges import request_montonio_refund
     try:
         s = request_montonio_refund(surcharge=s, user=user)
@@ -1064,7 +1075,7 @@ def ops_refund_surcharge(request, surcharge_id: int):
 def ops_cancel_surcharge(request, surcharge_id: int):
     _ensure_shop_context_if_strict(request)
     user = _require_ops_user(request)
-    s = _get_surcharge_for_ops(surcharge_id, shop_id=_request_shop_id(request))
+    s = _get_surcharge_for_ops(surcharge_id)
     from checkout.surcharges import cancel_surcharge
     try:
         return _surcharge_to_out(cancel_surcharge(surcharge=s, user=user))
@@ -1081,7 +1092,7 @@ def ops_create_surcharge(request, order_id: int, payload: OpsSurchargeIn):
     """
     _ensure_shop_context_if_strict(request)
     user = _require_ops_user(request)
-    order = _get_order_for_ops(order_id, shop_id=_request_shop_id(request))
+    order = _get_order_for_ops(order_id)
 
     from checkout.surcharges import create_surcharge
 
@@ -1107,7 +1118,7 @@ def ops_create_surcharge(request, order_id: int, payload: OpsSurchargeIn):
 def ops_list_surcharges(request, order_id: int):
     _ensure_shop_context_if_strict(request)
     _require_ops_user(request)
-    order = _get_order_for_ops(order_id, shop_id=_request_shop_id(request))
+    order = _get_order_for_ops(order_id)
     return [_surcharge_to_out(s) for s in order.surcharges.all()]
 
 
@@ -1248,9 +1259,8 @@ def ops_merge_orders(request, payload: OpsOrderMergeIn):
     shipments and events move to the primary; merged orders are cancelled."""
     _ensure_shop_context_if_strict(request)
     user = _require_ops_user(request)
-    shop_id = _request_shop_id(request)
 
-    primary = _get_order_for_ops(payload.primary_order_id, shop_id=shop_id)
+    primary = _get_order_for_ops(payload.primary_order_id)
     if not payload.merged_order_ids:
         raise HttpError(400, "merged_order_ids are required")
 
@@ -1261,9 +1271,14 @@ def ops_merge_orders(request, payload: OpsOrderMergeIn):
     merged = []
     with transaction.atomic():
         for oid in merged_ids:
-            src = _get_order_for_ops(oid, shop_id=shop_id)
+            src = _get_order_for_ops(oid)
             if src.id == primary.id:
                 continue
+            if src.shop_id != primary.shop_id:
+                raise HttpError(
+                    409,
+                    f"Order {oid} belongs to a different shop than primary order {primary.id}",
+                )
             if src.status in {Order.Status.CANCELLED}:
                 raise HttpError(409, f"Order {oid} cannot be merged (status={src.status})")
             if (src.currency or "EUR").upper() != (primary.currency or "EUR").upper():
@@ -1356,7 +1371,7 @@ def ops_fulfillment_part_action(request, order_id: int, part_id: int, action: st
     user = _require_ops_user(request)
     if action not in _PART_ACTIONS:
         raise HttpError(400, f"Invalid action '{action}'")
-    order = _get_order_for_ops(order_id, shop_id=_request_shop_id(request))
+    order = _get_order_for_ops(order_id)
     _check_max_length(Shipment, tracking_number=payload.tracking_number,
                       carrier_code=payload.carrier_code)
     _check_max_length(FulfillmentPart, supplier_reference=payload.supplier_reference,
@@ -1425,7 +1440,7 @@ def ops_fulfillment_part_update(request, order_id: int, part_id: int,
 
     _ensure_shop_context_if_strict(request)
     user = _require_ops_user(request)
-    order = _get_order_for_ops(order_id, shop_id=_request_shop_id(request))
+    order = _get_order_for_ops(order_id)
     try:
         with transaction.atomic():
             part = _lock_part_for_ops(order, part_id)

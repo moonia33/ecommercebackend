@@ -81,8 +81,18 @@ class MegaMenuFeatureOut(Schema):
     cta_label: str = ""
 
 
+class PromoMessageOut(Schema):
+    id: int
+    text: str
+    url: str = ""
+    new_tab: bool = False
+
+
 class NavigationOut(Schema):
+    # Pirmas promo_messages (suderinamumui su senu FE).
     promo: NavItemOut | None = None
+    # Promo juosta: aktyvūs pranešimai šia kalba (kelių – rotacija).
+    promo_messages: list[PromoMessageOut] = []
     items: list[NavItemOut]
     # Footer columns: roots = column headers, children = links.
     footers: list[NavItemOut] = []

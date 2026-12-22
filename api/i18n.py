@@ -194,3 +194,15 @@ def translation_fallback_chain(language_code: str | None, *, shop=None) -> list[
         out.append(c)
         seen.add(c)
     return out
+
+
+def translation_lookup_languages(language_code: str | None, *, shop=None) -> list[str]:
+    """Languages to look up in *Translation tables before falling back to base (default-language) fields."""
+    default_lang = get_default_language_code()
+    langs = translation_fallback_chain(language_code, shop=shop)
+    out: list[str] = []
+    for lang in langs:
+        if lang == default_lang:
+            break
+        out.append(lang)
+    return out

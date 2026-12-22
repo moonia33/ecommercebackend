@@ -9,7 +9,7 @@ from django.shortcuts import get_object_or_404, redirect
 from django.urls import path, reverse
 from django.utils import timezone
 
-from .models import Cart, CartItem, FeeRule, FulfillmentPart, Order, OrderConsent, OrderDiscount, OrderEvent, OrderFee, OrderLine, PaymentIntent, PurchaseOrder, PurchaseOrderLine, Shipment, Surcharge
+from .models import Cart, CartItem, FeeRule, FeeRuleTranslation, FulfillmentPart, Order, OrderConsent, OrderDiscount, OrderEvent, OrderFee, OrderLine, PaymentIntent, PurchaseOrder, PurchaseOrderLine, Shipment, Surcharge
 
 
 class CartItemInline(admin.TabularInline):
@@ -965,6 +965,26 @@ class OrderAdmin(admin.ModelAdmin):
                 pass
 
 
+class FeeRuleTranslationInline(admin.TabularInline):
+    model = FeeRuleTranslation
+    extra = 0
+
+    class Form(forms.ModelForm):
+        language_code = forms.ChoiceField(choices=())
+
+        class Meta:
+            model = FeeRuleTranslation
+            fields = "__all__"
+
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            from api.admin_i18n import apply_language_code_choices
+
+            apply_language_code_choices(self, exclude_default=True)
+
+    form = Form
+
+
 @admin.register(FeeRule)
 class FeeRuleAdmin(admin.ModelAdmin):
     list_display = (
@@ -983,6 +1003,7 @@ class FeeRuleAdmin(admin.ModelAdmin):
     search_fields = ("code", "name")
     ordering = ("sort_order", "code")
     autocomplete_fields = ("tax_class",)
+    inlines = (FeeRuleTranslationInline,)
 
 
 @admin.register(OrderConsent)

@@ -180,6 +180,22 @@ def list_import_warehouses(request):
     ]
 
 
+@router.get("/languages", auth=_auth)
+def list_import_languages(request):
+    """Aktyvių parduotuvių įjungtos kalbos – normalyzer'is į jas verčia automatiškai."""
+    _require_ops_user(request)
+    from api.models import ShopLanguage
+
+    shops: dict[str, list[str]] = {}
+    for code, shop in (
+        ShopLanguage.objects.filter(is_active=True, shop__is_active=True)
+        .order_by("language_code", "shop__code")
+        .values_list("language_code", "shop__code")
+    ):
+        shops.setdefault(code.lower(), []).append(shop)
+    return [{"code": code, "shops": codes} for code, codes in shops.items()]
+
+
 @router.get("/runs", response=list[ImportRunOut], auth=_auth)
 def list_runs(request, kind: str = "", status: str = "", limit: int = 50):
     _require_ops_user(request)

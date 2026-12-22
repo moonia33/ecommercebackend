@@ -6,7 +6,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('checkout', '0052_split_shipping'),
+        ('checkout', '0053_split_shipping'),
     ]
 
     operations = [

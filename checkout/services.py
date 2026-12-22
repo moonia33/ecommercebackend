@@ -66,9 +66,16 @@ def get_shipping_net(*, shipping_method: str, country_code: str, allow_legacy: b
 
 
 def get_free_shipping_threshold(
-    *, shipping_method: str, country_code: str, currency: str = "EUR"
+    *, shipping_method: str, country_code: str, currency: str = "EUR", shop_id: int | None = None
 ) -> Decimal | None:
+    """Parduotuvės politikos slenkstis (parduotuvės valiuta), kitaip – tarifo (EUR → valiuta)."""
+    from shipping.eligibility import free_shipping_threshold
     from shipping.models import ShippingRate
+
+    policy = free_shipping_threshold(
+        shop_id=shop_id, method_code=(shipping_method or "").strip(), country_code=country_code)
+    if policy is not None:
+        return policy
 
     raw = (
         ShippingRate.objects.filter(

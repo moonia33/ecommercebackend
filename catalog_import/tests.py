@@ -210,6 +210,100 @@ class CatalogImportTestCase(TestCase):
         self.assertEqual(fv.label, "2.5 m")
         self.assertEqual(fv.feature.name, "Handle Length")
 
+    def test_feature_lt_translation_replaces_feed_text_not_curated(self):
+        def item(name_tr, value_tr):
+            return {
+                "code": "lure", "tax_class": "standard", "price_net": "5.00",
+                "translations": {"lt": {"name": "Vobleris"}},
+                "features": [
+                    {"code": "lure-buoyancy", "value": "sinking",
+                     "name_translations": name_tr, "value_translations": value_tr},
+                    {"code": "action", "value": "fast",
+                     "name_translations": {"en": "Action", "lt": "Veikimas"},
+                     "value_translations": {"en": "Fast", "lt": "Greitas", "pl": "Szybka"}},
+                ],
+            }
+
+        self._run([item({"en": "Buoyancy"}, {"en": "Sinking"})])
+        rows = {
+            r.feature.code: r
+            for r in Product.objects.get(sku="lure").feature_values.select_related(
+                "feature", "feature_value"
+            )
+        }
+        self.assertEqual(rows["action"].feature.name, "Veikimas")
+        self.assertEqual(rows["action"].feature_value.label, "Greitas")
+        self.assertEqual(
+            rows["action"].feature_value.translations.get(language_code="pl").value, "Szybka"
+        )
+        buoyancy = rows["lure-buoyancy"]
+        buoyancy.feature.name = "Masalo tipas"
+        buoyancy.feature.save()
+        self.assertEqual(buoyancy.feature_value.label, "Sinking")
+
+        run = self._run([item({"en": "Buoyancy", "lt": "Plūdrumas"},
+                              {"en": "Sinking", "lt": "Skęstantis"})])
+        self.assertEqual(run.status, ImportRun.Status.DONE)
+        buoyancy.feature.refresh_from_db()
+        buoyancy.feature_value.refresh_from_db()
+        self.assertEqual(buoyancy.feature.name, "Masalo tipas")
+        self.assertEqual(buoyancy.feature_value.label, "Skęstantis")
+
+        # pataisytas feed'o lt vertimas pakeičia ankstesnį (automatinį) tekstą
+        self._run([item({"en": "Buoyancy", "lt": "Plūdrumas"},
+                         {"en": "Sinking", "lt": "Skęstantis masalas"})])
+        buoyancy.feature_value.refresh_from_db()
+        self.assertEqual(buoyancy.feature_value.label, "Skęstantis masalas")
+
+        # kita prekė be lt vertimo (tik en / be vertimų) – lt tekstai lieka
+        self._run([item({"en": "Buoyancy"}, {"en": "Sinking"})])
+        self._run([item({}, {})])
+        buoyancy.feature_value.refresh_from_db()
+        buoyancy.feature_value.feature.refresh_from_db()
+        self.assertEqual(buoyancy.feature_value.label, "Skęstantis masalas")
+
+    def test_option_translations(self):
+        def item():
+            return {
+                "code": "jig", "tax_class": "standard", "price_net": "5.00",
+                "translations": {"lt": {"name": "Džigas"}},
+                "option_labels": {"color": {"black": "Black"}, "rod-type": {"spin": "Spin"}},
+                "option_label_translations": {
+                    "color": {"black": {"lt": "Juoda", "pl": "Czarny"}},
+                },
+                "option_type_translations": {
+                    "color": {"lt": "Spalva", "pl": "Kolor"},
+                    "rod-type": {"lt": "Meškerės tipas"},
+                },
+                "variants": [{"code": "jig-b", "price_net": "5.00",
+                              "options": {"color": "black", "rod-type": "spin"}}],
+            }
+
+        from catalog.models import OptionType
+
+        OptionType.objects.create(code="rod-type", name="Tipas (admin)")
+        run = self._run([item()])
+        self.assertEqual(run.status, ImportRun.Status.DONE)
+        value = OptionValue.objects.get(option_type__code="color", code="black")
+        self.assertEqual(value.label, "Juoda")
+        self.assertEqual(value.translations.get(language_code="pl").label, "Czarny")
+        self.assertEqual(value.option_type.name, "Spalva")
+        self.assertEqual(value.option_type.translations.get(language_code="pl").name, "Kolor")
+        self.assertEqual(OptionType.objects.get(code="rod-type").name, "Tipas (admin)")
+        self.assertEqual(
+            OptionValue.objects.get(option_type__code="rod-type", code="spin").label, "Spin"
+        )
+        self.assertEqual(self._run([item()]).status, ImportRun.Status.DONE)
+        self.assertEqual(value.translations.count(), 2)
+
+        # kita prekė su ta pačia reikšme, bet be vertimų – lt tekstas lieka
+        plain = item()
+        plain.update(code="jig2", option_label_translations={}, option_type_translations={})
+        plain["variants"][0]["code"] = "jig2-b"
+        self.assertEqual(self._run([plain]).status, ImportRun.Status.DONE)
+        value.refresh_from_db()
+        self.assertEqual(value.label, "Juoda")
+
     def test_variant_features_are_imported_per_variant(self):
         run = self._run([
             {
@@ -651,6 +745,16 @@ class SearchSyncTestCase(TestCase):
         chunks = dispatch.__defaults__[0] if dispatch.__defaults__ else None
         self.assertEqual(chunks, [[product.id]])
 
+    def test_catalog_run_schedules_safety_translation(self):
+        with patch.object(import_services.transaction, "on_commit") as mock_on_commit:
+            execute_run(self._catalog_run())
+        scheduled = [c[0][0] for c in mock_on_commit.call_args_list]
+        self.assertIn(import_services._enqueue_safety_translation, scheduled)
+        with patch.object(import_services.transaction, "on_commit") as mock_on_commit:
+            execute_run(self._catalog_run(options={"dry_run": True}))
+        scheduled = [c[0][0] for c in mock_on_commit.call_args_list]
+        self.assertNotIn(import_services._enqueue_safety_translation, scheduled)
+
     @patch("search.services.search_enabled", return_value=True)
     def test_no_search_sync_on_dry_run(self, _enabled):
         with patch.object(
@@ -662,10 +766,11 @@ class SearchSyncTestCase(TestCase):
 
 
 def _search_sync_calls(mock_on_commit):
-    """on_commit kvietimai be facets warm (catalog.services.facets_warm)."""
+    """on_commit kvietimai be facets warm ir saugos tekstų vertimo."""
     from catalog.services.facets_warm import _enqueue_warm
 
-    return [c for c in mock_on_commit.call_args_list if c[0][0] is not _enqueue_warm]
+    other = (_enqueue_warm, import_services._enqueue_safety_translation)
+    return [c for c in mock_on_commit.call_args_list if c[0][0] not in other]
 
 
 class AsyncApplyTestCase(TestCase):
@@ -1060,3 +1165,32 @@ class CategoryRefinementTestCase(TestCase):
         self._import("skysti-kvapai")
         self._import("kita")
         self.assertEqual(Product.objects.get(sku="cr1").category, self.other)
+
+
+class ImportLanguagesApiTests(TestCase):
+    def test_lists_active_languages_of_active_shops(self):
+        from accounts.jwt_utils import issue_access_token
+        from accounts.models import User
+        from api.models import Shop, ShopLanguage
+
+        lt = Shop.objects.create(code="lt_shop", name="LT", primary_domain="lt.example.com")
+        pl = Shop.objects.create(code="pl_shop", name="PL", primary_domain="pl.example.com")
+        off = Shop.objects.create(
+            code="off_shop", name="Off", primary_domain="off.example.com", is_active=False)
+        ShopLanguage.objects.create(shop=lt, language_code="lt", is_default=True)
+        ShopLanguage.objects.create(shop=lt, language_code="en", is_active=False)
+        ShopLanguage.objects.create(shop=pl, language_code="pl", is_default=True)
+        ShopLanguage.objects.create(shop=pl, language_code="lt")
+        ShopLanguage.objects.create(shop=off, language_code="lv", is_default=True)
+
+        res = self.client.get("/api/v1/ops/imports/languages")
+        self.assertEqual(res.status_code, 401)
+
+        staff = User.objects.create_user(email="ops@example.com", password="x", is_staff=True)
+        self.client.cookies["access_token"] = issue_access_token(user_id=staff.id)
+        res = self.client.get("/api/v1/ops/imports/languages")
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.json(), [
+            {"code": "lt", "shops": ["lt_shop", "pl_shop"]},
+            {"code": "pl", "shops": ["pl_shop"]},
+        ])

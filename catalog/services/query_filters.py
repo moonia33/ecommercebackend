@@ -4,9 +4,36 @@ from django.db.models import Q, QuerySet
 from ninja.errors import HttpError
 
 from catalog.localization import resolve_brand_by_slug, resolve_category_by_slug
-from catalog.models import Category, FeatureValue, OptionValue, Product, ProductGroup
+from catalog.models import (
+    Category, FeatureValue, OptionValue, Product, ProductFeatureValue, ProductGroup,
+    VariantFeatureValue, VariantOptionValue,
+)
 from .catalog_core import descendant_category_ids, parse_pairs, parse_range_pairs
 from .value_groups import value_numeric_range
+
+# Each pair is an `id IN (subquery)` semi-join: chaining joins per pair
+# multiplies rows (product × variants × values per pair) and with several
+# pairs one query ran for 30 min.
+MAX_FILTER_PAIRS = 12
+
+
+def _attribute_product_ids(*, code: str, value: str, features: bool = True) -> Q:
+    """Products having `code:value` (value or group code) as a product
+    feature, a variant feature or a variant option."""
+    q = Q(id__in=VariantOptionValue.objects.filter(
+        Q(option_value__code=value) | Q(option_value__groups__code=value),
+        option_type__code=code,
+    ).values("variant__product_id"))
+    if features:
+        q |= Q(id__in=ProductFeatureValue.objects.filter(
+            Q(feature_value__value=value) | Q(feature_value__groups__code=value),
+            feature__code=code,
+        ).values("product_id"))
+        q |= Q(id__in=VariantFeatureValue.objects.filter(
+            Q(feature_value__value=value) | Q(feature_value__groups__code=value),
+            feature__code=code,
+        ).values("variant__product_id"))
+    return q
 
 
 def _range_value_ids(
@@ -91,49 +118,35 @@ def apply_catalog_filters(
             raise HttpError(404, "Product group not found")
         qs = qs.filter(group_id=group.id)
 
-    for f_code, f_val in parse_pairs(feature):
-        qs = qs.filter(
-            (
-                Q(feature_values__feature_value__value=f_val)
-                | Q(feature_values__feature_value__groups__code=f_val)
-            )
-            & Q(feature_values__feature__code=f_code)
-            | (
-                Q(variants__feature_values__feature_value__value=f_val)
-                | Q(variants__feature_values__feature_value__groups__code=f_val)
-            )
-            & Q(variants__feature_values__feature__code=f_code)
-            # Facetai merge'inami pagal code: ta pati reikšmė gali gyventi
-            # kaip option value su tuo pačiu tipu-kodu.
-            | (
-                Q(variants__option_values__option_value__code=f_val)
-                | Q(variants__option_values__option_value__groups__code=f_val)
-            )
-            & Q(variants__option_values__option_type__code=f_code)
-        )
+    feature_pairs = parse_pairs(feature)
+    option_pairs = parse_pairs(option)
+    range_pairs = parse_range_pairs(range_filter)
+    if len(feature_pairs) + len(option_pairs) + len(range_pairs) > MAX_FILTER_PAIRS:
+        raise HttpError(400, f"Too many filters (max {MAX_FILTER_PAIRS})")
 
-    for o_type, o_val in parse_pairs(option):
-        qs = qs.filter(
-            Q(variants__option_values__option_value__code=o_val)
-            | Q(variants__option_values__option_value__groups__code=o_val),
-            variants__option_values__option_type__code=o_type,
-        )
+    # Facetai merge'inami pagal code: ta pati reikšmė gali gyventi
+    # kaip option value su tuo pačiu tipu-kodu.
+    for f_code, f_val in feature_pairs:
+        qs = qs.filter(_attribute_product_ids(code=f_code, value=f_val))
+
+    for o_type, o_val in option_pairs:
+        qs = qs.filter(_attribute_product_ids(code=o_type, value=o_val, features=False))
 
     # `range=<code>:<min>-<max>` — overlap semantics: a product matches when
     # any of its feature/option numeric ranges under `code` intersects the
     # requested window (a '10-40 g' rod matches 'weight:20-50').
-    for r_code, r_lo, r_hi in parse_range_pairs(range_filter):
+    for r_code, r_lo, r_hi in range_pairs:
         fv_ids, ov_ids = _range_value_ids(code=r_code, lo=r_lo, hi=r_hi)
         if not fv_ids and not ov_ids:
             qs = qs.none()
             continue
         qs = qs.filter(
-            Q(feature_values__feature_value_id__in=fv_ids)
-            | Q(variants__feature_values__feature_value_id__in=fv_ids)
-            | Q(variants__option_values__option_value_id__in=ov_ids)
+            Q(id__in=ProductFeatureValue.objects.filter(
+                feature_value_id__in=fv_ids).values("product_id"))
+            | Q(id__in=VariantFeatureValue.objects.filter(
+                feature_value_id__in=fv_ids).values("variant__product_id"))
+            | Q(id__in=VariantOptionValue.objects.filter(
+                option_value_id__in=ov_ids).values("variant__product_id"))
         )
-
-    if feature or option or range_filter:
-        qs = qs.distinct()
 
     return qs, selected_category

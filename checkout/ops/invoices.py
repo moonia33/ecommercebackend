@@ -20,7 +20,6 @@ from .shared import (
     _auth,
     _ensure_shop_context_if_strict,
     _get_order_for_ops,
-    _request_shop_id,
     _require_ops_user,
     _to_iso,
     router,
@@ -104,24 +103,20 @@ def _serialize_invoice(inv: Invoice) -> OpsInvoiceOut:
 
 
 def _invoice_for_ops(request, invoice_id: int) -> Invoice:
-    qs = Invoice.objects.select_related("order", "credit_of")
-    shop_id = _request_shop_id(request)
-    if shop_id is not None:
-        qs = qs.filter(shop_id=shop_id)
-    inv = qs.filter(id=invoice_id).first()
+    inv = Invoice.objects.select_related("order", "credit_of").filter(id=invoice_id).first()
     if inv is None:
         raise HttpError(404, "Invoice not found")
     return inv
 
 
 @router.get("/invoices", response=list[OpsInvoiceOut], auth=_auth)
-def ops_list_invoices(request, order_id: int | None = None, limit: int = 50):
+def ops_list_invoices(request, order_id: int | None = None, shop_code: str = "", limit: int = 50):
     _ensure_shop_context_if_strict(request)
     _require_ops_user(request)
     qs = Invoice.objects.select_related("order", "credit_of")
-    shop_id = _request_shop_id(request)
-    if shop_id is not None:
-        qs = qs.filter(shop_id=shop_id)
+    shop_code_norm = (shop_code or "").strip()
+    if shop_code_norm:
+        qs = qs.filter(shop__code__iexact=shop_code_norm)
     if order_id:
         qs = qs.filter(order_id=order_id)
     limit = max(1, min(int(limit or 50), 200))
@@ -131,16 +126,17 @@ def ops_list_invoices(request, order_id: int | None = None, limit: int = 50):
 def _filtered_invoices(
     request, *,
     q: str = "", kind: str = "", status: str = "",
-    order_id: int | None = None, date_from: str = "", date_to: str = "",
+    order_id: int | None = None, shop_code: str = "",
+    date_from: str = "", date_to: str = "",
     invoice_ids: list[int] | None = None,
 ):
     """Shared scoping+filtering for the registry list and bulk export."""
     from django.db.models import Q
 
     qs = Invoice.objects.select_related("order", "credit_of")
-    shop_id = _request_shop_id(request)
-    if shop_id is not None:
-        qs = qs.filter(shop_id=shop_id)
+    shop_code_norm = (shop_code or "").strip()
+    if shop_code_norm:
+        qs = qs.filter(shop__code__iexact=shop_code_norm)
     if invoice_ids:
         qs = qs.filter(id__in=[int(i) for i in invoice_ids])
         return qs
@@ -173,6 +169,7 @@ def ops_invoices_registry(
     kind: str = "",
     status: str = "",
     order_id: int | None = None,
+    shop_code: str = "",
     date_from: str = "",
     date_to: str = "",
     page: int = 1,
@@ -184,7 +181,7 @@ def ops_invoices_registry(
 
     qs = _filtered_invoices(
         request, q=q, kind=kind, status=status, order_id=order_id,
-        date_from=date_from, date_to=date_to)
+        shop_code=shop_code, date_from=date_from, date_to=date_to)
 
     page = max(1, int(page or 1))
     page_size = max(1, min(int(page_size or 50), 100))
@@ -209,6 +206,7 @@ class OpsInvoiceExportIn(Schema):
     kind: str = ""
     status: str = ""
     order_id: int | None = None
+    shop_code: str = ""
     date_from: str = ""
     date_to: str = ""
 
@@ -229,8 +227,8 @@ def ops_invoices_export(request, payload: OpsInvoiceExportIn):
 
     qs = _filtered_invoices(
         request, q=payload.q, kind=payload.kind, status=payload.status,
-        order_id=payload.order_id, date_from=payload.date_from,
-        date_to=payload.date_to,
+        order_id=payload.order_id, shop_code=payload.shop_code,
+        date_from=payload.date_from, date_to=payload.date_to,
         invoice_ids=payload.invoice_ids or None,
     ).order_by("issue_date", "id")
 
@@ -365,7 +363,7 @@ def ops_issue_order_invoice(request, order_id: int):
     """
     _ensure_shop_context_if_strict(request)
     _require_ops_user(request)
-    order = _get_order_for_ops(order_id, shop_id=_request_shop_id(request))
+    order = _get_order_for_ops(order_id)
     inv = None
     if invoices_per_shipment(order):
         issued = issue_invoices_for_shipments(order, delivered_only=False)
@@ -499,7 +497,7 @@ def _serialize_gift_card_act(act) -> OpsGiftCardActOut:
 def _gift_card_act_for_ops(request, order_id: int):
     from billing.models import GiftCardAct
 
-    order = _get_order_for_ops(order_id, shop_id=_request_shop_id(request))
+    order = _get_order_for_ops(order_id)
     act = GiftCardAct.objects.filter(order=order).first()
     return order, act
 

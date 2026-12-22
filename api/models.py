@@ -1,12 +1,46 @@
 from __future__ import annotations
 
 from decimal import Decimal
+import re
 
 from django.conf import settings
 from django.core.cache import cache
 from django.core.exceptions import ValidationError
-from django.core.validators import RegexValidator
+from django.core.validators import FileExtensionValidator, RegexValidator
 from django.db import models, transaction
+
+_UNSAFE_SVG_RE = re.compile(
+    rb"<\s*(script|foreignobject|iframe|embed|object)\b|\bon[a-z]+\s*=|javascript\s*:",
+    re.IGNORECASE,
+)
+
+
+_MAX_LOGO_SVG_BYTES = 512 * 1024
+
+
+def validate_safe_logo_file(file_obj) -> None:
+    """Reject oversized or active/scripted SVG payloads on uploaded shop logos."""
+    name = (getattr(file_obj, "name", "") or "").lower()
+    if not name.endswith(".svg"):
+        return
+    try:
+        pos = file_obj.tell()
+    except Exception:
+        pos = None
+    try:
+        data = file_obj.read(_MAX_LOGO_SVG_BYTES + 1)
+    finally:
+        if pos is not None:
+            try:
+                file_obj.seek(pos)
+            except Exception:
+                pass
+    if isinstance(data, str):
+        data = data.encode("utf-8", errors="ignore")
+    if len(data or b"") > _MAX_LOGO_SVG_BYTES:
+        raise ValidationError("SVG logotipas negali viršyti 512 KB.")
+    if _UNSAFE_SVG_RE.search(data or b""):
+        raise ValidationError("SVG logotipe draudžiami skriptai arba įvykių atributai.")
 
 
 def _normalized_language_codes() -> set[str]:
@@ -200,7 +234,23 @@ class ShopConfig(models.Model):
     shop = models.OneToOneField(Shop, on_delete=models.CASCADE, related_name="config")
 
     site_name = models.CharField(max_length=200, blank=True, default="")
-    logo = models.ImageField(upload_to="shops/%Y/%m/", null=True, blank=True)
+    logo = models.FileField(
+        upload_to="shops/%Y/%m/",
+        null=True,
+        blank=True,
+        validators=[FileExtensionValidator(["svg", "png", "jpg", "jpeg", "webp"]), validate_safe_logo_file],
+        help_text="Pagrindinis logotipas šviesiai temai (SVG arba PNG/WebP).",
+    )
+    logo_dark = models.FileField(
+        upload_to="shops/%Y/%m/",
+        null=True,
+        blank=True,
+        validators=[FileExtensionValidator(["svg", "png", "jpg", "jpeg", "webp"]), validate_safe_logo_file],
+        help_text="Logotipo negatyvas tamsiai temai (SVG arba skaidrus PNG/WebP).",
+    )
+    favicon = models.ImageField(
+        upload_to="shops/%Y/%m/", null=True, blank=True,
+        help_text="Kvadratinis PNG (min. 512×512): naršyklės skirtukas ir apple-touch-icon.")
     default_title = models.CharField(max_length=255, blank=True, default="")
     default_description = models.TextField(blank=True, default="")
 

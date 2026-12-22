@@ -6,7 +6,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('shipping', '0009_shopshippingmethodpolicy'),
+        ('shipping', '0011_shipping_limits_free_over'),
     ]
 
     operations = [

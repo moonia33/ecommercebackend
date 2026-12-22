@@ -212,6 +212,7 @@ STOREFRONT_URLS = env.dict("STOREFRONT_URLS", default={})
 OPENAI_API_KEY = env("OPENAI_API_KEY", default="")
 OPENAI_IMAGE_MODEL = env("OPENAI_IMAGE_MODEL", default="gpt-image-1")
 OPENAI_IMAGE_SIZE = env("OPENAI_IMAGE_SIZE", default="1024x1024")
+OPENAI_TRANSLATE_MODEL = env("OPENAI_TRANSLATE_MODEL", default="gpt-4o-mini")
 
 ALLOWED_HOSTS = env.list("ALLOWED_HOSTS", default=["localhost", "127.0.0.1"])
 
@@ -323,6 +324,13 @@ DATABASES = {
         default="postgres://postgres:postgres@localhost:5432/django_ecommerce",
     )
 }
+
+# Web only (docker-compose.prod.yml): a runaway API query is cancelled
+# instead of holding a Postgres backend and a gunicorn thread for minutes.
+DB_STATEMENT_TIMEOUT_MS = env.int("DB_STATEMENT_TIMEOUT_MS", default=0)
+if DB_STATEMENT_TIMEOUT_MS > 0:
+    DATABASES["default"].setdefault("OPTIONS", {})["options"] = (
+        f"-c statement_timeout={DB_STATEMENT_TIMEOUT_MS}")
 
 AUTH_PASSWORD_VALIDATORS = [
     {"NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator"},

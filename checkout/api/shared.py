@@ -244,16 +244,30 @@ def _payment_instructions_for_order(*, order) -> str:
                 .first()
             )
             if pm:
-                return pm.instructions_for_order(order_id=order.id)
+                return pm.instructions_for_order(
+                    order_id=order.id,
+                    language_code=getattr(order, "language_code", "") or "",
+                    shop=getattr(order, "shop", None),
+                )
         except Exception:
             pass
         if provider == PaymentIntent.Provider.BANK_TRANSFER:
             return _bank_transfer_instructions_for(
-                order_id=order.id, country_code=country_code)
+                order_id=order.id,
+                country_code=country_code,
+                language_code=getattr(order, "language_code", "") or "",
+                shop=getattr(order, "shop", None),
+            )
     return ""
 
 
-def _bank_transfer_instructions_for(*, order_id: int | None, country_code: str) -> str:
+def _bank_transfer_instructions_for(
+    *,
+    order_id: int | None,
+    country_code: str,
+    language_code: str = "",
+    shop=None,
+) -> str:
     country_code = (country_code or "").strip().upper()
     try:
         from payments.models import PaymentMethod
@@ -265,7 +279,11 @@ def _bank_transfer_instructions_for(*, order_id: int | None, country_code: str) 
             .first()
         )
         if pm:
-            return pm.instructions_for_order(order_id=order_id)
+            return pm.instructions_for_order(
+                order_id=order_id,
+                language_code=language_code,
+                shop=shop,
+            )
     except Exception:
         pass
 
@@ -670,17 +688,19 @@ def _serialize_cart_items(
     language_code: str | None = None,
     reverse_charge: bool = False,
 ) -> tuple[list[CartItemOut], MoneyOut, dict | None]:
+    from catalog.localization import localize_product
     from promotions.services import load_active_promo_rules
 
     out_items: list[CartItemOut] = []
 
-    # Vienas prefetch visoms eilutėms — options, varianto/produkto nuotraukos.
+    # Vienas prefetch visoms eilutėms — options, varianto/produkto nuotraukos ir vertimai.
     models.prefetch_related_objects(
         items,
-        "variant__option_values__option_type",
-        "variant__option_values__option_value",
+        "variant__option_values__option_type__translations",
+        "variant__option_values__option_value__translations",
         "variant__variant_images",
         "variant__product__images",
+        "variant__product__translations",
     )
 
     agg_min = None
@@ -735,7 +755,21 @@ def _serialize_cart_items(
             )
             for r in option_rows
         ]
-        variant_name = v.name or " / ".join(o.option_value_label for o in options_out)
+        opt_summary = " / ".join(o.option_value_label for o in options_out if o.option_value_label)
+        if opt_summary:
+            variant_name = opt_summary
+        elif v.name and v.product_id and v.name.strip() == (v.product.name or "").strip():
+            variant_name = ""
+        else:
+            variant_name = v.name or ""
+
+        if v.product_id:
+            p_loc = localize_product(v.product, language_code=language_code)
+            product_name = p_loc["name"]
+            product_slug = p_loc["slug"]
+        else:
+            product_name = v.sku
+            product_slug = ""
 
         v_imgs = sorted(v.variant_images.all(), key=lambda i: (i.sort_order, i.id))
         p_imgs = [] if not v.product_id else [i for i in v.product.images.all() if i.url][:1]
@@ -748,8 +782,8 @@ def _serialize_cart_items(
                 variant_id=v.id,
                 offer_id=(int(it.offer_id) if it.offer_id else None),
                 sku=v.sku,
-                name=(v.product.name if v.product_id else v.sku),
-                product_slug=(v.product.slug if v.product_id else ""),
+                name=product_name,
+                product_slug=product_slug,
                 variant_name=variant_name,
                 options=options_out,
                 image=image,
