@@ -75,17 +75,17 @@ def _find_activity(slug_or_code: str, language_code: str | None) -> Activity | N
         .select_related("parent")
         .prefetch_related("translations", "parent__translations")
     )
-    if language_code:
-        found = base.filter(
-            translations__language_code__iexact=language_code,
-            translations__slug=slug_or_code,
-        ).first()
-        if found:
-            return found
     found = base.filter(code=slug_or_code).first()
     if found:
         return found
-    return base.filter(translations__slug=slug_or_code).first()
+    if language_code:
+        found = base.filter(
+            translations__language_code__iexact=language_code,
+            translations__slug__iexact=slug_or_code,
+        ).first()
+        if found:
+            return found
+    return base.filter(translations__slug__iexact=slug_or_code).first()
 
 
 @router.get("/activities/{code}", response=ActivityDetailOut)

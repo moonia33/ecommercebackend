@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from django.core.exceptions import ValidationError
 from django.db import models
 from django.db.models.functions import Lower
 from mptt.models import MPTTModel, TreeForeignKey
@@ -430,6 +431,8 @@ class ProductGroupTranslation(models.Model):
         super().clean()
         self.language_code = (self.language_code or "").strip().lower()
         self.slug = (self.slug or "").strip().lower()
+        if self.slug and ProductGroup.objects.filter(code__iexact=self.slug).exclude(pk=self.group_id).exists():
+            raise ValidationError({"slug": "Šis slug jau naudojamas kaip kitos kolekcijos kodas."})
 
     def save(self, *args, **kwargs):
         self.language_code = (self.language_code or "").strip().lower()

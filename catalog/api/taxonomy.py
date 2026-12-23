@@ -326,13 +326,11 @@ def product_groups(request):
 def product_group_detail(request, code: str):
     lang = get_request_language_code(request)
     base = ProductGroup.objects.filter(is_active=True).prefetch_related("translations")
-    g = None
-    if lang:
-        g = base.filter(translations__language_code__iexact=lang, translations__slug=code).first()
+    g = base.filter(code=code).first()
+    if not g and lang:
+        g = base.filter(translations__language_code__iexact=lang, translations__slug__iexact=code).first()
     if not g:
-        g = base.filter(code=code).first()
-    if not g:
-        g = base.filter(translations__slug=code).first()
+        g = base.filter(translations__slug__iexact=code).first()
     if not g:
         raise HttpError(404, "Product group not found")
     out = _group_out(g, lang)

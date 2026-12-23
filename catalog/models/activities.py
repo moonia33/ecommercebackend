@@ -82,6 +82,8 @@ class ActivityTranslation(models.Model):
         super().clean()
         self.language_code = (self.language_code or "").strip().lower()
         self.slug = (self.slug or "").strip().lower()
+        if self.slug and Activity.objects.filter(code__iexact=self.slug).exclude(pk=self.activity_id).exists():
+            raise ValidationError({"slug": "Šis slug jau naudojamas kaip kitos veiklos kodas."})
 
     def save(self, *args, **kwargs):
         self.language_code = (self.language_code or "").strip().lower()
