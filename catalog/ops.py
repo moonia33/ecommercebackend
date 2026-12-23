@@ -412,7 +412,11 @@ def _save_activity(a, payload: OpsActivityIn):
         if payload.remove_image:
             a.image = ""
         a.save()
-        existing = {t.language_code.lower(): t for t in ActivityTranslation.objects.filter(activity=a)}
+        existing: dict[str, ActivityTranslation] = {}
+        for t in ActivityTranslation.objects.filter(activity=a):
+            key = t.language_code.lower()
+            if key not in existing or t.language_code == key:
+                existing[key] = t
         for item in (payload.translations if "translations" in sent else []):
             lang = _lang(item.language_code)
             if lang == lang_default:
@@ -447,6 +451,9 @@ def _save_activity(a, payload: OpsActivityIn):
                 "content_json": doc,
             }
             if cur is not None:
+                ActivityTranslation.objects.filter(
+                    activity=a, language_code__iexact=lang
+                ).exclude(pk=cur.pk).delete()
                 cur.language_code = lang
                 for f, v in vals.items():
                     setattr(cur, f, v)

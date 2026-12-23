@@ -793,7 +793,8 @@ def _save_group(g, payload: OpsProductGroupIn):
             lang = _lang(item.language_code)
             if lang == get_default_language_code():
                 continue
-            cur = ProductGroupTranslation.objects.filter(group=g, language_code__iexact=lang).first()
+            matches = list(ProductGroupTranslation.objects.filter(group=g, language_code__iexact=lang))
+            cur = next((t for t in matches if t.language_code == lang), matches[0] if matches else None)
             name = (
                 item.name.strip()[:255]
                 if "name" in item.model_fields_set
@@ -821,6 +822,10 @@ def _save_group(g, payload: OpsProductGroupIn):
                 ):
                     raise HttpError(400, f"Slug „{slug}“ ({lang}) jau užimtas")
             if cur is not None:
+                if len(matches) > 1:
+                    ProductGroupTranslation.objects.filter(
+                        group=g, language_code__iexact=lang
+                    ).exclude(pk=cur.pk).delete()
                 cur.language_code = lang
                 cur.name = name
                 cur.slug = slug
