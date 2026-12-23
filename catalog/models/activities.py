@@ -13,6 +13,7 @@ from __future__ import annotations
 from django.core.exceptions import ValidationError
 from django.db import models
 from django.db.models import Q
+from django.db.models.functions import Lower
 
 
 class Activity(models.Model):
@@ -70,11 +71,22 @@ class ActivityTranslation(models.Model):
                 fields=["activity", "language_code"], name="uniq_activity_translation_lang"
             ),
             models.UniqueConstraint(
-                fields=["language_code", "slug"],
+                Lower("language_code"),
+                Lower("slug"),
                 condition=~Q(slug=""),
                 name="uniq_activity_translation_lang_slug",
             ),
         ]
+
+    def clean(self):
+        super().clean()
+        self.language_code = (self.language_code or "").strip().lower()
+        self.slug = (self.slug or "").strip().lower()
+
+    def save(self, *args, **kwargs):
+        self.language_code = (self.language_code or "").strip().lower()
+        self.slug = (self.slug or "").strip().lower()
+        return super().save(*args, **kwargs)
 
 
 class ActivityRule(models.Model):

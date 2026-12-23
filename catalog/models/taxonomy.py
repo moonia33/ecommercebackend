@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from django.db import models
+from django.db.models.functions import Lower
 from mptt.models import MPTTModel, TreeForeignKey
 
 from .shared import _normalize_and_validate_translation_language_code
@@ -418,11 +419,22 @@ class ProductGroupTranslation(models.Model):
         constraints = [
             models.UniqueConstraint(fields=["group", "language_code"], name="uniq_product_group_translation"),
             models.UniqueConstraint(
-                fields=["language_code", "slug"],
+                Lower("language_code"),
+                Lower("slug"),
                 condition=~models.Q(slug=""),
                 name="uniq_product_group_translation_lang_slug",
             ),
         ]
+
+    def clean(self):
+        super().clean()
+        self.language_code = (self.language_code or "").strip().lower()
+        self.slug = (self.slug or "").strip().lower()
+
+    def save(self, *args, **kwargs):
+        self.language_code = (self.language_code or "").strip().lower()
+        self.slug = (self.slug or "").strip().lower()
+        return super().save(*args, **kwargs)
 
     def __str__(self) -> str:
         return f"{self.group_id}:{self.language_code}"
