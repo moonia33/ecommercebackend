@@ -794,8 +794,16 @@ def _save_group(g, payload: OpsProductGroupIn):
             if lang == get_default_language_code():
                 continue
             cur = ProductGroupTranslation.objects.filter(group=g, language_code__iexact=lang).first()
-            name = item.name.strip()[:255]
-            description = item.description.strip()
+            name = (
+                item.name.strip()[:255]
+                if "name" in item.model_fields_set
+                else (cur.name if cur is not None else "")
+            )
+            description = (
+                item.description.strip()
+                if "description" in item.model_fields_set
+                else (cur.description if cur is not None else "")
+            )
             if "slug" in item.model_fields_set:
                 slug = slugify((item.slug or "").strip(), allow_unicode=False)[:128]
             else:
