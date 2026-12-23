@@ -411,11 +411,17 @@ class ProductGroupTranslation(models.Model):
     group = models.ForeignKey(ProductGroup, on_delete=models.CASCADE, related_name="translations")
     language_code = models.CharField(max_length=10)
     name = models.CharField(max_length=255, blank=True, default="")
+    slug = models.SlugField(max_length=128, blank=True, default="")
     description = models.TextField(blank=True, default="")
 
     class Meta:
         constraints = [
             models.UniqueConstraint(fields=["group", "language_code"], name="uniq_product_group_translation"),
+            models.UniqueConstraint(
+                fields=["language_code", "slug"],
+                condition=~models.Q(slug=""),
+                name="uniq_product_group_translation_lang_slug",
+            ),
         ]
 
     def __str__(self) -> str:

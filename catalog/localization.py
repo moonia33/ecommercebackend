@@ -75,6 +75,7 @@ def localize_product_group(group, *, language_code: str | None) -> dict[str, str
     t = _best_translation(group.translations.all(), language_code=language_code)
     return {
         "name": (t.name if t and t.name else group.name),
+        "slug": (t.slug if t and t.slug else group.code),
         "description": (t.description if t and t.description else group.description or ""),
     }
 

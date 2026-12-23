@@ -58,6 +58,7 @@ class ActivityTranslation(models.Model):
     activity = models.ForeignKey(Activity, on_delete=models.CASCADE, related_name="translations")
     language_code = models.CharField(max_length=10)
     name = models.CharField(max_length=128)
+    slug = models.SlugField(max_length=128, blank=True, default="")
     short_description = models.CharField(max_length=255, blank=True, default="")
     content_json = models.JSONField(null=True, blank=True)
     seo_title = models.CharField(max_length=255, blank=True, default="")
@@ -67,7 +68,12 @@ class ActivityTranslation(models.Model):
         constraints = [
             models.UniqueConstraint(
                 fields=["activity", "language_code"], name="uniq_activity_translation_lang"
-            )
+            ),
+            models.UniqueConstraint(
+                fields=["language_code", "slug"],
+                condition=~Q(slug=""),
+                name="uniq_activity_translation_lang_slug",
+            ),
         ]
 
 

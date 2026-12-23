@@ -300,11 +300,13 @@ class CategoryDetailOut(CategoryOut):
 class ProductGroupOut(Schema):
     id: int
     code: str
+    slug: str = ""
     name: str
     description: str = ""
     hero_image_url: str | None = None
     hero_image_alt: str = ""
     hero_image: CategoryImageOut | None = None
+    redirect_to_slug: str | None = None
 
 
 class FeatureValueOut(Schema):
@@ -394,6 +396,7 @@ class BackInStockSubscribeOut(Schema):
 class ActivityOut(Schema):
     id: int
     code: str
+    slug: str = ""
     name: str
     parent_code: str | None = None
     short_description: str = ""
@@ -423,6 +426,7 @@ class ActivityDetailOut(ActivityOut):
     parent: ActivityOut | None = None
     top_categories: list[ActivityCategoryOut] = []
     top_brands: list[ActivityBrandOut] = []
+    redirect_to_slug: str | None = None
 
 
 ActivityOut.model_rebuild()
