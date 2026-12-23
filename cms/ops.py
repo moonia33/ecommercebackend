@@ -696,6 +696,7 @@ def ops_blog_update_category(request, category_id: int, payload: OpsBlogCategory
 class OpsProductGroupTranslation(Schema):
     language_code: str
     name: str = ""
+    slug: str = ""
     description: str = ""
 
 
@@ -732,7 +733,7 @@ def _group_ops_out(g) -> dict:
         "hero_image_alt": g.hero_image_alt or "",
         "product_count": getattr(g, "product_count", 0) or 0,
         "translations": [
-            {"language_code": t.language_code, "name": t.name, "description": t.description}
+            {"language_code": t.language_code, "name": t.name, "slug": t.slug or "", "description": t.description}
             for t in g.translations.all()
         ],
     }
@@ -792,12 +793,28 @@ def _save_group(g, payload: OpsProductGroupIn):
             lang = _lang(item.language_code)
             if lang == get_default_language_code():
                 continue
-            if not item.name.strip() and not item.description.strip():
-                ProductGroupTranslation.objects.filter(group=g, language_code=lang).delete()
+            cur = ProductGroupTranslation.objects.filter(group=g, language_code__iexact=lang).first()
+            name = item.name.strip()[:255]
+            description = item.description.strip()
+            if "slug" in item.model_fields_set:
+                slug = slugify((item.slug or "").strip(), allow_unicode=False)[:128]
+            else:
+                slug = cur.slug if cur is not None else ""
+            if not name and not description and not slug:
+                ProductGroupTranslation.objects.filter(group=g, language_code__iexact=lang).delete()
                 continue
+            if slug:
+                if ProductGroup.objects.filter(code__iexact=slug).exclude(id=g.id).exists():
+                    raise HttpError(400, f"Slug „{slug}“ jau naudojamas kaip kitos kolekcijos kodas")
+                if (
+                    ProductGroupTranslation.objects.filter(language_code__iexact=lang, slug__iexact=slug)
+                    .exclude(group=g)
+                    .exists()
+                ):
+                    raise HttpError(400, f"Slug „{slug}“ ({lang}) jau užimtas")
             ProductGroupTranslation.objects.update_or_create(
                 group=g, language_code=lang,
-                defaults={"name": item.name.strip()[:255], "description": item.description.strip()},
+                defaults={"name": name, "slug": slug, "description": description},
             )
     return _get_group(g.id)
 

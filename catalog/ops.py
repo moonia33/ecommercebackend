@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from django.db import transaction
 from django.db.models import Count
+from django.utils.text import slugify
 from ninja import Schema
 from ninja.errors import HttpError
 from ninja.files import UploadedFile
@@ -290,6 +291,7 @@ ACTIVITY_TEXT = ("short_description", "image_alt", "seo_title", "seo_description
 class OpsActivityTranslation(Schema):
     language_code: str
     name: str = ""
+    slug: str = ""
     short_description: str = ""
     content_json: dict | None = None
     seo_title: str = ""
@@ -342,7 +344,7 @@ def _activity_out(a, counts: dict[int, int]) -> dict:
         "product_count": counts.get(a.id, 0),
         "languages": sorted(t.language_code for t in translations),
         "translations": [{
-            "language_code": t.language_code, "name": t.name or "",
+            "language_code": t.language_code, "name": t.name or "", "slug": t.slug or "",
             "short_description": t.short_description or "", "content_json": t.content_json,
             "seo_title": t.seo_title or "", "seo_description": t.seo_description or "",
         } for t in translations],
@@ -410,7 +412,7 @@ def _save_activity(a, payload: OpsActivityIn):
         if payload.remove_image:
             a.image = ""
         a.save()
-        existing = {t.language_code: t for t in ActivityTranslation.objects.filter(activity=a)}
+        existing = {t.language_code.lower(): t for t in ActivityTranslation.objects.filter(activity=a)}
         for item in (payload.translations if "translations" in sent else []):
             lang = _lang(item.language_code)
             if lang == lang_default:
@@ -418,18 +420,31 @@ def _save_activity(a, payload: OpsActivityIn):
             cur = existing.get(lang)
             texts = {f: _tr_text(item, cur, f) for f in
                      ("name", "short_description", "seo_title", "seo_description")}
+            if "slug" in item.model_fields_set:
+                slug = slugify((item.slug or "").strip(), allow_unicode=False)[:128]
+            else:
+                slug = cur.slug if cur is not None else ""
             if "content_json" in item.model_fields_set:
                 doc = _doc(item.content_json)
             else:
                 doc = cur.content_json if cur is not None else None
-            if not any(texts.values()) and not doc:
-                ActivityTranslation.objects.filter(activity=a, language_code=lang).delete()
+            if not any(texts.values()) and not slug and not doc:
+                ActivityTranslation.objects.filter(activity=a, language_code__iexact=lang).delete()
                 existing.pop(lang, None)
                 continue
+            if slug:
+                if Activity.objects.filter(code__iexact=slug).exclude(id=a.id).exists():
+                    raise HttpError(400, f"Slug „{slug}“ jau naudojamas kaip kitos veiklos kodas")
+                if (
+                    ActivityTranslation.objects.filter(language_code__iexact=lang, slug__iexact=slug)
+                    .exclude(activity=a)
+                    .exists()
+                ):
+                    raise HttpError(400, f"Slug „{slug}“ ({lang}) jau užimtas")
             existing[lang], _ = ActivityTranslation.objects.update_or_create(
                 activity=a, language_code=lang,
                 defaults={**{f: v[:ActivityTranslation._meta.get_field(f).max_length]
-                             for f, v in texts.items()}, "content_json": doc},
+                             for f, v in texts.items()}, "slug": slug, "content_json": doc},
             )
     return _get_activity(a.id)
 
