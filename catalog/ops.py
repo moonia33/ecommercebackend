@@ -441,11 +441,21 @@ def _save_activity(a, payload: OpsActivityIn):
                     .exists()
                 ):
                     raise HttpError(400, f"Slug „{slug}“ ({lang}) jau užimtas")
-            existing[lang], _ = ActivityTranslation.objects.update_or_create(
-                activity=a, language_code=lang,
-                defaults={**{f: v[:ActivityTranslation._meta.get_field(f).max_length]
-                             for f, v in texts.items()}, "slug": slug, "content_json": doc},
-            )
+            vals = {
+                **{f: v[:ActivityTranslation._meta.get_field(f).max_length] for f, v in texts.items()},
+                "slug": slug,
+                "content_json": doc,
+            }
+            if cur is not None:
+                cur.language_code = lang
+                for f, v in vals.items():
+                    setattr(cur, f, v)
+                cur.save()
+                existing[lang] = cur
+            else:
+                existing[lang] = ActivityTranslation.objects.create(
+                    activity=a, language_code=lang, **vals,
+                )
     return _get_activity(a.id)
 
 

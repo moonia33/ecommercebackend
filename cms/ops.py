@@ -820,10 +820,16 @@ def _save_group(g, payload: OpsProductGroupIn):
                     .exists()
                 ):
                     raise HttpError(400, f"Slug „{slug}“ ({lang}) jau užimtas")
-            ProductGroupTranslation.objects.update_or_create(
-                group=g, language_code=lang,
-                defaults={"name": name, "slug": slug, "description": description},
-            )
+            if cur is not None:
+                cur.language_code = lang
+                cur.name = name
+                cur.slug = slug
+                cur.description = description
+                cur.save()
+            else:
+                ProductGroupTranslation.objects.create(
+                    group=g, language_code=lang, name=name, slug=slug, description=description,
+                )
     return _get_group(g.id)
 
 
