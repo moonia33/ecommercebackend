@@ -324,10 +324,19 @@ def product_groups(request):
 
 @router.get("/product-groups/{code}", response=ProductGroupOut)
 def product_group_detail(request, code: str):
-    g = ProductGroup.objects.filter(code=code, is_active=True).prefetch_related("translations").first()
+    lang = get_request_language_code(request)
+    base = ProductGroup.objects.filter(is_active=True).prefetch_related("translations")
+    g = base.filter(code=code).first()
+    if not g and lang:
+        g = base.filter(translations__language_code__iexact=lang, translations__slug__iexact=code).first()
+    if not g:
+        g = base.filter(translations__slug__iexact=code).first()
     if not g:
         raise HttpError(404, "Product group not found")
-    return _group_out(g, get_request_language_code(request))
+    out = _group_out(g, lang)
+    canonical_slug = out["slug"] or g.code
+    out["redirect_to_slug"] = canonical_slug if code != canonical_slug else None
+    return out
 
 
 @router.get("/features", response=list[FeatureOut])

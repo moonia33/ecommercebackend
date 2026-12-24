@@ -286,3 +286,94 @@ class SeedActivitiesUpdateTests(TestCase):
         self.assertEqual(
             set(rule.exclude_categories.values_list("slug", flat=True)), {"atsargines-dalys", "kita"}
         )
+
+
+@override_settings(CACHES={"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}})
+class LocalizedSlugApiTests(TestCase):
+    def setUp(self):
+        from catalog.models import ActivityTranslation, ProductGroup, ProductGroupTranslation
+
+        self.tax, _ = TaxClass.objects.get_or_create(code="standard", defaults={"name": "Standard"})
+        self.p = Product.objects.create(
+            sku="SL1", name="Prekė", slug="preke-sl1", tax_class=self.tax, is_active=True
+        )
+        self.fishing = Activity.objects.create(code="zvejyba", name="Žvejyba", min_products=1)
+        self.ice = Activity.objects.create(
+            code="poledine", name="Poledinė žvejyba", parent=self.fishing, min_products=1
+        )
+        ProductActivity.objects.create(
+            product=self.p, activity=self.ice, source=ProductActivity.Source.MANUAL
+        )
+        ActivityTranslation.objects.create(
+            activity=self.fishing, language_code="pl", name="Wędkarstwo", slug="wedkarstwo"
+        )
+        ActivityTranslation.objects.create(
+            activity=self.ice,
+            language_code="pl",
+            name="Wędkarstwo podlodowe",
+            slug="wedkarstwo-podlodowe",
+        )
+        ActivityTranslation.objects.create(
+            activity=self.ice,
+            language_code="en",
+            name="Ice fishing",
+            slug="ice-fishing",
+        )
+        self.group = ProductGroup.objects.create(code="stovykla", name="Žvejo stovykla", is_active=True)
+        ProductGroupTranslation.objects.create(
+            group=self.group,
+            language_code="pl",
+            name="Biwak wędkarski",
+            slug="biwak-wedkarski",
+        )
+
+    def test_activity_list_and_detail_localized_slug_and_redirect(self):
+        res = self.client.get("/api/v1/catalog/activities?language_code=pl")
+        self.assertEqual(res.status_code, 200)
+        data = res.json()
+        self.assertEqual(data[0]["slug"], "wedkarstwo")
+        self.assertEqual(data[0]["children"][0]["slug"], "wedkarstwo-podlodowe")
+
+        # Direct localized slug -> no redirect
+        res_pl = self.client.get("/api/v1/catalog/activities/wedkarstwo-podlodowe?language_code=pl")
+        self.assertEqual(res_pl.status_code, 200)
+        self.assertEqual(res_pl.json()["code"], "poledine")
+        self.assertEqual(res_pl.json()["slug"], "wedkarstwo-podlodowe")
+        self.assertIsNone(res_pl.json()["redirect_to_slug"])
+
+        # Accessing via LT code on PL -> redirect_to_slug points to PL slug
+        res_lt = self.client.get("/api/v1/catalog/activities/poledine?language_code=pl")
+        self.assertEqual(res_lt.status_code, 200)
+        self.assertEqual(res_lt.json()["redirect_to_slug"], "wedkarstwo-podlodowe")
+
+        # Accessing via EN slug on PL -> redirect_to_slug points to PL slug
+        res_en_on_pl = self.client.get("/api/v1/catalog/activities/ice-fishing?language_code=pl")
+        self.assertEqual(res_en_on_pl.status_code, 200)
+        self.assertEqual(res_en_on_pl.json()["redirect_to_slug"], "wedkarstwo-podlodowe")
+
+        # On LT (no LT translation slug) -> falls back to code, no redirect
+        res_lt_native = self.client.get("/api/v1/catalog/activities/poledine?language_code=lt")
+        self.assertEqual(res_lt_native.status_code, 200)
+        self.assertEqual(res_lt_native.json()["slug"], "poledine")
+        self.assertIsNone(res_lt_native.json()["redirect_to_slug"])
+
+    def test_product_group_localized_slug_and_redirect(self):
+        res = self.client.get("/api/v1/catalog/product-groups", HTTP_ACCEPT_LANGUAGE="pl")
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.json()[0]["slug"], "biwak-wedkarski")
+
+        # Direct localized slug -> no redirect
+        res_pl = self.client.get(
+            "/api/v1/catalog/product-groups/biwak-wedkarski", HTTP_ACCEPT_LANGUAGE="pl"
+        )
+        self.assertEqual(res_pl.status_code, 200)
+        self.assertEqual(res_pl.json()["code"], "stovykla")
+        self.assertEqual(res_pl.json()["slug"], "biwak-wedkarski")
+        self.assertIsNone(res_pl.json()["redirect_to_slug"])
+
+        # Accessing via LT code on PL -> redirect_to_slug points to PL slug
+        res_lt = self.client.get(
+            "/api/v1/catalog/product-groups/stovykla", HTTP_ACCEPT_LANGUAGE="pl"
+        )
+        self.assertEqual(res_lt.status_code, 200)
+        self.assertEqual(res_lt.json()["redirect_to_slug"], "biwak-wedkarski")

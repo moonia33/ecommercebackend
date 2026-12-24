@@ -13,6 +13,7 @@ from __future__ import annotations
 from django.core.exceptions import ValidationError
 from django.db import models
 from django.db.models import Q
+from django.db.models.functions import Lower
 
 
 class Activity(models.Model):
@@ -58,6 +59,7 @@ class ActivityTranslation(models.Model):
     activity = models.ForeignKey(Activity, on_delete=models.CASCADE, related_name="translations")
     language_code = models.CharField(max_length=10)
     name = models.CharField(max_length=128)
+    slug = models.SlugField(max_length=128, blank=True, default="")
     short_description = models.CharField(max_length=255, blank=True, default="")
     content_json = models.JSONField(null=True, blank=True)
     seo_title = models.CharField(max_length=255, blank=True, default="")
@@ -67,8 +69,26 @@ class ActivityTranslation(models.Model):
         constraints = [
             models.UniqueConstraint(
                 fields=["activity", "language_code"], name="uniq_activity_translation_lang"
-            )
+            ),
+            models.UniqueConstraint(
+                Lower("language_code"),
+                Lower("slug"),
+                condition=~Q(slug=""),
+                name="uniq_activity_translation_lang_slug",
+            ),
         ]
+
+    def clean(self):
+        super().clean()
+        self.language_code = (self.language_code or "").strip().lower()
+        self.slug = (self.slug or "").strip().lower()
+        if self.slug and Activity.objects.filter(code__iexact=self.slug).exclude(pk=self.activity_id).exists():
+            raise ValidationError({"slug": "Šis slug jau naudojamas kaip kitos veiklos kodas."})
+
+    def save(self, *args, **kwargs):
+        self.language_code = (self.language_code or "").strip().lower()
+        self.slug = (self.slug or "").strip().lower()
+        return super().save(*args, **kwargs)
 
 
 class ActivityRule(models.Model):

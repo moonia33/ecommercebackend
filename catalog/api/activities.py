@@ -30,6 +30,7 @@ def _out(a: Activity, counts: dict[int, int], language_code: str | None) -> dict
     return {
         "id": a.id,
         "code": a.code,
+        "slug": loc["slug"] or a.code,
         "name": loc["name"],
         "parent_code": a.parent.code if a.parent_id else None,
         "short_description": loc["short_description"],
@@ -68,27 +69,43 @@ def activities(request, language_code: str | None = None, include_hidden: bool =
     return out
 
 
+def _find_activity(slug_or_code: str, language_code: str | None) -> Activity | None:
+    base = (
+        Activity.objects.filter(is_active=True)
+        .select_related("parent")
+        .prefetch_related("translations", "parent__translations")
+    )
+    found = base.filter(code=slug_or_code).first()
+    if found:
+        return found
+    if language_code:
+        found = base.filter(
+            translations__language_code__iexact=language_code,
+            translations__slug__iexact=slug_or_code,
+        ).first()
+        if found:
+            return found
+    return base.filter(translations__slug__iexact=slug_or_code).first()
+
+
 @router.get("/activities/{code}", response=ActivityDetailOut)
 def activity_detail(request, code: str, language_code: str | None = None):
     if language_code is None:
         language_code = get_request_language_code(request)
-    a = (
-        Activity.objects.filter(code=code, is_active=True)
-        .select_related("parent")
-        .prefetch_related("translations", "parent__translations")
-        .first()
-    )
+    a = _find_activity(code, language_code)
     if not a or (a.parent_id and not a.parent.is_active):
         raise HttpError(404, "Activity not found")
     scoped = _scoped_products(request)
     counts = activity_product_counts(scoped)
     out = _out(a, counts, language_code)
     loc = localized(a, language_code)
+    canonical_slug = out["slug"] or a.code
     out.update(
         content_json=loc["content_json"],
         seo_title=loc["seo_title"],
         seo_description=loc["seo_description"],
         parent=_out(a.parent, counts, language_code) if a.parent_id else None,
+        redirect_to_slug=canonical_slug if code != canonical_slug else None,
     )
     if not a.parent_id:
         out["children"] = [

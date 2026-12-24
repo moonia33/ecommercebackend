@@ -1046,6 +1046,7 @@ class InventoryItemAdmin(admin.ModelAdmin):
 class ProductGroupTranslationInline(admin.StackedInline):
     model = ProductGroupTranslation
     extra = 0
+    prepopulated_fields = {"slug": ("name",)}
 
 
 @admin.register(ProductGroup)
@@ -1430,6 +1431,7 @@ class BadgeRuleAdmin(admin.ModelAdmin):
 class ActivityTranslationInline(admin.StackedInline):
     model = ActivityTranslation
     extra = 0
+    prepopulated_fields = {"slug": ("name",)}
 
 
 @admin.register(Activity)

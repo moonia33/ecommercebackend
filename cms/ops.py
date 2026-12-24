@@ -696,6 +696,7 @@ def ops_blog_update_category(request, category_id: int, payload: OpsBlogCategory
 class OpsProductGroupTranslation(Schema):
     language_code: str
     name: str = ""
+    slug: str = ""
     description: str = ""
 
 
@@ -732,7 +733,7 @@ def _group_ops_out(g) -> dict:
         "hero_image_alt": g.hero_image_alt or "",
         "product_count": getattr(g, "product_count", 0) or 0,
         "translations": [
-            {"language_code": t.language_code, "name": t.name, "description": t.description}
+            {"language_code": t.language_code, "name": t.name, "slug": t.slug or "", "description": t.description}
             for t in g.translations.all()
         ],
     }
@@ -792,13 +793,48 @@ def _save_group(g, payload: OpsProductGroupIn):
             lang = _lang(item.language_code)
             if lang == get_default_language_code():
                 continue
-            if not item.name.strip() and not item.description.strip():
-                ProductGroupTranslation.objects.filter(group=g, language_code=lang).delete()
-                continue
-            ProductGroupTranslation.objects.update_or_create(
-                group=g, language_code=lang,
-                defaults={"name": item.name.strip()[:255], "description": item.description.strip()},
+            matches = list(ProductGroupTranslation.objects.filter(group=g, language_code__iexact=lang))
+            cur = next((t for t in matches if t.language_code == lang), matches[0] if matches else None)
+            name = (
+                item.name.strip()[:255]
+                if "name" in item.model_fields_set
+                else (cur.name if cur is not None else "")
             )
+            description = (
+                item.description.strip()
+                if "description" in item.model_fields_set
+                else (cur.description if cur is not None else "")
+            )
+            if "slug" in item.model_fields_set:
+                slug = slugify((item.slug or "").strip(), allow_unicode=False)[:128]
+            else:
+                slug = cur.slug if cur is not None else ""
+            if not name and not description and not slug:
+                ProductGroupTranslation.objects.filter(group=g, language_code__iexact=lang).delete()
+                continue
+            if slug:
+                if ProductGroup.objects.filter(code__iexact=slug).exclude(id=g.id).exists():
+                    raise HttpError(400, f"Slug „{slug}“ jau naudojamas kaip kitos kolekcijos kodas")
+                if (
+                    ProductGroupTranslation.objects.filter(language_code__iexact=lang, slug__iexact=slug)
+                    .exclude(group=g)
+                    .exists()
+                ):
+                    raise HttpError(400, f"Slug „{slug}“ ({lang}) jau užimtas")
+            if cur is not None:
+                if len(matches) > 1:
+                    ProductGroupTranslation.objects.filter(
+                        group=g, language_code__iexact=lang
+                    ).exclude(pk=cur.pk).delete()
+                cur.language_code = lang
+                cur.name = name
+                cur.slug = slug
+                cur.description = description
+                cur.save()
+            else:
+                ProductGroupTranslation.objects.create(
+                    group=g, language_code=lang, name=name, slug=slug, description=description,
+                )
     return _get_group(g.id)
 
 

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+from django.core.exceptions import ValidationError
 from django.db import models
+from django.db.models.functions import Lower
 from mptt.models import MPTTModel, TreeForeignKey
 
 from .shared import _normalize_and_validate_translation_language_code
@@ -411,12 +413,31 @@ class ProductGroupTranslation(models.Model):
     group = models.ForeignKey(ProductGroup, on_delete=models.CASCADE, related_name="translations")
     language_code = models.CharField(max_length=10)
     name = models.CharField(max_length=255, blank=True, default="")
+    slug = models.SlugField(max_length=128, blank=True, default="")
     description = models.TextField(blank=True, default="")
 
     class Meta:
         constraints = [
             models.UniqueConstraint(fields=["group", "language_code"], name="uniq_product_group_translation"),
+            models.UniqueConstraint(
+                Lower("language_code"),
+                Lower("slug"),
+                condition=~models.Q(slug=""),
+                name="uniq_product_group_translation_lang_slug",
+            ),
         ]
+
+    def clean(self):
+        super().clean()
+        self.language_code = (self.language_code or "").strip().lower()
+        self.slug = (self.slug or "").strip().lower()
+        if self.slug and ProductGroup.objects.filter(code__iexact=self.slug).exclude(pk=self.group_id).exists():
+            raise ValidationError({"slug": "Šis slug jau naudojamas kaip kitos kolekcijos kodas."})
+
+    def save(self, *args, **kwargs):
+        self.language_code = (self.language_code or "").strip().lower()
+        self.slug = (self.slug or "").strip().lower()
+        return super().save(*args, **kwargs)
 
     def __str__(self) -> str:
         return f"{self.group_id}:{self.language_code}"

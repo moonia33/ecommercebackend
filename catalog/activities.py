@@ -236,14 +236,16 @@ def activity_product_counts(product_qs=None) -> dict[int, int]:
 def localized(activity: Activity, language_code: str | None) -> dict:
     out = {
         "name": activity.name,
+        "slug": activity.code,
         "short_description": activity.short_description,
         "content_json": activity.content_json,
         "seo_title": activity.seo_title,
         "seo_description": activity.seo_description,
     }
     if language_code:
+        lang = language_code.lower()
         for tr in activity.translations.all():
-            if tr.language_code == language_code:
+            if tr.language_code.lower() == lang:
                 for k in out:
                     v = getattr(tr, k)
                     if v:
