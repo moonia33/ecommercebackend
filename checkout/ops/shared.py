@@ -1473,11 +1473,13 @@ def _serialize_ops_order(order: Order) -> OpsOrderListItemOut:
             suppliers.append(warehouse_code)
 
         deadline = ""
-        if order.delivered_at:
+        from checkout.returns import line_delivered_at
+        delivered_at = line_delivered_at(order, line)
+        if delivered_at:
             from datetime import timedelta
-            d = (order.delivered_at.date()
-                 if hasattr(order.delivered_at, "date")
-                 else order.delivered_at)
+            d = (delivered_at.date()
+                 if hasattr(delivered_at, "date")
+                 else delivered_at)
             deadline = (d + timedelta(days=line_return_days(line))).isoformat()
 
         matched_lines.append(
@@ -2052,6 +2054,10 @@ def _fork_labelled_shipment(shipment: Shipment, *, user=None) -> Shipment:
             + "Cancelled: label regenerated"
         ).strip()
         shipment.save(update_fields=["status", "notes", "updated_at"])
+        from billing.models import Invoice
+
+        # Siuntai jau išrašyta sąskaita (BZ-43) keliauja su jos prekėmis.
+        Invoice.objects.filter(shipment=shipment).update(shipment=fresh)
     fresh.apply_to_order_projection()
     return fresh
 

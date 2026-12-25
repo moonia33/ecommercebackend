@@ -113,6 +113,11 @@ class Invoice(models.Model):
     credit_of = models.ForeignKey(
         "self", null=True, blank=True,
         on_delete=models.PROTECT, related_name="credit_notes")
+    # Siunčiant atskirai (BZ-43) – sąskaita kiekvienai siuntai, išrašoma ją
+    # įteikus. Tuščia – visas užsakymas viena sąskaita.
+    shipment = models.ForeignKey(
+        "checkout.Shipment", null=True, blank=True,
+        on_delete=models.PROTECT, related_name="invoices")
 
     issue_date = models.DateField()
     issued_at = models.DateTimeField(auto_now_add=True)
@@ -138,11 +143,19 @@ class Invoice(models.Model):
             models.Index(fields=["issue_date"]),
         ]
         constraints = [
-            # Exactly one active sales invoice per order.
+            # One active whole-order sales invoice per order, or one per
+            # shipment when the order ships in separate parcels.
             models.UniqueConstraint(
                 fields=["order"],
-                condition=models.Q(kind="sales") & ~models.Q(status="cancelled"),
+                condition=(models.Q(kind="sales") & ~models.Q(status="cancelled")
+                           & models.Q(shipment__isnull=True)),
                 name="uniq_active_sales_invoice_per_order",
+            ),
+            models.UniqueConstraint(
+                fields=["shipment"],
+                condition=(models.Q(kind="sales") & ~models.Q(status="cancelled")
+                           & models.Q(shipment__isnull=False)),
+                name="uniq_active_sales_invoice_per_shipment",
             ),
         ]
 

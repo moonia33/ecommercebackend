@@ -461,3 +461,192 @@ class GiftCardActLabelsTests(SimpleTestCase):
         en = gift_card_act_labels("en")
         self.assertIn(" / GIFT CARD HANDOVER CERTIFICATE", en["title"])
         self.assertTrue(en["statement_tr"].startswith("The seller"))
+
+
+class SplitShipmentInvoiceTests(InvoiceBase):
+    """Siunčiant atskirai (BZ-43) – sąskaita kiekvienai siuntai ją įteikus."""
+
+    def setUp(self):
+        super().setUp()
+        from checkout.models import Shipment, ShipmentLine
+
+        self.line1 = self.order.lines.get(sku="SKU1")
+        self.line2 = OrderLine.objects.create(
+            order=self.order, sku="SKU2", name="Product 2",
+            unit_net=Decimal("20.00"), vat_rate=Decimal("0.21"),
+            qty=1, total_net=Decimal("20.00"),
+            total_vat=Decimal("4.20"), total_gross=Decimal("24.20"),
+            unit_vat=Decimal("4.20"), unit_gross=Decimal("24.20"),
+        )
+        parcel = {"currency": "EUR", "net": "3.00", "vat": "0.63", "gross": "3.63"}
+        Order.objects.filter(id=self.order.id).update(
+            shipping_preference="split", shipping_charged_parcels=2,
+            shipping_groups=[
+                {"key": "local", "line_ids": [self.line1.id], "shipping": parcel},
+                {"key": "remote", "line_ids": [self.line2.id], "shipping": parcel},
+            ],
+            items_net=Decimal("30.00"), items_vat=Decimal("6.30"),
+            items_gross=Decimal("36.30"),
+            shipping_net=Decimal("6.00"), shipping_vat=Decimal("1.26"),
+            shipping_gross=Decimal("7.26"),
+            total_net=Decimal("36.00"), total_vat=Decimal("7.56"),
+            total_gross=Decimal("43.56"))
+        self.order.refresh_from_db()
+        self.s1 = Shipment.objects.create(order=self.order, kind="outbound")
+        ShipmentLine.objects.create(shipment=self.s1, order_line=self.line1, qty=1)
+        self.s2 = Shipment.objects.create(order=self.order, kind="outbound")
+        ShipmentLine.objects.create(shipment=self.s2, order_line=self.line2, qty=1)
+
+    def test_invoice_per_shipment(self):
+        from billing.services import issue_invoice_for_shipment
+
+        inv1 = issue_invoice_for_shipment(self.s1)
+        self.assertEqual(inv1.shipment_id, self.s1.id)
+        self.assertEqual([ln.name for ln in inv1.lines.all()], ["Product 1", "Pristatymas"])
+        self.assertEqual(inv1.totals["gross"], "15.73")
+        self.assertEqual(issue_invoice_for_shipment(self.s1).id, inv1.id)
+
+        inv2 = issue_invoice_for_shipment(self.s2)
+        self.assertNotEqual(inv1.number, inv2.number)
+        self.assertEqual([ln.name for ln in inv2.lines.all()], ["Product 2", "Pristatymas"])
+        self.assertEqual(
+            Decimal(inv1.totals["gross"]) + Decimal(inv2.totals["gross"]),
+            self.order.total_gross)
+
+    def test_discount_split_sums_to_order_discount(self):
+        from billing.services import issue_invoice_for_shipment
+        from checkout.models import OrderDiscount
+
+        OrderDiscount.objects.create(
+            order=self.order, kind="manual", name="Nuolaida",
+            net=Decimal("3.00"), vat=Decimal("0.63"), gross=Decimal("3.63"))
+        inv1 = issue_invoice_for_shipment(self.s1)
+        inv2 = issue_invoice_for_shipment(self.s2)
+        disc = [Decimal(ln.total_gross) for inv in (inv1, inv2)
+                for ln in inv.lines.filter(line_type="discount")]
+        self.assertEqual(len(disc), 2)
+        self.assertEqual(sum(disc), Decimal("-3.63"))
+
+    def test_same_named_discounts_sum_to_order_discount(self):
+        from billing.services import issue_invoice_for_shipment
+        from checkout.models import OrderDiscount
+
+        for net, vat, gross in (("1.00", "0.21", "1.21"), ("2.00", "0.42", "2.42")):
+            OrderDiscount.objects.create(
+                order=self.order, kind="manual", name="Nuolaida",
+                net=Decimal(net), vat=Decimal(vat), gross=Decimal(gross))
+        inv1 = issue_invoice_for_shipment(self.s1)
+        inv2 = issue_invoice_for_shipment(self.s2)
+        disc = [Decimal(ln.total_gross) for inv in (inv1, inv2)
+                for ln in inv.lines.filter(line_type="discount")]
+        self.assertEqual(sum(disc), Decimal("-3.63"))
+
+    def test_group_shipping_billed_once_across_its_parcels(self):
+        from billing.services import issue_invoice_for_shipment
+        from checkout.models import Shipment, ShipmentLine
+
+        line3 = OrderLine.objects.create(
+            order=self.order, sku="SKU3", name="Product 3",
+            unit_net=Decimal("10.00"), vat_rate=Decimal("0.21"),
+            qty=1, total_net=Decimal("10.00"),
+            total_vat=Decimal("2.10"), total_gross=Decimal("12.10"),
+            unit_vat=Decimal("2.10"), unit_gross=Decimal("12.10"),
+        )
+        groups = self.order.shipping_groups
+        groups[0]["line_ids"].append(line3.id)
+        Order.objects.filter(id=self.order.id).update(shipping_groups=groups)
+        self.order.refresh_from_db()
+        s3 = Shipment.objects.create(order=self.order, kind="outbound")
+        ShipmentLine.objects.create(shipment=s3, order_line=line3, qty=1)
+        issue_invoice_for_shipment(self.s1)
+        inv3 = issue_invoice_for_shipment(s3)
+        inv2 = issue_invoice_for_shipment(self.s2)
+        self.assertFalse(inv3.lines.filter(line_type="shipping").exists())
+        self.assertEqual(
+            inv2.lines.get(line_type="shipping").total_gross, Decimal("3.63"))
+
+    def test_relabelled_shipment_keeps_its_invoice(self):
+        from billing.services import issue_invoice_for_shipment
+        from checkout.ops.shared import _fork_labelled_shipment
+
+        self.s1.status = "packed"
+        self.s1.save()
+        inv1 = issue_invoice_for_shipment(self.s1)
+        fresh = _fork_labelled_shipment(self.s1)
+        inv1.refresh_from_db()
+        self.assertEqual(inv1.shipment_id, fresh.id)
+        self.assertEqual(issue_invoice_for_shipment(fresh).id, inv1.id)
+
+    def test_last_shipment_takes_shipping_remainder(self):
+        from billing.services import issue_invoice_for_shipment
+
+        # Ops pakeitė vežėją – užsakymo pristatymas nebeatitinka nuotraukos.
+        Order.objects.filter(id=self.order.id).update(
+            shipping_net=Decimal("8.00"), shipping_vat=Decimal("1.68"),
+            shipping_gross=Decimal("9.68"))
+        self.order.refresh_from_db()
+        issue_invoice_for_shipment(self.s1)
+        inv2 = issue_invoice_for_shipment(self.s2)
+        self.assertEqual(
+            inv2.lines.get(line_type="shipping").total_gross, Decimal("6.05"))
+
+    def test_delivered_shipment_dispatches_invoice_task(self):
+        from billing.tasks import issue_shipment_invoice_task
+
+        with patch("config.celery.safe_delay") as delay, \
+                self.captureOnCommitCallbacks(execute=True):
+            self.s1.status = "delivered"
+            self.s1.save()
+        delay.assert_called_once_with(issue_shipment_invoice_task, self.s1.id)
+
+    def test_order_invoice_task_issues_per_delivered_shipment(self):
+        from billing.tasks import issue_invoice_task
+
+        self.s1.status = "delivered"
+        self.s1.save()
+        with patch("billing.services.send_invoice_email"), \
+                patch("billing.services.ensure_invoice_pdf"):
+            issue_invoice_task.apply(args=[self.order.id]).get()
+        invs = list(Invoice.objects.filter(order=self.order, kind="sales"))
+        self.assertEqual([i.shipment_id for i in invs], [self.s1.id])
+
+    def test_return_window_from_shipment_delivery(self):
+        from datetime import timedelta
+
+        from checkout.returns import create_return
+
+        self.s1.status = "delivered"
+        self.s1.delivered_at = timezone.now() - timedelta(days=40)
+        self.s1.save()
+        self.s2.status = "delivered"
+        self.s2.save()
+        with self.assertRaises(ValueError):
+            create_return(self.order, lines=[{"order_line_id": self.line1.id, "qty": 1}])
+        ret = create_return(self.order, lines=[{"order_line_id": self.line2.id, "qty": 1}])
+        self.assertEqual(ret.lines.count(), 1)
+
+    def test_return_window_from_locker_pickup_not_arrival(self):
+        from datetime import timedelta
+
+        from checkout.returns import create_return
+
+        self.s1.status = "at_pickup_point"
+        self.s1.arrived_at = timezone.now() - timedelta(days=40)
+        self.s1.save()
+        self.s1.status = "delivered"
+        self.s1.save()
+        self.assertIsNotNone(self.s1.delivered_at)
+        ret = create_return(self.order, lines=[{"order_line_id": self.line1.id, "qty": 1}])
+        self.assertEqual(ret.lines.count(), 1)
+
+    def test_return_credits_the_shipment_invoice(self):
+        from billing.services import issue_invoice_for_shipment
+        from checkout.returns import create_return, credit_return, receive_return
+
+        issue_invoice_for_shipment(self.s1)
+        inv2 = issue_invoice_for_shipment(self.s2)
+        ret = create_return(self.order, lines=[{"order_line_id": self.line2.id, "qty": 1}])
+        receive_return(ret, items=[{"return_line_id": ret.lines.get().id, "qty": 1}])
+        credit = credit_return(ret)
+        self.assertEqual(credit.credit_of_id, inv2.id)
+        self.assertEqual(credit.shipment_id, self.s2.id)

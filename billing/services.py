@@ -221,6 +221,219 @@ def issue_invoice_for_order(order: Order) -> Invoice | None:
     return invoice
 
 
+def invoices_per_shipment(order: Order) -> bool:
+    """Siunčiant atskirai (BZ-43) sąskaita išrašoma kiekvienai siuntai ją
+    įteikus – nuo tada skaičiuojami ir garantija, ir grąžinimo terminas."""
+    return order.shipping_preference == Order.ShippingPreference.SPLIT
+
+
+def _active_sales_invoices(order: Order, *, exclude_id: int | None = None):
+    qs = Invoice.objects.filter(
+        order=order, kind=Invoice.Kind.SALES, status=Invoice.Status.ISSUED)
+    return qs.exclude(id=exclude_id) if exclude_id else qs
+
+
+def _shipment_carried_qty(shipment, physical: list) -> dict[int, int]:
+    """Kiek kiekvienos eilutės vienetų veža siunta. Siunta be eilučių veža
+    viską, ko neveža kitos gyvos siuntos."""
+    from checkout.models import ShipmentLine
+
+    own = {sl.order_line_id: int(sl.qty) for sl in shipment.lines.all()}
+    if own:
+        return own
+    others: dict[int, int] = {}
+    for sl in ShipmentLine.objects.filter(
+            shipment__order_id=shipment.order_id,
+            shipment__kind=shipment.kind).exclude(
+            shipment_id=shipment.id).exclude(shipment__status="cancelled"):
+        others[sl.order_line_id] = others.get(sl.order_line_id, 0) + int(sl.qty)
+    return {ln.id: int(ln.qty) - others.get(ln.id, 0) for ln in physical}
+
+
+def _sum3(lines) -> tuple[Decimal, Decimal, Decimal]:
+    net = vat = gross = Decimal("0.00")
+    for ln in lines:
+        net += Decimal(ln.total_net)
+        vat += Decimal(ln.total_vat)
+        gross += Decimal(ln.total_gross)
+    return net, vat, gross
+
+
+def _build_shipment_lines(invoice: Invoice, order: Order, shipment) -> list[InvoiceLine]:
+    """Sąskaitos eilutės vienai siuntai.
+
+    Prekės – kiek veža siunta (ne daugiau, nei dar neįtraukta į kitas
+    sąskaitas). Pristatymas – siuntos grupės kaina iš checkout'o nuotraukos.
+    Mokesčiai – pirmoje sąskaitoje. Nuolaidos – proporcingai prekių sumai.
+    Paskutinė sąskaita paima visus likučius, kad sąskaitų suma = užsakymas.
+    """
+    from checkout.services import money_from_net
+
+    physical = _invoiceable_order_lines(order)
+    carried = _shipment_carried_qty(shipment, physical)
+    prior = list(InvoiceLine.objects.filter(
+        invoice__in=_active_sales_invoices(order, exclude_id=invoice.id)))
+    done: dict[int, list] = {}
+    for il in prior:
+        if il.line_type == InvoiceLine.LineType.PRODUCT and il.order_line_id:
+            done.setdefault(il.order_line_id, []).append(il)
+
+    cent = Decimal("0.01")
+    lines: list[InvoiceLine] = []
+    completes = True
+    for ln in physical:
+        prev = done.get(ln.id, [])
+        prev_qty = sum(int(x.qty) for x in prev)
+        qty = min(int(carried.get(ln.id, 0)), int(ln.qty) - prev_qty)
+        if prev_qty + max(qty, 0) < int(ln.qty):
+            completes = False
+        if qty <= 0:
+            continue
+        if prev_qty + qty == int(ln.qty):
+            p_net, p_vat, p_gross = _sum3(prev)
+            net = Decimal(ln.total_net) - p_net
+            vat = Decimal(ln.total_vat) - p_vat
+            gross = Decimal(ln.total_gross) - p_gross
+        else:
+            m = money_from_net(currency=order.currency or "EUR",
+                               unit_net=ln.unit_net, vat_rate=ln.vat_rate, qty=qty)
+            net, vat, gross = m.net, m.vat, m.gross
+        lines.append(InvoiceLine(
+            invoice=invoice, order_line=ln,
+            line_type=InvoiceLine.LineType.PRODUCT,
+            name=ln.name, sku=ln.sku, qty=qty,
+            unit_net=ln.unit_net, vat_rate=ln.vat_rate,
+            total_net=net, total_vat=vat, total_gross=gross,
+            sort_order=len(lines),
+        ))
+    if not lines:
+        return []
+
+    # Pristatymas: grupių, kurių prekes veža ši siunta, kaina (ne daugiau
+    # nei dar nepateikta užsakymo pristatymo suma).
+    def _of_type(t):
+        return [x for x in prior if x.line_type == t]
+
+    s_net, s_vat, s_gross = _sum3(_of_type(InvoiceLine.LineType.SHIPPING))
+    left = (Decimal(order.shipping_net or 0) - s_net,
+            Decimal(order.shipping_vat or 0) - s_vat,
+            Decimal(order.shipping_gross or 0) - s_gross)
+    if completes:
+        ship = left
+    else:
+        ids = {x.order_line_id for x in lines}
+        billed = set(done)
+        g_net = g_vat = g_gross = Decimal("0.00")
+        for g in order.shipping_groups or []:
+            g_ids = set(g.get("line_ids") or []) if isinstance(g, dict) else set()
+            # Grupės kaina – tik pirmoje jos prekes vežančioje sąskaitoje.
+            if not ids & g_ids or billed & g_ids:
+                continue
+            money = g.get("shipping") or {}
+            g_net += Decimal(str(money.get("net") or 0))
+            g_vat += Decimal(str(money.get("vat") or 0))
+            g_gross += Decimal(str(money.get("gross") or 0))
+        ship = left if g_gross >= left[2] else (g_net, g_vat, g_gross)
+    if ship[2] > 0:
+        lines.append(InvoiceLine(
+            invoice=invoice, line_type=InvoiceLine.LineType.SHIPPING,
+            name="Pristatymas", sku=(order.shipping_method or ""), qty=1,
+            unit_net=ship[0], vat_rate=Decimal("0"),
+            total_net=ship[0], total_vat=ship[1], total_gross=ship[2],
+            sort_order=len(lines),
+        ))
+
+    if not _of_type(InvoiceLine.LineType.FEE):
+        for fee in order.fees.all():
+            lines.append(InvoiceLine(
+                invoice=invoice, line_type=InvoiceLine.LineType.FEE,
+                name=fee.name, sku=fee.code or "", qty=1,
+                unit_net=fee.net, vat_rate=fee.vat_rate,
+                total_net=fee.net, total_vat=fee.vat,
+                total_gross=fee.gross, sort_order=len(lines),
+            ))
+
+    # Nuolaidos dovanų kortelėms netaikomos – visa nuolaida tenka fizinėms prekėms.
+    phys_gross = sum((Decimal(ln.total_gross) for ln in physical), Decimal("0.00"))
+    inv_gross = sum((Decimal(x.total_gross) for x in lines
+                     if x.line_type == InvoiceLine.LineType.PRODUCT), Decimal("0.00"))
+    ratio = (inv_gross / phys_gross) if phys_gross > 0 else Decimal("0")
+    prior_disc: dict[tuple, tuple] = {}
+    for x in _of_type(InvoiceLine.LineType.DISCOUNT):
+        k = (x.name, x.sku)
+        a = prior_disc.get(k, (Decimal("0.00"), Decimal("0.00")))
+        prior_disc[k] = (a[0] + Decimal(x.total_net), a[1] + Decimal(x.total_vat))
+    disc_totals: dict[tuple, tuple] = {}
+    for disc in order.discounts.all():
+        k = (disc.name or "Nuolaida", disc.code or "")
+        a = disc_totals.get(k, (Decimal("0.00"), Decimal("0.00")))
+        disc_totals[k] = (a[0] + Decimal(disc.net), a[1] + Decimal(disc.vat))
+    for (name, sku), (o_net, o_vat) in disc_totals.items():
+        t_net = o_net.quantize(cent)
+        t_vat = o_vat.quantize(cent)
+        if completes:
+            p = prior_disc.get((name, sku), (Decimal("0.00"), Decimal("0.00")))
+            d_net, d_vat = t_net + p[0], t_vat + p[1]
+        else:
+            d_net, d_vat = (t_net * ratio).quantize(cent), (t_vat * ratio).quantize(cent)
+        if d_net + d_vat <= 0:
+            continue
+        lines.append(InvoiceLine(
+            invoice=invoice, line_type=InvoiceLine.LineType.DISCOUNT,
+            name=name, sku=sku, qty=1,
+            unit_net=-d_net, vat_rate=Decimal("0"),
+            total_net=-d_net, total_vat=-d_vat, total_gross=-(d_net + d_vat),
+            sort_order=len(lines),
+        ))
+    return lines
+
+
+@transaction.atomic
+def issue_invoice_for_shipment(shipment) -> Invoice | None:
+    """Idempotent: sąskaita vienai siuntai (BZ-43). None – siunta neveža
+    prekių, kurios dar neįtrauktos į sąskaitas (pvz. tik dovanų kortelės)."""
+    Order.objects.select_for_update().filter(id=shipment.order_id).first()
+    existing = Invoice.objects.filter(
+        shipment=shipment, kind=Invoice.Kind.SALES,
+        status=Invoice.Status.ISSUED).first()
+    if existing:
+        return existing
+    order = shipment.order
+    today = timezone.localdate()
+    invoice = Invoice(
+        kind=Invoice.Kind.SALES, order=order, shop=order.shop, shipment=shipment,
+        issue_date=today, currency=order.currency or "EUR",
+        language_code=_order_language(order),
+        seller=_seller_snapshot(order), buyer=_buyer_snapshot(order),
+    )
+    lines = _build_shipment_lines(invoice, order, shipment)
+    if not lines:
+        return None
+    invoice.number = _next_invoice_number(order.shop, Invoice.Kind.SALES, today.year)
+    invoice.totals = _invoice_totals(lines)
+    invoice.save()
+    for ln in lines:
+        ln.invoice = invoice
+    InvoiceLine.objects.bulk_create(lines)
+    return invoice
+
+
+def issue_invoices_for_shipments(order: Order, *, delivered_only: bool = True) -> list[Invoice]:
+    """Sąskaitos visoms (įteiktoms) užsakymo siuntoms, seniausia pirma."""
+    from checkout.models import Shipment
+
+    qs = (order.shipments.filter(kind=Shipment.Kind.OUTBOUND)
+          .exclude(status=Shipment.Status.CANCELLED).order_by("id"))
+    if delivered_only:
+        qs = qs.filter(status=Shipment.Status.DELIVERED)
+    out = []
+    for sh in qs:
+        inv = issue_invoice_for_shipment(sh)
+        if inv is not None:
+            out.append(inv)
+    return out
+
+
 def invoice_template_name(invoice: Invoice) -> str:
     profile = _shop_profile(invoice.shop)
     if profile and profile.pdf_template:
@@ -318,6 +531,7 @@ def issue_credit_invoice(
         order=order,
         shop=invoice.shop,
         credit_of=invoice,
+        shipment_id=invoice.shipment_id,
         issue_date=today,
         currency=invoice.currency or "EUR",
         language_code=invoice.language_code or _order_language(order),
