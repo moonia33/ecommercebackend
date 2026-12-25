@@ -267,6 +267,20 @@ class Order(models.Model):
 
     shipping_method = models.CharField(max_length=50, default="unisend_pickup")
 
+    class ShippingPreference(models.TextChoices):
+        TOGETHER = "together", "Together (latest ETA)"
+        SPLIT = "split", "Split (separate parcels)"
+
+    # BZ-43: pirkėjo pasirinkimas, kai prekės iš skirtingų sandėlių grupių.
+    shipping_preference = models.CharField(
+        max_length=10, choices=ShippingPreference.choices,
+        default=ShippingPreference.TOGETHER)
+    # Kiek siuntų apmokestinta pilna kaina (split – 2, viršijus nemokamo
+    # pristatymo ribą – viena mažiau). recalculate_totals: kaina × šis skaičius.
+    shipping_charged_parcels = models.PositiveSmallIntegerField(default=1)
+    # Checkout momentinė nuotrauka: [{key, line_ids, delivery_window, shipping}].
+    shipping_groups = models.JSONField(default=list, blank=True)
+
     # Delivery / carrier
     delivery_status = models.CharField(
         max_length=32, choices=DeliveryStatus.choices, default=DeliveryStatus.PENDING
@@ -391,6 +405,7 @@ class Order(models.Model):
 
     def recalculate_totals(self) -> None:
         from checkout.services import get_shipping_net, get_shipping_tax_class, get_vat_rate_for, money_from_net
+        from checkout.shipping_split import billable_parcels
 
         currency = self.currency or "EUR"
 
@@ -426,13 +441,15 @@ class Order(models.Model):
         else:
             shipping_is_manual = False
             try:
-                shipping_net = get_shipping_net(
+                shipping_unit_net = get_shipping_net(
                     shipping_method=self.shipping_method,
                     country_code=self.country_code,
                     allow_legacy=True,
                 )
+                parcels = billable_parcels(self)
             except ValueError:
-                shipping_net = Decimal("0.00")
+                shipping_unit_net, parcels = Decimal("0.00"), 0
+            shipping_net = shipping_unit_net * parcels
 
         shipping_tax_class = get_shipping_tax_class()
         if shipping_tax_class and shipping_net:
@@ -444,21 +461,25 @@ class Order(models.Model):
         if self.reverse_charge:
             vat_rate = Decimal("0")
 
-        if not shipping_is_manual and shipping_net and currency != "EUR":
-            from pricing.currency import convert_eur_net_to_currency
+        shipping_qty = 1
+        if not shipping_is_manual and shipping_net:
+            # Kiekviena siunta skaičiuojama atskirai – suma lygi siuntų grupių kainoms.
+            shipping_net, shipping_qty = shipping_unit_net, parcels
+            if currency != "EUR":
+                from pricing.currency import convert_eur_net_to_currency
 
-            shipping_net = convert_eur_net_to_currency(
-                unit_net_eur=shipping_net,
-                currency=currency,
-                vat_rate=vat_rate,
-                apply_rounding=False,
-            )
+                shipping_net = convert_eur_net_to_currency(
+                    unit_net_eur=shipping_unit_net,
+                    currency=currency,
+                    vat_rate=vat_rate,
+                    apply_rounding=False,
+                )
 
         shipping_money = money_from_net(
             currency=currency,
             unit_net=shipping_net,
             vat_rate=vat_rate,
-            qty=1,
+            qty=shipping_qty,
         )
         self.shipping_net = shipping_money.net
         self.shipping_vat = shipping_money.vat

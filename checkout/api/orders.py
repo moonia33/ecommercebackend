@@ -468,6 +468,24 @@ def download_order_gift_card_act(request, order_id: int):
     )
 
 
+def _order_shipping_groups(o) -> list[ShippingGroupOut]:
+    out: list[ShippingGroupOut] = []
+    for g in (o.shipping_groups or []):
+        if not isinstance(g, dict) or not g.get("key"):
+            continue
+        ship = g.get("shipping") or None
+        out.append(ShippingGroupOut(
+            key=str(g["key"]),
+            line_ids=[int(i) for i in (g.get("line_ids") or [])],
+            delivery_window=(g.get("delivery_window") or None),
+            shipping=(MoneyOut(
+                currency=o.currency, net=Decimal(ship["net"]),
+                vat_rate=Decimal(ship["vat_rate"]), vat=Decimal(ship["vat"]),
+                gross=Decimal(ship["gross"])) if ship else None),
+        ))
+    return out
+
+
 def _build_order_detail(o, language_code: str):
     from checkout.returns import (
         line_is_returnable, line_return_days, returned_qty_map)
@@ -642,6 +660,8 @@ def _build_order_detail(o, language_code: str):
         provider_amount=str(getattr(pi, "amount_gross", "") or "0.00") if pi else "0.00",
         items=lines_out,
         delivery_window=delivery_window,
+        shipping_preference=(o.shipping_preference or "together"),
+        shipping_groups=_order_shipping_groups(o),
         items_total=items_total,
         discount_total=discount_total,
         shipping_total=shipping_total,

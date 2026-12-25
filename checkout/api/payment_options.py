@@ -62,7 +62,7 @@ def checkout_consents(request):
 
 @router.get("/payment-methods", response=list[PaymentMethodOut], auth=_auth)
 def payment_methods(request, country_code: str | None = None,
-                    shipping_method: str = ""):
+                    shipping_method: str = "", shipping_preference: str = ""):
     from api.shop_context import get_request_country_code
 
     _ensure_shop_context_if_strict(request)
@@ -85,6 +85,12 @@ def payment_methods(request, country_code: str | None = None,
             .prefetch_related("allowed_shipping_methods")
             .order_by("sort_order", "code")
         )
+        if (shipping_preference or "").strip().lower() == "split":
+            # Siunčiant atskirai COD nesiūlomas (dvi išperkamosios sumos).
+            methods = [
+                m for m in methods
+                if str(m.provider or m.code or "").strip().lower() != "cod"
+            ]
         if shipping_method == "digital":
             # Skaitmeniniams orderiams nėra fizinio pristatymo — shipping
             # apribojimai netaikomi. COD iš esmės negalimas (nėra siuntos).
@@ -190,7 +196,7 @@ def payment_methods(request, country_code: str | None = None,
 
 @router.get("/payment-options", response=list[PaymentOptionOut], auth=_auth)
 def payment_options(request, country_code: str | None = None,
-                    shipping_method: str = ""):
+                    shipping_method: str = "", shipping_preference: str = ""):
     from api.shop_context import get_request_country_code
 
     _ensure_shop_context_if_strict(request)
@@ -200,7 +206,8 @@ def payment_options(request, country_code: str | None = None,
 
     # 1) Base payment methods from DB (or fallback)
     base = payment_methods(request, country_code=country_code,
-                           shipping_method=shipping_method)
+                           shipping_method=shipping_method,
+                           shipping_preference=shipping_preference)
 
     options: list[PaymentOptionOut] = []
     _base_rank: dict[str, int] = {}

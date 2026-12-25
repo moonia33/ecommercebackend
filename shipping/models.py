@@ -152,6 +152,11 @@ class ShippingRate(models.Model):
     # MVP: EUR-only, net (excl VAT)
     net_eur = models.DecimalField(
         max_digits=12, decimal_places=2, default=Decimal("0.00"))
+    # Fizinių prekių suma (su PVM), nuo kurios viena siunta nemokama.
+    free_over_gross_eur = models.DecimalField(
+        max_digits=12, decimal_places=2, null=True, blank=True,
+        help_text="Nemokamas pristatymas, kai prekių suma su PVM ≥ ši riba. "
+                  "Siunčiant atskirai – nemokama viena siunta. Tuščia = netaikoma.")
 
     is_active = models.BooleanField(default=True)
 

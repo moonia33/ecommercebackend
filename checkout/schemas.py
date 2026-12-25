@@ -53,12 +53,25 @@ class CartItemOut(Schema):
     is_gift_card: bool = False
 
 
+class ShippingGroupOut(Schema):
+    """Siuntų grupė (BZ-43): `local` – savas/centrinis sandėlis,
+    `remote` – tiekėjų sandėliai. Dovanų kortelės į grupes nepatenka."""
+    key: str
+    item_ids: list[int] = []
+    line_ids: list[int] = []
+    delivery_window: DeliveryWindowOut | None = None
+    # Tik `split`: šios siuntos pristatymo kaina (0 – nemokama siunta).
+    shipping: MoneyOut | None = None
+
+
 class CartOut(Schema):
     currency: str = "EUR"
     country_code: str
     items: list[CartItemOut]
     items_total: MoneyOut
     delivery_window: DeliveryWindowOut | None = None
+    shipping_groups: list[ShippingGroupOut] = []
+    split_available: bool = False
 
 
 class CartItemAddIn(Schema):
@@ -118,6 +131,8 @@ class CheckoutPreviewIn(Schema):
     payment_method: str = "bank_transfer"
     channel: str = "normal"
     coupon_code: str | None = None
+    # "together" | "split"; split taikomas tik kai split_available.
+    shipping_preference: str = "together"
 
 
 class CheckoutPreviewOut(Schema):
@@ -131,6 +146,12 @@ class CheckoutPreviewOut(Schema):
     items: list[CartItemOut]
 
     delivery_window: DeliveryWindowOut | None = None
+    shipping_preference: str = "together"
+    split_available: bool = False
+    shipments_count: int = 0
+    # Kiek siuntų apmokestinta pilna kaina (prieš kupono nemokamą pristatymą).
+    charged_parcels: int = 0
+    shipping_groups: list[ShippingGroupOut] = []
 
     items_total: MoneyOut
     discount_total: MoneyOut
@@ -183,6 +204,7 @@ class CheckoutConfirmIn(Schema):
     gift_card_recipient_email: str | None = None
     channel: str = "normal"
     coupon_code: str | None = None
+    shipping_preference: str = "together"
     consents: list[OrderConsentIn]
 
 
@@ -314,6 +336,8 @@ class OrderOut(Schema):
     items: list[OrderLineOut]
 
     delivery_window: DeliveryWindowOut | None = None
+    shipping_preference: str = "together"
+    shipping_groups: list[ShippingGroupOut] = []
 
     items_total: MoneyOut
     discount_total: MoneyOut
